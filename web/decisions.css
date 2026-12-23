@@ -1,0 +1,295 @@
+/* Local owner controls are also used in the original-text reader. */
+.review-buttons,
+.decision-dialog {
+  --decision-accent: var(--accent, var(--green));
+  --decision-border: var(--border, var(--line));
+  --decision-mute: var(--muted, var(--mute));
+  --decision-caution: var(--muted);
+  line-height: 1.5;
+}
+.review-buttons {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+button.review-btn {
+  font:
+    500 13px/1.45 -apple-system,
+    BlinkMacSystemFont,
+    'PingFang SC',
+    system-ui,
+    sans-serif;
+  white-space: nowrap;
+  padding: 8px 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: 18px;
+  transition:
+    background 0.16s,
+    color 0.16s;
+  min-height: 35px;
+}
+button.review-main {
+  color: var(--bg);
+  background: var(--decision-accent);
+}
+button.review-main:hover {
+  background: var(--deep, var(--strong));
+}
+button.review-plain {
+  color: var(--body);
+  border: 1px solid var(--decision-border);
+  background: var(--bg);
+}
+button.review-plain:hover {
+  background: var(--field);
+}
+button.review-park {
+  color: var(--decision-caution);
+  padding-inline: 10px;
+}
+button.review-park:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  background: color-mix(in srgb, var(--decision-caution) 11%, transparent);
+}
+button.review-stop {
+  background: var(--decision-caution);
+  color: var(--bg);
+}
+.decision-dialog[open] {
+  color: var(--ink);
+  padding: 0;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  width: min(460px, calc(100vw - 28px));
+  max-height: 90dvh;
+  box-shadow: 0 25px 100px #14141463;
+  overflow: auto;
+  text-align: left;
+}
+.decision-dialog::backdrop {
+  background: #0a0a0a82;
+  backdrop-filter: blur(4px);
+}
+.decision-dialog :is(header, footer) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 24px;
+}
+.decision-dialog header {
+  border-bottom: 1px solid var(--line);
+}
+.decision-dialog header h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.decision-dialog header button {
+  color: var(--decision-mute);
+}
+.decision-dialog footer {
+  justify-content: flex-end;
+  padding-top: 0;
+}
+.decision-dialog .decision-main {
+  padding: 20px 24px;
+  overflow-wrap: anywhere;
+}
+.decision-dialog .decision-main small {
+  font-size: 12px;
+  color: var(--decision-mute);
+  font-weight: 400;
+}
+.decision-dialog .decision-main h3 {
+  font-weight: 600;
+  margin: 5px 0 8px;
+  font-size: 16px;
+}
+.decision-dialog p {
+  font-size: 14px;
+  line-height: 1.8;
+  margin: 0 0 21px;
+  color: var(--body);
+}
+.decision-dialog label {
+  font-weight: 550;
+  font-size: 14px;
+  color: var(--ink);
+}
+.decision-dialog label small {
+  margin-left: 6px;
+}
+.decision-dialog textarea {
+  display: block;
+  width: 100%;
+  font:
+    400 14px/1.6 -apple-system,
+    BlinkMacSystemFont,
+    'PingFang SC',
+    sans-serif;
+  color: inherit;
+  background: var(--field);
+  border: 1px solid var(--decision-border);
+  border-radius: 9px;
+  margin-top: 8px;
+  resize: vertical;
+  padding: 10px;
+}
+.decision-error:not(:empty) {
+  margin-top: 12px;
+  color: var(--decision-caution);
+}
+.history-pane {
+  padding: 0 26px 24px;
+  overflow-wrap: anywhere;
+}
+.history-pane h3 {
+  font-size: 14px;
+  margin: 18px 0 9px;
+}
+.history-event,
+.history-row {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.history-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.history-row .review-buttons {
+  flex: none;
+}
+.history-event p {
+  white-space: pre-wrap;
+  background: var(--field);
+  padding: 10px;
+  margin-top: 8px;
+  border-radius: 6px;
+}
+.panel-actions {
+  flex-wrap: wrap;
+  gap: 7px;
+  container-type: inline-size;
+}
+.panel-actions > :only-child {
+  margin-left: auto;
+}
+@container (max-width:415px) {
+  .panel-actions > .muted {
+    display: none;
+  }
+}
+@media (max-width: 540px) {
+  button.review-btn {
+    padding: 8px 10px;
+  }
+  .review-buttons {
+    gap: 5px;
+  }
+  .decision-dialog .decision-main,
+  .decision-dialog header {
+    padding: 16px 18px;
+  }
+  .decision-dialog footer {
+    padding-inline: 18px;
+  }
+}
+.copy-info {
+  background: var(--field);
+  color: var(--muted, var(--mute));
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin: 18px 0;
+  font-size: 13px;
+  line-height: 1.75;
+}
+.code-copy pre {
+  font:
+    12.5px/1.75 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  white-space: pre;
+  overflow: auto;
+  max-height: 48vh;
+  padding: 12px;
+  color: inherit;
+  background: var(--soft);
+  border-radius: 8px;
+}
+.code-copy summary {
+  cursor: pointer;
+  font-size: 13px;
+}
+.reading-copy .copy-text {
+  overflow-wrap: anywhere;
+  line-height: 1.85;
+  color: var(--body);
+}
+.reading-copy .copy-text p {
+  margin: 0 0 1.05em;
+  font-size: inherit;
+}
+.reading-copy .copy-text h3 {
+  font-size: 1.1em;
+  margin: 1.5em 0 0.55em;
+}
+.reading-copy .copy-end {
+  border-top: 1px solid var(--line);
+  padding-top: 25px;
+  margin: 34px 0 20px;
+}
+.reading .copy-text {
+  font-size: var(--reader-size, 18px);
+  max-width: 100%;
+}
+.notes-approval {
+  padding: 14px 0 18px;
+  display: flex;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+.notes-approval .review-buttons {
+  gap: 5px;
+}
+.notes-approval button.review-btn {
+  padding: 7px 9px;
+  font-size: 12px;
+}
+
+.decision-detail {
+  padding: 12px 15px;
+  background: var(--field);
+  border-radius: 10px;
+  margin-block: 12px 15px;
+  color: var(--body);
+  font-size: 14px;
+  line-height: 1.65;
+}
+.decision-detail small {
+  display: block;
+  margin-top: 6px;
+}
+.decision-detail details {
+  margin-top: 8px;
+}
+.decision-detail summary {
+  color: var(--decision-accent);
+  cursor: pointer;
+}
+.decision-detail details div {
+  padding-top: 8px;
+  white-space: pre-wrap;
+  max-height: 30dvh;
+  overflow: auto;
+}

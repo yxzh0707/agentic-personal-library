@@ -1,0 +1,69 @@
+#!/bin/sh
+set -eu
+umask 077
+ROOT=$(CDPATH= cd -P "$(dirname "$0")" && pwd)
+VAULT=${LIBRARY_HOME:-"$ROOT/vault"}
+case "$VAULT" in /*) ;; *) echo 'LIBRARY_HOME must be absolute' >&2; exit 1;; esac
+if [ "${1:-}" = init ] && [ ! -e "$VAULT" ]; then mkdir -m 700 "$VAULT"; fi
+if [ -L "$VAULT" ]; then echo 'Refusing symbolic link' >&2; exit 1; fi
+if [ -d "$VAULT" ]; then VAULT=$(CDPATH= cd -P "$VAULT" && pwd); fi
+export LIBRARY_HOME="$VAULT"
+NODE=$(command -v node)
+unset NODE_OPTIONS NODE_COMPILE_CACHE NODE_V8_COVERAGE
+# A model pair is opt-in. Never execute configuration or inherit a different
+# vault's model choice when switching workspaces.
+case "${1:-}" in
+    workbench|codex|intake|x|fetch|organize|synthesize)
+        if [ "$VAULT" = "$ROOT/vault" ] && [ -z "${LIBRARY_MAIN_MODEL+x}${LIBRARY_TEXT_MODEL+x}" ] &&
+           [ -f "$ROOT/.local/models" ] && [ ! -L "$ROOT/.local/models" ]; then
+            read -r LIBRARY_MAIN_MODEL LIBRARY_TEXT_MODEL < "$ROOT/.local/models" || :
+            export LIBRARY_MAIN_MODEL LIBRARY_TEXT_MODEL
+        fi ;;
+esac
+if [ "${1:-}" = workbench ]; then
+    shift
+    exec "$NODE" "$ROOT/scripts/workbench.ts" "$@"
+fi
+case "${1:-}" in
+    x|intake) ;;
+    *) unset TWITTER_COOKIE_STRING TWITTER_AUTH_TOKEN TWITTER_CT0 ;;
+esac
+# Keep the two read-only entry points on one explicit permission list.
+read_only() {
+    exec "$NODE" --permission --allow-fs-read="$ROOT/src" --allow-fs-read="$ROOT/package.json" \
+      --allow-fs-read="$ROOT/scripts/model.json" --allow-fs-read="$ROOT/node_modules" \
+      --allow-fs-read="$VAULT" "$@"
+}
+case "${1:-}" in
+    desk) shift; read_only --allow-fs-read="$ROOT/web" "$ROOT/src/desk.ts" "$@" ;;
+    inspect)
+        if { [ "${2:-}" = search ] || [ "${2:-}" = tool ]; } &&
+           [ -x "$ROOT/.local/bge/bin/python" ] && [ -d "$ROOT/.local/bge-m3" ]; then
+            # Only retrieval tools can invoke the fixed offline BGE encoder.
+            read_only --allow-child-process --allow-fs-read="$ROOT/.local/bge" \
+              --allow-fs-read="$ROOT/.local/bge-m3" "$ROOT/src/cli.ts" "$@"
+        fi
+        read_only "$ROOT/src/cli.ts" "$@" ;;
+esac
+if [ "${1:-}" = codex ]; then
+    shift
+    exec "$ROOT/scripts/librarian" "$@"
+fi
+case "${1:-}" in
+    intake)
+        case "${2:-}" in
+          https://x.com/*/status/*|https://twitter.com/*/status/*|https://www.x.com/*/status/*|https://www.twitter.com/*/status/*|https://mobile.twitter.com/*/status/*|https://mobile.x.com/*/status/*)
+            shift
+            exec "$NODE" "$ROOT/src/online.ts" x "$@" ;;
+        esac ;;
+    x|fetch|organize|synthesize) exec "$NODE" "$ROOT/src/online.ts" "$@" ;;
+esac
+unset TWITTER_COOKIE_STRING TWITTER_AUTH_TOKEN TWITTER_CT0
+if [ "$(uname -s)" = Darwin ]; then
+    INPUT=/dev/null
+    if { [ "${1:-}" = stage ] || [ "${1:-}" = intake ]; } && [ "${2:-}" != "-" ] && [ -f "${2:-}" ]; then INPUT=$(/bin/realpath "$2"); fi
+    exec /usr/bin/sandbox-exec -D "VAULT=$VAULT" -D "ROOT=$ROOT" -D "PROFILE=$HOME" \
+      -D "INPUT=$INPUT" -D "NODE=$NODE" \
+      -f "$ROOT/scripts/local.sb" "$NODE" "$ROOT/src/cli.ts" "$@"
+fi
+exec "$NODE" "$ROOT/src/cli.ts" "$@"

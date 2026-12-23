@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="color-scheme" content="dark" />
+    <title>Personal Library · 知识工作台</title>
+    <link rel="icon" href="/mark.svg" type="image/svg+xml" />
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/palette.css" />
+    <link rel="stylesheet" href="/workbench.css" />
+    <link rel="stylesheet" href="/decisions.css" />
+    <link rel="stylesheet" href="/collection.css" />
+    <link rel="stylesheet" href="/atlas.css" />
+    <link rel="stylesheet" href="/study.css" />
+    <link rel="stylesheet" href="/experiments.css" />
+    <link rel="stylesheet" href="/strategies.css" />
+    <link rel="stylesheet" href="/assistant.css" />
+    <link rel="stylesheet" href="/links.css" />
+    <script type="module" src="/workbench.js"></script>
+    <link rel="stylesheet" href="/personal.css" />
+  </head>
+  <body>
+    <div id="desk">
+      <a class="skip" href="#main" data-do="skip">进入工作区</a>
+      <aside class="rail" id="rail">
+        <div class="identity">
+          <a href="#library" aria-label="个人知识库首页"
+            ><img src="/mark.svg" alt="" width="34" height="34" /><span>个人知识库</span></a
+          >
+          <button class="square mobile" data-icon="close" data-do="hide" aria-label="关闭侧栏"></button>
+        </div>
+        <nav id="navigation" aria-label="工作台导航"></nav>
+        <div class="local">
+          <span class="status-dot"></span><span id="signal">本机资料库</span>
+          <button
+            class="square"
+            data-do="theme"
+            id="theme"
+            title="切换到浅色模式"
+            aria-label="切换到浅色模式"
+          >
+            <span data-icon="sun" aria-hidden="true"></span>
+            <span data-icon="moon" aria-hidden="true" hidden></span>
+          </button>
+        </div>
+      </aside>
+      <button class="veil" data-do="hide" aria-label="关闭导航"></button>
+      <header class="toolrow">
+        <button
+          class="square mobile"
+          data-do="menu"
+          aria-controls="rail"
+          aria-expanded="false"
+          aria-label="打开导航"
+          data-icon="menu"
+        ></button>
+        <button
+          class="square rail-switch"
+          aria-controls="rail"
+          aria-expanded="true"
+          aria-label="收起侧栏"
+          title="收起侧栏"
+          data-do="rail"
+          data-icon="rail"
+        ></button>
+        <nav class="atlas-crumb" aria-label="知识图谱位置" hidden>
+          <button data-atlas-home data-do="all-areas" title="查看全部领域">主题 Wiki</button>
+          <span data-icon="next"></span>
+          <strong></strong>
+        </nav>
+        <div class="searchbar">
+          <span data-icon="search"></span
+          ><input
+            id="look"
+            type="search"
+            aria-label="搜索库内资料"
+            maxlength="160"
+            autocomplete="off"
+            placeholder="搜索资料、作者或主题"
+          />
+          <kbd>⌘ K</kbd>
+          <button
+            type="button"
+            id="by-meaning"
+            aria-label="按语义找"
+            hidden
+            title="用本机摘要和主题找原文，不包含特殊阅读资料"
+          >
+            按语义找
+          </button>
+        </div>
+        <div class="spacer"></div>
+        <button
+          id="sync"
+          data-do="sync"
+          class="square"
+          data-icon="refresh"
+          title="刷新本机资料"
+          aria-label="刷新本机资料"
+        ></button>
+        <button class="add-source" data-do="add" aria-label="添加资料" title="添加资料">
+          <span data-icon="plus"></span><span>添加资料</span>
+        </button>
+        <button
+          class="agent-launch"
+          data-agent="ask"
+          aria-label="打开知识助手"
+          aria-controls="assistant"
+          aria-expanded="false"
+          aria-keyshortcuts="Meta+j Control+j"
+        >
+          <span data-icon="spark"></span><span><span>知识</span>助手</span><kbd>⌘ J</kbd><i hidden></i>
+        </button>
+      </header>
+      <main id="main" tabindex="-1"><div class="empty">正在读取资料…</div></main>
+      <section id="read-panel" aria-label="页内阅读" hidden>
+        <template shadowrootmode="open">
+          <link rel="stylesheet" href="/palette.css" />
+          <link rel="stylesheet" href="/style.css" />
+          <link rel="stylesheet" href="/wiki.css" />
+          <link rel="stylesheet" href="/personal.css" />
+          <link rel="stylesheet" href="/decisions.css" />
+          <link rel="stylesheet" href="/collection.css" />
+          <div class="reader-root" data-reader-base="/reader" data-theme="dark">
+            <!-- inline-reader -->
+          </div>
+        </template>
+      </section>
+    </div>
+    <aside id="assistant" aria-label="知识助手" hidden>
+      <div
+        class="agent-split"
+        role="separator"
+        tabindex="0"
+        aria-controls="assistant"
+        aria-label="调整助手大小"
+        title="拖动调节大小，双击恢复默认"
+      ></div>
+      <div class="agent-content"></div>
+    </aside>
+    <dialog id="modal" aria-labelledby="modal-title"></dialog>
+    <div id="toast" role="status" aria-live="polite" hidden></div>
+  </body>
+</html>

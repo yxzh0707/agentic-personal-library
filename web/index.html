@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <title>个人知识库 · 阅读工作台</title>
+    <link rel="icon" type="image/svg+xml" href="/mark.svg" />
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/palette.css" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/wiki.css" />
+    <script type="module" src="/main.js"></script>
+    <link rel="stylesheet" href="/personal.css" />
+    <link rel="stylesheet" href="/decisions.css" />
+    <link rel="stylesheet" href="/links.css" />
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="brand">
+        <button
+          id="toggle-left"
+          class="icon-button narrow"
+          data-action="left"
+          aria-label="资料列表"
+          data-icon="menu"
+        ></button>
+        <a href="#library" title="个人知识库首页"
+          ><img width="35" height="35" src="/mark.svg" alt="" /><span>个人知识库</span></a
+        >
+      </div>
+      <button id="open-search" data-action="global" aria-label="搜索资料、作者或正文">
+        <span data-icon="search"></span><span class="search-label">搜索资料、作者或正文</span><kbd>⌘ K</kbd>
+      </button>
+      <div class="head-tools">
+        <button id="switch-view" data-action="wiki" title="主题 Wiki" aria-label="打开主题 Wiki">
+          <span data-icon="stack"></span><span>Wiki</span>
+        </button>
+        <span id="mode" class="mode"><i></i>本地只读</span>
+        <button
+          class="icon-button"
+          data-action="refresh"
+          title="刷新资料库"
+          aria-label="刷新资料库"
+          data-icon="refresh"
+        ></button>
+        <button
+          class="icon-button"
+          data-action="theme"
+          id="theme"
+          title="切换到浅色模式"
+          aria-label="切换到浅色模式"
+        >
+          <span data-icon="sun" aria-hidden="true"></span>
+          <span data-icon="moon" aria-hidden="true" hidden></span>
+        </button>
+        <button
+          class="icon-button right-toggle"
+          data-action="right"
+          aria-label="研读笔记"
+          data-icon="panel"
+        ></button>
+      </div>
+    </header>
+    <main class="workspace">
+      <div class="shade" data-action="dismiss"></div>
+      <aside id="library" class="sidebar" aria-label="资料浏览">
+        <div class="bar" id="library-bar"></div>
+        <div id="shelf" class="scroll-area"></div>
+      </aside>
+      <section class="center" aria-label="阅读区">
+        <div class="bar" id="reader-bar"></div>
+        <div class="meter"><span id="meter-fill"></span></div>
+        <div id="find" hidden></div>
+        <div id="reader" tabindex="0" class="scroll-area" aria-label="当前资料">
+          <div class="empty">正在读取本地资料…</div>
+        </div>
+        <button
+          id="back-top"
+          hidden
+          class="icon-button"
+          data-action="top"
+          title="回到顶部"
+          aria-label="回到顶部"
+          data-icon="up"
+        ></button>
+      </section>
+      <aside id="notes" class="notebook" aria-label="研读笔记">
+        <div class="bar" id="notes-bar"></div>
+        <div id="analysis" class="scroll-area"></div>
+        <div id="wiki" class="scroll-area" hidden></div>
+      </aside>
+    </main>
+    <div id="popover" hidden></div>
+    <dialog id="finder" aria-label="搜索知识库">
+      <div class="finder-head">
+        <span data-icon="search"></span
+        ><input
+          type="search"
+          id="query"
+          maxlength="160"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="搜索资料、作者、主题或原文…"
+          aria-label="搜索内容"
+        /><button data-action="close-global" aria-label="关闭搜索">Esc</button>
+      </div>
+      <div id="results" class="scroll-area"></div>
+      <div class="finder-foot"><span>包括待审资料，仅在本机查找</span><span>↑ ↓ 选择　↵ 打开</span></div>
+    </dialog>
+    <dialog id="viewer" aria-label="附件查看器"></dialog>
+    <div id="notice" role="status" aria-live="polite" hidden></div>
+  </body>
+</html>

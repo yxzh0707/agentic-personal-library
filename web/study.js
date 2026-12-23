@@ -1,0 +1,424 @@
+import { $, $$, esc, icon, api, empty, spin, copy } from './ui.js';
+import { author, clipDates, stamp, clipUrl, timeLink, clipNote, frameView, roleLabel } from './reader.js';
+import { reviewButtons } from './decisions.js';
+import { guideHTML, bindGuide, guideMarkdown } from './guide.js';
+import { projectURL, groupStats, groupURL } from './graph.js';
+const linkTo = (path) => '#study/' + encodeURIComponent(path);
+const editionLink = (p) => linkTo(p.path) + '?rev=' + p.published.info.revision;
+const deepLink = (p, to) => linkTo(p.path) + '?rev=' + p.info.revision + '&' + to;
+const reader = (d, n) => '#read/' + d.id + (n ? '/text/' + n : '');
+const partLabel = (d, r) =>
+  d.video && r.time ? r.time : d.kind === 'code' || d.clipping ? r.location : `第 ${r.part} 段`;
+const label = (d, r) =>
+  `${d.kind === 'code' || (d.kind === 'web' && !d.video && !d.handle) ? d.label.split(' · ')[0].slice(0, 32) : author(d)} · ${partLabel(d, r)}`;
+const stateName = ({ info }) =>
+  ({ approved: '已审核', draft: '待审阅', missing: '待整理', stale: '来源有变化', withdrawn: '已撤回' })[
+    info.status
+  ];
+const quoteArg = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
+function studyAction(p) {
+  if (p.draft || p.info.status === 'withdrawn') return reviewButtons(p, 'study');
+  return `<button class="quiet study-command" data-command="${esc('./library synthesize ' + quoteArg(p.path))}" title="运行时会把所选主题的原文片段发送给 Codex">${icon('copy', 14)}复制整理命令</button>`;
+}
+const placeName = (atlas, path) => atlas.locate(path)?.label || path.split('/').join(' / ');
+function directory(main, pages, atlas) {
+  const review = location.hash === '#study?pending';
+  const pending = pages.filter((p) => p.info.status === 'draft');
+  const list = pages
+    .filter((p) => !review || p.info.status === 'draft')
+    .sort(
+      (a, b) =>
+        Number(b.info.guided) - Number(a.info.guided) ||
+        b.info.sourceCount - a.info.sourceCount ||
+        a.path.localeCompare(b.path, 'zh-CN'),
+    );
+  main.innerHTML = `<div class="study index-study"><h1>专题研读 <small>${list.length}</small></h1>
+ <p>把同一主题的多份原文串成一条学习路径。先弄清要解决的问题，再跟着案例看证据，最后尝试应用。待审稿供你核对，只有审核通过的版本能用于正式问答。</p>
+ <div class="study-filters">
+ <nav class="study-editions study-filter" aria-label="筛选专题">
+   <a href="#study" ${review ? '' : 'aria-current="page"'}>全部 ${pages.length}</a>
+   <a href="#study?pending" ${review ? 'aria-current="page"' : ''}>待审阅 ${pending.length}</a>
+ </nav>
+ ${list.length ? `<label class="study-search">${icon('search', 16)}<input type="search" maxlength="100" placeholder="筛选专题或领域" aria-label="筛选专题或领域" data-filter-study></label>` : ''}
+ </div>
+ <p class="no-study" hidden>没有匹配的专题。</p>
+ ${review && !list.length ? '<p>当前没有待审专题。</p>' : ''}
+ <div class="study-list">${list
+   .map((p) => {
+     const { info, draft } = p;
+     const title = draft?.guide?.headline || placeName(atlas, p.path).split(' / ').at(-1);
+     const { added, revised, removed } = info.changes || {};
+     const changed = [
+       added && `新增 ${added} 份`,
+       revised && `修订 ${revised} 份`,
+       removed && `移出 ${removed} 份`,
+     ].filter(Boolean);
+     const desc =
+       draft?.guide?.takeaway ||
+       draft?.intro ||
+       (info.status === 'stale'
+         ? `来源已变动${changed.length ? '（' + changed.join('、') + '）' : ''}。旧稿已隐藏，请核对当前资料并重新整理。`
+         : '');
+     return `<article class="study-entry"><a href="${draft || p.published ? linkTo(p.path) : '#wiki/' + encodeURIComponent(p.path)}">
+   <div class="study-type" title="${esc(p.path)}">${icon(draft?.guide ? 'book' : 'stack', 15)}${esc(placeName(atlas, p.path))}</div>
+   ${title === p.path && !draft ? '' : `<h2>${esc(title)} ${icon('next', 17)}</h2>`}${desc ? `<p>${esc(desc)}</p>` : ''}</a>
+   <footer><span>${info.sourceCount} 份资料 · ${stateName(p)}${info.coverage === 'selected' ? ' · 选段' : ''}</span>
+     ${p.published ? `<a class="edition-link" href="${editionLink(p)}">生效中 · 第 ${p.published.info.revision} 版</a>` : ''}
+     ${studyAction(p)}</footer></article>`;
+   })
+   .join('')}</div></div>`;
+  const field = $('[data-filter-study]', main);
+  if (field) {
+    const rows = $$('.study-entry', main);
+    field.oninput = () => {
+      const q = field.value.trim().toLocaleLowerCase();
+      let matches = 0;
+      rows.forEach((row, i) => {
+        const p = list[i];
+        row.hidden = ![
+          p.path,
+          placeName(atlas, p.path),
+          ...(atlas.locate(p.path)?.project.aliases || []),
+          p.draft?.guide?.headline,
+          p.draft?.guide?.takeaway,
+          p.draft?.intro,
+        ].some((t) => t?.toLocaleLowerCase().includes(q));
+        if (!row.hidden) matches++;
+      });
+      $('.no-study', main).hidden = matches > 0;
+    };
+  }
+}
+function trail(p, available, atlas) {
+  const parent = p.path.split('/').slice(0, -1).join('/');
+  const family = available.filter(
+    (o) => o.path === parent || o.path.split('/').slice(0, -1).join('/') === p.path,
+  );
+  const place = atlas.locate(p.path);
+  const mentions = atlas.mentions.filter((m) => m.path === p.path);
+  const context = place
+    ? `<a href="${projectURL(place.project.id)}" title="${esc(p.path)}">${icon('network', 15)}${esc(place.label)}</a>`
+    : '';
+  const groups = atlas.groups.filter((g) => g.path === p.path);
+  const log =
+    mentions.length || groups.length
+      ? `<details class="study-mentions"><summary>${icon('flask', 15)}${groups.length ? '相关实验 · ' + groupStats(groups) : '直接提到本专题的实验反馈 · ' + mentions.length} ${icon('down', 14)}</summary>
+    ${groups.map((g) => `<a href="${groupURL(g)}">${esc(g.name)} <small>${g.total} 条记录</small>${icon('next', 14)}</a>`).join('')}
+    ${groups.length && mentions.length ? `<p>以下 ${mentions.length} 条反馈直接提到本专题</p>` : ''}
+    ${mentions.map((m) => `<a href="#experiments/${encodeURIComponent(m.project)}/${encodeURIComponent(m.id)}">${esc(m.title)} <small>${esc(m.version)}</small>${icon('next', 14)}</a>`).join('')}</details>`
+      : '';
+  return `<nav class="study-trail" aria-label="相关专题"><a href="#study">全部专题</a>${context}${family.map((o) => `<a href="${linkTo(o.path)}">${o.path === parent ? '↑' : '↳'} ${esc(o.path.split('/').at(-1))}</a>`).join('')}<span>${p.info.revision ? '第 ' + p.info.revision + ' 版 · ' : ''}${p.info.sourceCount} 份资料</span>${studyAction(p)}</nav>${log}`;
+}
+
+const key = (r) => r.id + '/' + r.part;
+const statusName = (d) =>
+  ({ raw: '原文已入库', pending: '整理待审', source: '仅原文', approved: '整理已审' })[
+    d.reviewState ?? d.status
+  ];
+const md = (s) =>
+  String(s)
+    .replace(/([\\`*_[\]<>#|!])/g, '\\$1')
+    .replace(/\n/g, ' ');
+function prose(text, pages) {
+  return text
+    .split(/(\[\[[^[\]\n]+\]\])/g)
+    .map((s, i) => {
+      if (!(i % 2)) return esc(s);
+      const path = s.slice(2, -2),
+        label = esc(path.split('/').at(-1)),
+        p = pages.find((x) => x.path === path);
+      if (!p) return label;
+      const dest = p.draft || p.published ? linkTo(path) : '#wiki/' + encodeURIComponent(path);
+      return `<a class="study-ref" href="${esc(dest)}">${label}</a>`;
+    })
+    .join('');
+}
+
+function markdown(p, byId, refs, sourceTitle, stats) {
+  const cite = (r) => {
+    const d = byId.get(r.id),
+      url = clipUrl(d, r.time);
+    return `[${md(label(d, r))}](${url || location.origin + '/' + reader(d, r.part)})`;
+  };
+  const out = [
+    `# ${md(p.path)}`,
+    '',
+    `> ${p.info.reviewOnly ? '研读草稿' : '已审核专题'}${p.info.coverage === 'selected' ? ' · 依据原文选段' : ''} · ${new Date().toLocaleDateString('zh-CN')} 导出。以下为 Agent 综合，保留作者与导出时的审核状态。最新版本请在本机工作台核对。`,
+    `> 取材范围 · ${stats.join(' · ')}`,
+    '',
+    ...(p.draft.guide ? guideMarkdown(p, cite, sourceTitle) : [p.draft.intro]),
+  ];
+  for (const s of p.draft.sections) {
+    out.push(
+      '',
+      `${p.draft.guide ? '###' : '##'} ${md(s.heading)}`,
+      '',
+      s.body,
+      '',
+      s.refs.map(cite).join('　'),
+    );
+  }
+  out.push('', '## 来源与摘录', '');
+  for (const id of p.ids) {
+    const d = byId.get(id);
+    out.push(
+      `### ${md(d.title)}`,
+      '',
+      `${md(author(d))}${d.clipping ? ' · 网页选摘 · ' + md(clipDates(d.clipping)) : ''} · ${statusName(d)} · 版本 ${d.revision} · [本机资料](${location.origin + '/' + reader(d)})${d.href && !d.video ? ` · [原始网页](<${d.href}>)` : ''}`,
+      '',
+    );
+    for (const r of refs.filter((x) => x.id === id).sort((a, b) => a.part - b.part)) {
+      const url = clipUrl(d, r.time);
+      const frame = d.frames?.includes(r.part)
+        ? `　[本机关键帧](${location.origin}/api/items/${d.id}/frames/${r.part})`
+        : '';
+      out.push(
+        `- [${md(partLabel(d, r))}](${url || location.origin + '/' + reader(d, r.part)}) ${d.kind === 'code' || d.clipping ? '' : md(r.location || roleLabel(r.role)) + '　'}${md(r.text)}${frame}`,
+      );
+      const note = d.video && clipNote(d, r.time);
+      if (note) out.push('  - 研读说明　' + md(note));
+    }
+    out.push('');
+  }
+  return out.join('\n');
+}
+function download(text, name) {
+  const a = document.createElement('a');
+  const objectURL = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+  a.href = objectURL;
+  a.download = name.replace(/[\\/:*?"<>|]+/g, '-') + '-研读稿.md';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
+}
+function inspect(d, r) {
+  const note = d.video && clipNote(d, r.time);
+  return `<div class="evidence-head"><span>${icon(d.video ? 'video' : 'quote', 17)}${d.video ? '原片摘录' : d.clipping ? esc(r.location) : '原文摘录'}</span><span class="badge ${d.status}">${statusName(d)}</span></div>
+  <h3>${esc(d.label)}</h3>
+  <div class="by-source">${esc(d.video || d.kind === 'code' ? r.location : author(d) + ' · ' + (d.clipping ? clipDates(d.clipping) : roleLabel(r.role)))}</div>
+  <blockquote${d.kind === 'code' ? ' class="quote-code"' : ''}>${esc(r.text)}</blockquote>
+  ${frameView(d, r.part, r.time)}
+  ${note ? `<div class="reading-comment"><b>研读说明</b><p>${esc(note)}</p></div>` : ''}
+  <div class="jump-row">${d.video ? timeLink(d, r.time) : ''}<a class="quiet" rel="noopener" href="${reader(d, r.part)}">${d.video ? '查看时间轴' : d.kind === 'code' ? '定位原代码' : '定位原段落'} ${icon('book', 15)}</a></div>
+  ${d.video ? '<small>点击时间可复制原片对应时间点的链接</small>' : d.href ? `<a class="study-ref source-link" rel="noopener noreferrer" href="${esc(d.href)}">来源链接 ${icon('link', 13)}</a>` : ''}
+  ${reviewButtons(d)}`;
+}
+async function study(main, path, docs, atlas) {
+  main.innerHTML = `<div class="empty" id="loading-study">${spin()}正在读取专题</div>`;
+  const pending = $('#loading-study', main);
+  try {
+    const { pages, docs: wikiDocs } = await api('wiki?study=' + encodeURIComponent(path || ''));
+    if (!pending.isConnected) return;
+    const byId = new Map(docs.map((d) => [d.id, d]));
+    if (
+      wikiDocs.some(
+        (item) =>
+          byId.get(item.id)?.revision !== item.revision || byId.get(item.id)?.status !== item.status,
+      )
+    ) {
+      main.innerHTML = empty(
+        'refresh',
+        '资料有变化',
+        '请刷新，按最新版本核对引文。',
+        '<button class="secondary" data-do="sync">刷新资料</button>',
+      );
+      return;
+    }
+    const available = pages.filter((p) => p.draft || p.published);
+    const bindCommands = () =>
+      $$('.study-command', main).forEach((btn) => {
+        btn.onclick = () => copy(btn.dataset.command);
+      });
+    if (!path && pages.length) {
+      directory(main, pages.filter(atlas.listed), atlas);
+      bindCommands();
+      return;
+    }
+    const selected = available.find((p) => p.path === path);
+
+    if (!selected) {
+      main.innerHTML = empty(
+        'book',
+        path ? '这个专题暂无可用综述' : '还没有专题研读稿',
+        path
+          ? '来源可能已变动。可以先查看当前主题，再据此重新整理。'
+          : '有可追溯的综述后，就能在这里逐条核对原文。',
+        `<a class="secondary" href="${path ? '#wiki/' + encodeURIComponent(path) : '#wiki'}">查看主题 Wiki</a>${available.length ? '<a class="quiet" href="#study">其他专题</a>' : ''}`,
+      );
+      return;
+    }
+    const query = new URLSearchParams(location.hash.split('?')[1]);
+    // A saved link can only open its exact, still valid edition. A newer
+    // draft must never be substituted for the cited approved text.
+    const usePublished =
+      selected.published &&
+      (!selected.draft || query.get('rev') === String(selected.published.info.revision));
+    const p = usePublished ? { path: selected.path, ...selected.published } : selected;
+    const part = Number(query.get('part'));
+    const useIndex = p.draft.guide?.applications.findIndex((a) => a.label === query.get('use')) ?? -1;
+    if (
+      query.size &&
+      (query.get('rev') !== String(p.info.revision) ||
+        query.size !== new Set(query.keys()).size ||
+        [...query.keys()].some((k) => !['rev', 'part', 'use'].includes(k)) ||
+        (query.has('part') && query.has('use')) ||
+        (query.has('part') && (!Number.isInteger(part) || part < 1 || part > p.draft.sections.length)) ||
+        (query.has('use') && useIndex < 0))
+    ) {
+      main.innerHTML = empty(
+        'book',
+        '请核对专题版本',
+        '此链接的版本或位置与当前研读稿不符。请从总览核对最新内容。',
+        `<a class="secondary" href="${linkTo(p.path)}">查看当前专题</a>`,
+      );
+      return;
+    }
+    const items = p.ids.map((id) => byId.get(id));
+    const refs = [...new Map(p.draft.sections.flatMap((s) => s.refs).map((r) => [key(r), r])).values()];
+    const isVideo = items.every((d) => d.video);
+    const videos = items.filter((d) => d.video).length;
+    const clips = items.filter((d) => d.clipping).length;
+    const copies = items.filter((d) => d.clipping && d.reading).length;
+    const codes = items.filter((d) => d.kind === 'code').length;
+    const creators = new Set(items.map((d) => author(d))).size;
+    const total = items.reduce((n, d) => n + (d.video?.duration || 0), 0);
+    const stills = items.reduce((n, d) => n + (d.frames?.length || 0), 0);
+    const sourceTitle = isVideo ? '原片与分歧' : '原文与分歧';
+    const pendingCount = items.filter((d) => (d.reviewState ?? d.status) === 'pending').length;
+    const stats = isVideo
+      ? [
+          items.length + ' 份视频选摘',
+          creators + ' 位 UP 主',
+          '约 ' + Math.max(1, Math.round(total / 60)) + ' 分钟',
+        ]
+      : [
+          videos && videos + ' 份视频选摘',
+          codes && codes + ' 份代码',
+          clips && clips + ' 份网页选摘',
+          items.length - codes - videos - clips && items.length - codes - videos - clips + ' 份文档',
+        ].filter(Boolean);
+    stats.push(refs.length + ' 处引用');
+    if (copies) stats.push(copies + ' 份附阅读副本');
+    if (stills) stats.push(stills + ' 张关键帧');
+    const summary = `<div class="study-stats" aria-label="取材范围">${stats.map((x) => `<span>${esc(x)}</span>`).join('')}</div>`;
+    main.innerHTML = `<div class="study">
+    <div class="study-top">
+     <label>${icon('book', 19)}专题研读<select id="study-select" aria-label="选择研读专题">${available.map((o) => `<option value="${esc(o.path)}" ${o === selected ? 'selected' : ''}>${esc(placeName(atlas, o.path))}</option>`).join('')}</select></label>
+     <button id="study-save" class="secondary">${icon('download', 16)}导出研读稿</button>
+    </div>
+    ${trail(p, available, atlas)}
+    ${
+      selected.published
+        ? `<nav class="study-editions" aria-label="专题版本">
+      <a href="${editionLink(selected)}" ${usePublished ? 'aria-current="page"' : ''}>生效中 · 第 ${selected.published.info.revision} 版</a>
+      ${selected.draft ? `<a href="${linkTo(selected.path)}" ${!usePublished ? 'aria-current="page"' : ''}>待审 · 第 ${selected.info.revision} 版</a>` : ''}
+      <small>${selected.draft ? '正式问答仅引用生效版。' : '最新稿' + stateName(selected) + '，当前展示仍可引用的版本。'}</small></nav>`
+        : ''
+    }
+    ${p.draft.guide ? `${guideHTML(p, byId, sourceTitle, summary)}<details id="source-notes"><summary><strong>${sourceTitle}</strong><span>${items.length} 份资料 · ${refs.length} 处引用</span></summary>` : ''}
+    <div class="study-columns">
+    <article class="study-article">
+     ${
+       p.draft.guide
+         ? ''
+         : `<header>
+      <div class="study-type">${isVideo ? 'B 站视频研读' : '多篇资料研读'}<i></i>${stateName(p)}${p.info.coverage === 'selected' ? ' · 依据选段' : ''}${pendingCount ? ' · ' + pendingCount + ' 篇整理待审' : ''}</div>
+      <h1>${esc(p.path.split('/').at(-1))}</h1>
+      ${summary}
+      <p class="study-lead">${prose(p.draft.intro, pages)}</p>
+     </header>`
+     }
+     ${p.draft.sections
+       .map(
+         (s, i) => `<section class="study-section">
+       <h2><span>${String(i + 1).padStart(2, '0')}</span>${esc(s.heading.replace(/^\d+[　\s]+/, ''))}<button type="button" class="quiet part-link" title="复制本节链接" aria-label="复制第 ${i + 1} 节链接" data-location="part=${i + 1}">${icon('link', 16)}</button></h2>
+       <p>${prose(s.body, pages)}</p>
+       <div class="proofs">${s.refs
+         .map((r) => {
+           const d = byId.get(r.id);
+           return `<button class="proof" data-proof="${refs.findIndex((x) => key(x) === key(r))}" aria-expanded="false" title="${esc(d.label + ' · ' + r.location)}">${icon(d.video ? 'video' : 'quote', 15)}${esc(label(d, r))}</button>`;
+         })
+         .join('')}</div></section>`,
+       )
+       .join('')}
+     <footer class="study-footer"><a class="quiet" href="#wiki/${encodeURIComponent(p.path)}">浏览主题 Wiki ${icon('next', 14)}</a><button class="quiet" id="study-top">返回顶部 ${icon('up', 14)}</button></footer>
+    </article>
+    <aside class="study-side">
+     <section id="proof-view" aria-live="polite"></section>
+     <div class="study-sources"><h3>全部来源 <small>${items.length}</small></h3>
+      ${items.map((d) => `<a rel="noopener" data-source-id="${d.id}" href="${reader(d)}" title="${esc(d.title)}">${icon(d.video ? 'video' : 'file', 17)}<span>${esc(d.label)}<small>${esc(author(d))} · ${d.video ? stamp(d.video.duration) : d.parts + (d.kind === 'code' ? ' 行有效代码及注释' : ' 段')}</small></span>${icon('book', 14)}</a>`).join('')}
+     </div>
+    </aside>
+   </div>
+   ${p.draft.guide ? '</details>' : ''}
+  </div>`;
+    bindCommands();
+    $$('[data-location]', main).forEach((btn) => {
+      btn.onclick = () => copy(location.origin + '/' + deepLink(p, btn.dataset.location));
+    });
+    $('#study-select', main).onchange = (e) => (location.hash = linkTo(e.target.value));
+    $('#study-save', main).onclick = () => download(markdown(p, byId, refs, sourceTitle, stats), p.path);
+    $('#study-top', main).onclick = () => (main.scrollTop = 0);
+    const buttons = $$('.proof', main),
+      viewer = $('#proof-view', main),
+      side = $('.study-side', main);
+    const frame = $('#desk');
+    let narrow = frame.clientWidth <= 1050;
+    let active;
+    function show(btn, manual) {
+      if (active) active.setAttribute('aria-expanded', 'false');
+      const hide = manual && narrow && btn === active;
+      active = hide ? null : btn;
+      viewer.hidden = !active;
+      if (!active) return;
+      const r = refs[Number(active.dataset.proof)],
+        d = byId.get(r.id);
+      active.setAttribute('aria-expanded', 'true');
+      viewer.innerHTML = inspect(d, r);
+      $$('[data-source-id]', main).forEach((a) =>
+        a.classList.toggle('referenced', a.dataset.sourceId === r.id),
+      );
+      if (narrow) {
+        active.closest('.proofs').after(viewer);
+        if (manual) viewer.scrollIntoView({ block: 'nearest' });
+      } else {
+        side.prepend(viewer);
+        side.scrollTop = 0;
+      }
+    }
+    bindGuide(main, (btn) => show(btn, false));
+    buttons.forEach((btn) => (btn.onclick = () => show(btn, true)));
+    const resize = () => {
+      if (side.isConnected) show(active ?? buttons[0], false);
+    };
+    const columns = new ResizeObserver(() => {
+      const next = frame.clientWidth <= 1050;
+      if (next === narrow) return;
+      narrow = next;
+      resize();
+    });
+    columns.observe(frame);
+    const observer = new MutationObserver(() => {
+      if (!side.isConnected) {
+        columns.disconnect();
+        observer.disconnect();
+      }
+    });
+    observer.observe(main, { childList: true });
+    resize();
+    if (part || useIndex >= 0) {
+      const notes = $('#source-notes', main);
+      const target = part ? $$('.study-section', main)[part - 1] : $('#guide-uses', main);
+      if (part) {
+        if (notes) notes.open = true;
+        show($('.proof', target), false);
+      } else $$('[data-use]', main)[useIndex].click();
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'start' });
+    }
+  } catch (e) {
+    if (pending.isConnected) main.innerHTML = empty('info', '无法读取专题', e.message);
+    else throw e;
+  }
+}
+export { study };

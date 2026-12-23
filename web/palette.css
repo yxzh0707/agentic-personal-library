@@ -1,0 +1,139 @@
+/* Shared by the shell, the embedded reader and the read-only version.
+   Original documents, photographs and video stills keep their own colours. */
+:is(:root, .reader-root) {
+  color-scheme: light;
+  --bg: #fff;
+  --paper: #fafafa;
+  --field: #f4f4f4;
+  --wash: #eee;
+  --line: #e7e7e7;
+  --border: #d5d5d5;
+  --chosen: #ededed;
+  --edge: #aaa;
+  --ink: #101010;
+  --body: #2b2b2b;
+  --muted: #5c5c5c;
+  --soft: #686868;
+  --accent: #121212;
+  --deep: #333;
+  --pill: #fff;
+  --mark: #e0e0e0;
+  --shadow: 0 10px 40px #0001;
+  --ui:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', system-ui,
+    sans-serif;
+  --mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  --tone: var(--ink);
+  --mint: var(--chosen);
+  --cream: var(--field);
+  --ochre: var(--body);
+  --error: var(--ink);
+  font: 14px/1.55 var(--ui);
+  background: var(--bg);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+}
+:is(:root, .reader-root)[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #000;
+  --paper: #070707;
+  --field: #121212;
+  --wash: #181818;
+  --line: #232323;
+  --border: #343434;
+  --chosen: #202020;
+  --edge: #555;
+  --ink: #f5f5f5;
+  --body: #d8d8d8;
+  --muted: #aaa;
+  --soft: #919191;
+  --accent: #f4f4f4;
+  --deep: #d9d9d9;
+  --pill: #2c2c2c;
+  --mark: #404040;
+  --shadow: 0 10px 40px #0007;
+}
+[data-theme='light'] :is(.identity, .brand) img[src='/mark.svg'] {
+  filter: invert(1);
+}
+* {
+  scrollbar-color: var(--border) transparent;
+  scrollbar-width: thin;
+}
+:is(button, a, input, select, summary, textarea):focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+::selection {
+  background: var(--accent);
+  color: var(--bg);
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.local-ref {
+  color: inherit;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--edge);
+}
+.local-ref:hover {
+  text-decoration-color: currentColor;
+}
+reading-grid {
+  display: block;
+  min-width: 0;
+}
+.table-pan:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 6px;
+  font: 12px/1.5 var(--ui);
+  color: var(--muted);
+  user-select: none;
+}
+.table-pan span {
+  margin-right: auto;
+}
+.table-pan button {
+  width: 36px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+}
+.table-pan button:enabled:hover {
+  background: var(--wash);
+}
+.table-pan button:disabled {
+  opacity: 0.42;
+}
+.reading-table.pin-first :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  box-shadow: 1px 0 var(--border);
+}
+.reading-table.pin-first tr td:first-child {
+  background: var(--bg);
+}
+.reading-table tr:is(.emphasis, .target, .flash-part) > * {
+  background: var(--mark);
+  color: var(--ink);
+}
+.reading-table tr:hover > td,
+.reading-table.pin-first tr:hover td:first-child {
+  background: var(--wash);
+}

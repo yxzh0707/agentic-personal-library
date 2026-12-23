@@ -1,0 +1,64 @@
+@media (min-width: 1140px) {
+  .personal-reading:not(.focused) .workspace {
+    grid-template-columns: var(--left) minmax(0, 1fr);
+  }
+}
+.personal-reading .notebook,
+.personal-reading .right-toggle {
+  display: none;
+}
+.personal-notice {
+  padding: 12px 16px;
+  margin: 0 0 22px;
+  background: var(--field);
+  border-left: 3px solid var(--green, var(--accent));
+  font: 14px/1.7 var(--ui, sans-serif);
+  color: var(--body);
+}
+.personal-text hr {
+  border: none;
+  border-top: 1px solid var(--line);
+  margin-block: 2em;
+}
+.reading-table {
+  max-width: 100%;
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow-x: auto;
+  margin-bottom: 1.2em;
+  white-space: normal;
+}
+.reading-table table {
+  width: 100%;
+  font-size: 0.9em;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.reading-table th,
+.reading-table td {
+  border-bottom: 1px solid var(--line);
+  padding: 0.55em;
+  text-align: left;
+  min-width: 5em;
+  white-space: nowrap;
+}
+.reading-table th {
+  background: var(--field);
+}
+.panel-body .personal-text {
+  line-height: 1.8;
+  white-space: pre-wrap;
+}
+.panel-body .personal-text h2 {
+  font-size: 19px;
+  margin: 1.5em 0 0.6em;
+}
+.panel-body .personal-text li {
+  margin-left: 1.4em;
+}
+.panel-body .personal-text a {
+  color: var(--accent);
+  text-decoration: underline;
+}

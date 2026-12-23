@@ -1,0 +1,1326 @@
+import { installLinks } from './links.js';
+import { card, preview } from './shelf.js';
+import { installBookmarks, setBookmarks, collection } from './collection.js';
+import {
+  $,
+  $$,
+  esc,
+  icon,
+  heading,
+  button,
+  empty,
+  copy,
+  spin,
+  api,
+  setToken,
+  post,
+  toast,
+  openModal,
+  closeButton,
+} from './ui.js';
+import { author, timeLink, clipNote } from './reader.js';
+import { visits, wikiAddress, parseWiki } from './navigation.js';
+import { atlas, atlasState, startAtlas, snapshotAtlas } from './atlas.js';
+import { atlasDirectory, projectURL } from './graph.js';
+import { installReview, reviewHistory } from './decisions.js';
+import { intake, reflect, requestList, requestIntake, xIntake } from './intake.js';
+import { study } from './study.js';
+import { installAssistant } from './assistant.js';
+const main = $('#main'),
+  look = $('#look'),
+  root = document.documentElement;
+const compact = matchMedia('(max-width: 590px)');
+const fullHint = look.placeholder;
+function hint() {
+  const name =
+    page === 'favorites'
+      ? '收藏'
+      : page === 'trash'
+        ? '回收站'
+        : page === 'wiki'
+          ? '主题与原文'
+          : page === 'pending'
+            ? '待审内容'
+            : page === 'experience'
+              ? '实践经验'
+              : topic && page === 'library'
+                ? '主题内资料'
+                : projectId
+                  ? '项目内资料'
+                  : '';
+  const long = name ? '搜索' + name : fullHint;
+  look.placeholder = compact.matches
+    ? '搜索' +
+      ({ favorites: '收藏', trash: '回收站', wiki: '主题', pending: '待审', experience: '经验' }[page] ||
+        '资料')
+    : long;
+  look.setAttribute('aria-label', long);
+  meaningButton();
+}
+compact.addEventListener('change', hint);
+const pathNames = {
+  library: '资料库',
+  favorites: '我的收藏',
+  trash: '回收站',
+  pending: '待审阅',
+  experience: '经验库',
+  study: '专题研读',
+  experiments: '实验研究',
+  strategies: '策略库',
+  wiki: '主题 Wiki',
+  requests: '采集任务',
+};
+const needsReview = (d) => (d?.reviewState ?? d?.status) === 'pending';
+const match = (s, q) =>
+  String(s ?? '')
+    .toLocaleLowerCase()
+    .includes(q.toLocaleLowerCase());
+let docs = [],
+  sources = [],
+  sourceTopics = [],
+  directory = atlasDirectory([]),
+  guides = [],
+  pendingStudies = 0,
+  pendingObservations = 0,
+  lessons = [],
+  topic = '',
+  selected = '',
+  filter = 'all',
+  sort = 'added',
+  searchOrder = 'match',
+  detail = 'text',
+  page = 'library',
+  current = null;
+let tasks = [],
+  projects = [],
+  projectId = '',
+  canX = false,
+  collecting = '',
+  mapView,
+  closeResearch,
+  record = { parked: [], log: [] };
+let generation = 0,
+  refreshingAtlas = false,
+  querySeq = 0,
+  queryTimer,
+  loadSeq = 0,
+  found = new Map(),
+  hasIndex = false,
+  topicsOpen = true;
+const mobile = matchMedia('(max-width: 930px)');
+const desk = $('#desk');
+const railInMenu = () => desk.clientWidth <= 930;
+$$('[data-icon]').forEach((n) => (n.innerHTML = icon(n.dataset.icon)));
+const switchRail = $('.rail-switch');
+function collapseRail(collapse) {
+  document.body.classList.toggle('compact-rail', collapse);
+  switchRail.title = collapse ? '展开侧栏' : '收起侧栏';
+  switchRail.setAttribute('aria-label', switchRail.title);
+  switchRail.setAttribute('aria-expanded', String(!collapse));
+}
+try {
+  collapseRail(localStorage.getItem('personal-library.rail') === 'compact');
+} catch {}
+switchRail.onclick = () => {
+  const collapse = !document.body.classList.contains('compact-rail');
+  collapseRail(collapse);
+  try {
+    localStorage.setItem('personal-library.rail', collapse ? 'compact' : 'open');
+  } catch {}
+};
+const hideMenu = () => {
+  root.classList.remove('menu-visible');
+  $('[data-do=menu]').setAttribute('aria-expanded', 'false');
+  $('#rail').inert = railInMenu();
+  main.inert = false;
+  $('.toolrow').inert = false;
+};
+mobile.addEventListener('change', () => {
+  hideMenu();
+  if (!mobile.matches) main.classList.remove('detail-open');
+  helper.changed();
+});
+hideMenu();
+let menuLayout = railInMenu();
+new ResizeObserver(() => {
+  if (menuLayout === railInMenu()) return;
+  menuLayout = railInMenu();
+  hideMenu();
+}).observe(desk);
+const reviewCount = () =>
+  [...docs, ...lessons].filter(needsReview).length + pendingStudies + pendingObservations;
+function markArea(domain) {
+  helper.changed();
+  $('.atlas-crumb strong').textContent = domain?.label || '全部领域';
+  for (const link of $$('#navigation [data-area]')) {
+    const active = link.dataset.area === domain?.path;
+    link.classList.toggle('active', active);
+    if (active) link.setAttribute('aria-current', 'location');
+    else link.removeAttribute('aria-current');
+  }
+}
+function areaLink(d) {
+  const url = d.project ? projectURL(d.project.id) : '#wiki/' + encodeURIComponent(d.path) + '?view=graph';
+  return `<a class="nav-row area-row" data-area="${esc(d.path)}" href="${esc(url)}">${icon(d.icon, 18)}<span>${esc(d.label)}</span><small>${d.ids.length}</small></a>`;
+}
+function nav() {
+  hint();
+  if (panel.hidden) document.title = pathNames[page] + ' · 个人知识库';
+  const inAtlas = page === 'wiki';
+  const railScroll =
+    document.body.classList.contains('wiki-open') === inAtlas ? $('#navigation').scrollTop : 0;
+  document.body.classList.toggle('wiki-open', inAtlas);
+  $('.atlas-crumb').hidden = !inAtlas;
+  if (inAtlas) markArea(null);
+  const paths = new Map();
+  for (const d of [...docs, ...lessons]) {
+    for (const t of new Set(d.topics.map((p) => p.split('/')[0]))) {
+      if (d.status !== 'personal' && !d.refs && !directory.visible.has(t)) continue;
+      paths.set(t, (paths.get(t) || 0) + 1);
+    }
+  }
+  const row = (id, symbol, n) =>
+    `<a class="nav-row ${page === id && !projectId && (!topic || id === 'study' || id === 'wiki') ? 'active' : ''}" href="#${id}" ${page === id && !projectId && (!topic || id === 'study' || id === 'wiki') ? 'aria-current="page"' : ''}>${icon(symbol, 19)}<span>${pathNames[id]}</span>${n !== undefined ? `<small>${n}</small>` : ''}</a>`;
+  $('#navigation').innerHTML =
+    (inAtlas && directory.roots.length
+      ? `<div class="nav-group map-domains">
+      <div class="eyebrow"><button data-do="all-areas">全部领域　${directory.roots.length}</button>
+       <button data-do="nav-tools" title="前往工作台导航">工作台 ${icon('down', 13)}</button></div>
+      ${directory.roots.map(areaLink).join('')}</div>`
+      : '') +
+    `<div class="nav-group">${row('library', 'library', docs.length)}${row('favorites', 'bookmark')}${row('wiki', 'network')}${row('pending', 'inbox', reviewCount())}${row('experience', 'idea', lessons.length)}
+ ${row('requests', 'tray', tasks.filter((t) => ['queued', 'collecting'].includes(t.status)).length || undefined)}${row('trash', 'trash')}</div>
+ <div class="nav-group"><div class="eyebrow">学习与调研</div>
+ <button class="nav-row" data-agent="research">${icon('magnify', 19)}<span>领域调研</span></button>
+ ${row('study', 'book')}
+ ${row('experiments', 'flask')}
+ ${row('strategies', 'target')}
+ <button class="nav-row" data-agent="daily">${icon('clock', 19)}<span>每日观察</span><small data-daily-count></small></button></div>
+ ${
+   projects.length
+     ? `<div class="nav-group"><div class="eyebrow">关联项目</div>
+ ${projects.map((p) => `<a href="#library?project=${encodeURIComponent(p.project)}" class="nav-row ${p.project === projectId ? 'active' : ''}" ${p.project === projectId ? 'aria-current="page"' : ''}>${icon('folder', 19)}<span>${esc(p.label)}</span><small>${docs.filter((d) => d.status !== 'personal' && d.linked?.project === p.project).length}</small></a>`).join('')}</div>`
+     : ''
+ }
+ ${
+   !inAtlas && (paths.size || directory.projects.length)
+     ? `<div class="nav-group topics"><button class="eyebrow" data-do="toggle-paths" aria-expanded="${topicsOpen}">主题目录 ${icon(topicsOpen ? 'down' : 'next', 14)}</button>
+ ${
+   topicsOpen
+     ? directory.roots
+         .filter((r) => r.project)
+         .map(areaLink)
+         .join('') +
+       [...paths]
+         .map(
+           ([t, n]) =>
+             `<button class="nav-row folder ${page === 'library' && topic === t ? 'active' : ''}" data-do="topic" data-path="${esc(t)}" title="${esc(t)}"><i>${icon('folder', 17)}</i><span>${esc(t)}</span><small>${n}</small></button>`,
+         )
+         .join('')
+     : ''
+ }</div>`
+     : ''
+ }`;
+  $('#navigation').scrollTop = railScroll;
+  for (const link of $$('.nav-row', $('#navigation'))) {
+    const label = $('span', link).textContent;
+    link.title ||= label;
+    link.setAttribute('aria-label', label);
+  }
+}
+function projectHeader() {
+  if (!projectId) return '';
+  const i = projects.findIndex((p) => p.project === projectId);
+  return `<div class="project-header"><small>库内快照 · 按保存版本查看</small>
+    ${i >= 0 ? `<button class="quiet" data-do="project" data-value="${i}" title="离开资料库，前往本机项目工作台">前往项目 ${icon('link', 13)}</button>` : ''}</div>`;
+}
+// Rank exact and partial titles ahead of recent mentions. Discovery order
+// affects browsing only, never the evidence or review status of a document.
+function priority(d, query) {
+  const titles = [d.label, d.title].map((t) => (t || '').toLocaleLowerCase());
+  if (titles.includes(query)) return 0;
+  if (titles.some((t) => t.includes(query))) return 1;
+  if (match(d.author, query) || d.topics.some((t) => match(t, query))) return 2;
+  const h = found.get(d.id);
+  return !h ? 5 : h.via ? 4 + (h.rank || 0) / 100 : 3;
+}
+function visible() {
+  const needle = look.value.trim().toLocaleLowerCase();
+  const order = needle ? searchOrder : sort;
+  const list =
+    page === 'experience'
+      ? lessons
+      : page === 'pending'
+        ? [...docs, ...lessons].filter(needsReview)
+        : topic
+          ? [...docs, ...lessons]
+          : docs;
+  return list
+    .filter((d) => {
+      if (projectId && (d.status === 'personal' || d.linked?.project !== projectId)) return false;
+      if (topic && !d.topics.some((t) => t === topic || t.startsWith(topic + '/'))) return false;
+      if (
+        (filter === 'approved' && !['approved', 'source'].includes(d.status)) ||
+        (filter === 'personal' && d.status !== 'personal') ||
+        (filter === 'pending' && !needsReview(d))
+      )
+        return false;
+      if ((filter === 'experience' && !d.refs) || (filter === 'source' && d.refs)) return false;
+      return (
+        !needle ||
+        found.has(d.id) ||
+        [
+          d.title,
+          d.label,
+          d.author,
+          d.handle,
+          d.brief,
+          d.summary,
+          d.when,
+          d.action,
+          d.result,
+          d.exception,
+          d.note,
+          d.status !== 'personal' && !d.refs ? directory.keywords.get(d.id) : '',
+          ...d.topics,
+          ...(d.tags ?? []),
+          ...(d.refs ?? []).map((x) => x.quote),
+        ].some((s) => match(s, needle))
+      );
+    })
+    .sort((a, b) => {
+      if (order === 'title') return a.label.localeCompare(b.label, 'zh');
+      if (order === 'recent') return (b.published ?? b.created).localeCompare(a.published ?? a.created);
+      const byMatch = order === 'match' ? priority(a, needle) - priority(b, needle) : 0;
+      return byMatch || b.created.localeCompare(a.created);
+    });
+}
+function reviewLinks() {
+  if (page !== 'pending' || (!pendingStudies && !pendingObservations)) return '';
+  return `<nav class="review-links" aria-label="其他待审内容">
+    ${pendingStudies ? `<a href="#study?pending">${icon('book', 15)}专题 ${pendingStudies} ${icon('next', 13)}</a>` : ''}
+    ${pendingObservations ? `<button type="button" data-agent="daily">${icon('clock', 15)}观察 ${pendingObservations} ${icon('next', 13)}</button>` : ''}
+  </nav>`;
+}
+function pageList() {
+  generation++;
+  current = null;
+  main.className = 'shelf';
+  const scope =
+    topic || (projectId && (projects.find((p) => p.project === projectId)?.label || '项目资料'));
+  const title = scope || (look.value.trim() ? '搜索结果' : pathNames[page]);
+  const items = visible();
+  const allReviews = page === 'pending' && !look.value.trim() && filter === 'all';
+  if (!items.some((d) => d.id === selected)) {
+    selected = items[0]?.id ?? '';
+    detail = page === 'pending' ? 'summary' : 'text';
+  }
+
+  const tabs =
+    page === 'pending' || topic
+      ? [
+          ['all', page === 'pending' ? '本页全部' : '全部'],
+          ['source', page === 'pending' ? '单篇整理' : '原始资料'],
+          ['experience', '经验'],
+        ]
+      : [
+          ['all', '全部'],
+          ['pending', '待审阅'],
+          ['approved', '正式来源'],
+        ];
+  if (page === 'library' && !topic && !projectId && docs.some((d) => d.status === 'personal'))
+    tabs.push(['personal', '特殊标记']);
+  const isLessons = page === 'experience';
+  const otherReviews = reviewLinks();
+  const emptyReviews =
+    allReviews && !items.length
+      ? empty(
+          'inbox',
+          otherReviews ? '单篇整理与经验已处理完' : '没有待审内容',
+          otherReviews ? '可从上方进入其他待审内容。' : '新整理、专题、观察与经验会分别列在这里。',
+        )
+      : '';
+  main.innerHTML = `<section class="list-side">
+  <div class="list-heading"><div class="title-line">${heading(title, allReviews ? reviewCount() : items.length)}${scope ? button('close', projectId ? '取消项目筛选' : '取消主题筛选', 'data-do="clear-topic"') : ''}</div>
+  <label class="sort">${icon('sortArrows', 15)}<select aria-label="排序方式" id="sort">${[
+    ...(look.value.trim() ? [['match', '最相关']] : []),
+    ['added', '最近添加'],
+    ['recent', '最新发布'],
+    ['title', '标题排序'],
+  ]
+    .map(
+      ([k, l]) =>
+        `<option value="${k}" ${(look.value.trim() ? searchOrder : sort) === k ? 'selected' : ''}>${l}</option>`,
+    )
+    .join('')}</select>${icon('down', 13)}</label></div>
+  ${projectHeader()}
+  ${otherReviews}
+  <div class="list-options"><div class="seg">${tabs.map(([v, name]) => `<button data-do="filter" data-value="${v}" aria-pressed="${filter === v}">${name}</button>`).join('')}</div>${page === 'pending' ? '<button class="quiet" data-do="history">审核记录</button>' : isLessons ? '<small>已绑定原文依据</small>' : ''}</div>
+  <div class="entries" id="entries">${items.map((d) => card(d, selected, found, look.value.trim())).join('') || emptyReviews || empty(isLessons ? 'idea' : 'book', look.value ? '没有匹配的资料' : isLessons ? '暂时没有经验' : '这里还没有资料', look.value ? '可更换关键词，或清除当前筛选。' : isLessons ? '从原文中选择一段依据，再提交一条有适用条件的经验。' : '添加文字资料后，可在这里逐篇核对内容。', look.value || filter !== 'all' ? '<button data-do="clear" class="secondary">清除筛选</button>' : isLessons ? '<a href="#library" class="secondary">查看原始资料</a>' : '<button data-do="add" class="secondary">添加资料</button>')}</div>
+  </section>
+  <aside id="preview" class="preview" aria-label="资料检视"></aside>`;
+  if (items.length) {
+    $('.entry.chosen')?.scrollIntoView({ block: 'nearest' });
+    return showItem(selected);
+  } else {
+    helper.changed();
+    $('#preview').innerHTML = isLessons
+      ? empty('idea', '经验检视', '选中一条经验后，可以核对适用条件、实际结果和原文依据。')
+      : empty('panel', '资料检视', '选中左侧的资料后，在这里查看原文、出处和整理结果。');
+  }
+}
+function openPreview() {
+  if (!mobile.matches || main.classList.contains('detail-open')) return;
+  trail.enterPreview();
+  main.classList.add('detail-open');
+  helper.changed();
+}
+function returnToList(saved) {
+  main.classList.remove('detail-open');
+  helper.changed();
+  // The list could not restore scrollTop while hidden during Forward.
+  const entries = $('#entries', main);
+  if (entries && saved?.list !== undefined) entries.scrollTop = saved.list;
+  const row = $('.entry.chosen', main);
+  row?.focus({ preventScroll: true });
+  row?.scrollIntoView({ block: 'nearest' });
+}
+async function showItem(id, open = false, part = 0) {
+  const panel = $('#preview');
+  if (!panel) return;
+  if (current?.card.id !== id) current = null;
+  if (open) openPreview();
+  selected = id;
+  helper.changed();
+  $$('.entry').forEach((el) => {
+    el.classList.toggle('chosen', el.dataset.id === id);
+    el.setAttribute('aria-pressed', String(el.dataset.id === id));
+  });
+  const key = ++generation;
+  try {
+    const lesson = lessons.find((d) => d.id === id);
+    if (lesson) {
+      current = { card: lesson };
+      drawPanel();
+      return;
+    }
+    if (current?.card.id !== id) {
+      panel.innerHTML = `<div class="empty">${spin()}</div>`;
+      const doc = await api('items/' + id);
+      if (key !== generation) return;
+      current = doc;
+    }
+    const target = part || found.get(id)?.n || 0;
+    if (target) detail = 'text';
+    drawPanel(target);
+  } catch (e) {
+    if (key === generation)
+      panel.innerHTML = empty(
+        'info',
+        '暂时无法读取',
+        e.message,
+        '<button class="secondary" data-do="sync">重新载入</button><button class="secondary" data-do="back">返回列表</button>',
+      );
+  }
+}
+function enlargeFrame(d, n, stamp) {
+  const frames = d.frames;
+  const chosen = frames.indexOf(n);
+  if (chosen === -1) return;
+  const timeFor = (part) => d.citations.find((c) => c.part === part)?.time || (part === n ? stamp : '');
+  const win = openModal(
+    `<div class="modal-h"><h2 id="modal-title">${icon('video', 19)} ${esc(author(d))} · 关键帧</h2>${closeButton()}</div>
+ <div class="film-strip"></div><div class="frame-stage"></div><div class="caption"></div>`,
+    'frame-modal',
+  );
+  function paint(at) {
+    const part = frames[at],
+      time = timeFor(part),
+      note = clipNote(d, time);
+    $('.film-strip', win).innerHTML = frames
+      .map(
+        (x, i) =>
+          `<button class="proof" data-slot="${i}" aria-pressed="${at === i}">${esc(timeFor(x) || '片段 ' + x)}</button>`,
+      )
+      .join('');
+    $('.frame-stage', win).innerHTML =
+      `<button class="frame-zoom" type="button" aria-pressed="false" aria-label="放大或还原画面"><img src="/api/items/${d.id}/frames/${part}" alt="${esc(author(d) + ' ' + time)}"></button>`;
+    const zoom = $('.frame-zoom', win);
+    zoom.onclick = () =>
+      zoom.setAttribute('aria-pressed', String(zoom.getAttribute('aria-pressed') !== 'true'));
+    $('.caption', win).innerHTML =
+      `<div>${timeLink(d, time)}<strong>${esc(d.label)}</strong></div>${note ? `<p>${esc(note)}</p>` : ''}`;
+    $$('[data-slot]', win).forEach(
+      (b) =>
+        (b.onclick = () => {
+          paint(Number(b.dataset.slot));
+          $('[aria-pressed=true]', win)?.focus({ preventScroll: true });
+        }),
+    );
+  }
+  paint(chosen);
+  win.onkeydown = (e) => {
+    if (!win.classList.contains('frame-modal') || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    e.preventDefault();
+    const at = Number($('.film-strip [aria-pressed=true]', win).dataset.slot);
+    const i = (at + (e.key === 'ArrowLeft' ? -1 : 1) + frames.length) % frames.length;
+    $(`[data-slot="${i}"]`, win).click();
+  };
+  win.addEventListener('close', () => (win.onkeydown = null), { once: true });
+}
+document.addEventListener('click', (e) => {
+  const a = e.composedPath()[0]?.closest?.('a[data-image]');
+  if (!a) return;
+  e.preventDefault();
+  const d = docs.find((doc) => doc.id === a.dataset.image);
+  if (d?.frames?.includes(Number(a.dataset.frame))) {
+    enlargeFrame(d, Number(a.dataset.frame), a.dataset.stamp);
+  }
+});
+
+function drawPanel(part = 0) {
+  const target = $('#preview');
+  if (!current || !target) return;
+  target.innerHTML = preview(current, { detail, docs, guides, part, query: look.value.trim() });
+  if (part > 0) {
+    const node =
+      $(`[data-row-parts~="${Number(part)}"]`, target) || $(`.part[data-at~="${Number(part)}"]`, target);
+    if (node) {
+      node.classList.add('target');
+      const scroller = $('.panel-body', target);
+      scroller.scrollTop +=
+        node.getBoundingClientRect().top -
+        scroller.getBoundingClientRect().top -
+        Math.max(72, (scroller.clientHeight - node.offsetHeight) / 2);
+    }
+  }
+}
+function draw() {
+  main.dataset.ready = '1';
+  closeResearch?.();
+  closeResearch = null;
+  mapView?.destroy();
+  mapView = null;
+  nav();
+  helper.changed();
+  if (page === 'favorites' || page === 'trash') {
+    const ticket = ++generation;
+    current = null;
+    main.className = 'tools collections';
+    return collection(main, page, docs, lessons, record.parked, look.value, async (id) => {
+      await go('experience');
+      if (page === 'experience') await showItem(id, true);
+    }).catch((error) => {
+      if (ticket === generation)
+        main.innerHTML = empty(
+          'refresh',
+          '暂时无法读取' + pathNames[page],
+          error.message,
+          '<button class="secondary" data-do="sync">重新载入</button>',
+        );
+    });
+  }
+  if (page === 'experiments' || page === 'strategies') {
+    const ticket = ++generation;
+    const hash = panel.hidden ? location.hash : originHash;
+    const route = page;
+    current = null;
+    main.className = 'tools ' + route;
+    main.scrollTop = 0;
+    main.innerHTML = `<div class="empty">${spin()}正在读取${pathNames[route]}</div>`;
+    const view = route === 'strategies' ? import('./strategies.js') : import('./experiments.js');
+    return view
+      .then((module) => {
+        if (ticket === generation) return module[route](main, hash, moveInline, sources, directory);
+      })
+      .then((close) => {
+        if (ticket === generation) closeResearch = close;
+        else close?.();
+      })
+      .catch((error) => {
+        if (ticket === generation)
+          main.innerHTML = empty(
+            'refresh',
+            '暂时无法读取' + pathNames[route],
+            error.message,
+            `<a class="secondary" href="#${route}">全部项目</a><button class="secondary" data-do="sync">重新载入</button>`,
+          );
+      });
+  }
+  if (page === 'wiki') {
+    const ticket = ++generation;
+    current = null;
+    main.className = 'atlas';
+    main.scrollTop = 0;
+    return atlas(
+      main,
+      topic,
+      sources,
+      look.value.trim(),
+      new Map([...found].filter(([, hit]) => hit.status !== 'personal')),
+      {
+        remember: trail.remember,
+        sourceChanged: helper.changed,
+        push: trail.push,
+        arrive: trail.arrive,
+        mark: markArea,
+        reconcile: refreshingAtlas
+          ? undefined
+          : async () => {
+              if (generation !== ticket) return;
+              refreshingAtlas = true;
+              try {
+                await refresh('', false, true);
+              } finally {
+                refreshingAtlas = false;
+              }
+            },
+        choose(area) {
+          topic = area;
+          const url = wikiAddress(area, atlasState);
+          if (url !== location.hash) {
+            trail.push(url);
+            trail.arrive();
+          }
+        },
+      },
+      directory,
+    ).then((view) => {
+      if (ticket === generation) mapView = view;
+      else view?.destroy();
+    });
+  }
+  if (page === 'requests') {
+    generation++;
+    current = null;
+    main.className = 'tools';
+    main.scrollTop = 0;
+    requestList(main, tasks, sources, canX, collecting);
+    return;
+  }
+  if (page === 'study') {
+    generation++;
+    current = null;
+    main.className = 'tools';
+    main.scrollTop = 0;
+    return study(main, topic, sources, directory);
+  } else return pageList();
+}
+
+const panel = $('#read-panel');
+let readerModule,
+  readingToken = 0,
+  returnFocus,
+  originHash = '',
+  readingTitle = '',
+  parentView;
+function dismissReader() {
+  if (panel.hidden) return;
+  ++readingToken;
+  readerModule?.leaveReader();
+  panel.hidden = true;
+  root.classList.remove('reading-open');
+  helper.changed();
+  document.title = readingTitle;
+  if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+  else main.focus({ preventScroll: true });
+}
+function returnFromReading() {
+  if (panel.hidden) return;
+  if (history.state?.readFrom === originHash && originHash) {
+    history.back();
+  } else {
+    history.replaceState(null, '', '/' + (originHash || '#library'));
+    dismissReader();
+    if (!parentView?.isConnected) fromURL();
+  }
+}
+panel.addEventListener('return', returnFromReading);
+
+async function inlineRead(id, part = 0, view = 'text', wiki = null, restore = false) {
+  if (!docs.some((d) => d.id === id)) {
+    if (restore) {
+      const previous = panel.hidden ? history.state?.readFrom : originHash;
+      history.replaceState(null, '', '/' + (previous || '#library'));
+      dismissReader();
+      if (!parentView?.isConnected || location.hash !== originHash) fromURL();
+    }
+    return toast('资料已移出当前视图，请刷新资料库');
+  }
+  const key = ++readingToken;
+  // Following a citation is a new reading step. Tab switches, section jumps
+  // and refreshes still update the current document in place.
+  const opening = panel.hidden;
+  const nested = !opening && !restore && readingTarget()?.id !== id;
+  if (opening) {
+    if (!restore) parentView = main.firstElementChild;
+    originHash = restore ? history.state?.readFrom || '#library' : location.hash || '#library';
+    readingTitle = document.title;
+    returnFocus = document.activeElement;
+    panel.hidden = false;
+    root.classList.add('reading-open');
+    hideMenu();
+  }
+  if (!restore && (opening || nested)) {
+    if (!location.hash) history.replaceState(null, '', '/#library');
+    history.pushState({ readFrom: originHash, nested }, '', '/#read/' + id + (part ? '/text/' + part : ''));
+  }
+  helper.changed();
+  try {
+    readerModule = await import('./app.js');
+    if (key !== readingToken || panel.hidden) return;
+    const originPage = originHash.slice(1).split(/[/?]/)[0];
+    await readerModule.showReader(
+      id,
+      view,
+      part,
+      wiki,
+      history.state?.nested ? '返回上一篇' : '返回' + (pathNames[originPage] || '资料库'),
+      docs,
+      topic,
+    );
+  } catch (err) {
+    if (key !== readingToken) return;
+    dismissReader();
+    history.replaceState(null, '', '/' + originHash);
+    if (!parentView?.isConnected) fromURL();
+    toast('暂时无法显示原文。' + err.message);
+  }
+}
+function readingTarget() {
+  const [hash, options] = location.hash.split('?');
+  const m = hash.match(/^#(?:read\/)?([a-f0-9]{20})(?:\/(text|shot|assets))?(?:\/(\d+))?$/);
+  if (!m) return;
+  return {
+    id: m[1],
+    view: m[2] || 'text',
+    part: Number(m[3]) || 0,
+    wiki: new URLSearchParams(options || location.search).get('wiki'),
+  };
+}
+function moveInline(fragment) {
+  if (
+    !/^(?:(?:wiki|library)\?project=|(?:library|favorites|trash|requests|pending|experience|wiki|study|study\?pending|experiments|strategies)$|(?:topic|study|wiki|experiments|strategies)\/)/.test(
+      fragment,
+    )
+  )
+    return;
+  if (!panel.hidden && '#' + fragment === originHash) return returnFromReading();
+  dismissReader();
+  if (location.hash !== '#' + fragment) trail.push('/#' + fragment);
+  fromURL();
+}
+document.addEventListener('library:read', async (e) => {
+  if (!docs.some((d) => d.id === e.detail.id)) await refresh('', false, true);
+  inlineRead(e.detail.id);
+});
+
+// Enter a view through the same route for links, shortcuts and Back/Forward.
+// Keep live documents out of the snapshot. A restored view rechecks the vault.
+const trail = visits(main, () => ({
+  page,
+  topic,
+  sort,
+  searchOrder,
+  selected,
+  filter,
+  detail,
+  query: ['study', 'requests', 'experiments', 'strategies'].includes(page) ? '' : look.value,
+  atlas: page === 'wiki' ? snapshotAtlas(main) : null,
+}));
+async function go(key, area = '', suffix = '', wiki = {}) {
+  dismissReader();
+  clearTimeout(queryTimer);
+  trail.remember();
+  mapView?.destroy();
+  mapView = null;
+  const hash = wiki.project
+    ? projectURL(wiki.project)
+    : '#' +
+      (area
+        ? (key === 'study' ? 'study/' : key === 'wiki' ? 'wiki/' : 'topic/') + encodeURIComponent(area)
+        : key) +
+      suffix;
+  if (location.hash !== hash) {
+    if (location.hash) trail.push(hash);
+    else history.replaceState(null, '', hash);
+  }
+  const visit = trail.arrive();
+  const saved = visit?.page === key && visit.topic === area ? visit : null;
+  look.removeAttribute('aria-busy');
+  page = key;
+  projectId = key === 'library' ? new URLSearchParams(suffix).get('project') || '' : '';
+  topic = area;
+  filter = saved?.filter ?? 'all';
+  detail = saved?.detail ?? (page === 'pending' ? 'summary' : 'text');
+  selected = saved?.selected ?? '';
+  sort = saved?.sort ?? sort;
+  searchOrder = saved?.searchOrder ?? 'match';
+  look.value = saved?.query ?? '';
+  found.clear();
+  querySeq++;
+  if (key === 'wiki') startAtlas(area, wiki, saved?.atlas);
+  hideMenu();
+  if (look.value) await searchHere();
+  else await draw();
+  if (saved && page === key && topic === area) {
+    if (saved.mobileDetail && selected && mobile.matches && main.classList.contains('shelf'))
+      main.classList.add('detail-open');
+    trail.restore(saved);
+  }
+}
+
+function fromURL() {
+  const dest = readingTarget();
+  if (dest) {
+    if (!main.dataset.ready) {
+      page = 'library';
+      topic = '';
+      nav();
+    }
+    return inlineRead(dest.id, dest.part, dest.view, dest.wiki, true);
+  }
+  if (!panel.hidden) {
+    dismissReader();
+    if (location.hash === originHash && parentView?.isConnected) return;
+  }
+  const hash = location.hash.slice(1);
+  if (hash.startsWith('library?project=')) {
+    const id = new URLSearchParams(hash.slice(8)).get('project');
+    return go('library', '', id ? '?project=' + encodeURIComponent(id) : '');
+  }
+  if (hash === 'study?pending') return go('study', '', '?pending');
+  if (hash.startsWith('experiments/')) return go('experiments', '', hash.slice('experiments'.length));
+  if (hash.startsWith('strategies/')) return go('strategies', '', hash.slice('strategies'.length));
+  if (hash === 'wiki' || hash.startsWith('wiki/') || hash.startsWith('wiki?project=')) {
+    const wiki = parseWiki(hash);
+    const { name, source, part, suffix } = wiki;
+    const returning =
+      atlasState.source &&
+      !source &&
+      (name === atlasState.path || (!name && mapView?.origin === location.hash));
+    if (page === 'wiki' && mapView && (returning || (source && atlasState.path === name))) {
+      return mapView.restoreSource(source, part, trail.arrive());
+    }
+    return go('wiki', name, suffix, wiki);
+  }
+  if (hash.startsWith('study/')) {
+    try {
+      const [area, query] = hash.slice(6).split('?');
+      return go('study', decodeURIComponent(area), query ? '?' + query : '');
+    } catch {}
+  }
+  if (hash.startsWith('topic/')) {
+    try {
+      return go('library', decodeURIComponent(hash.slice(6)));
+    } catch {}
+  }
+  if (hash === 'compare') history.replaceState(null, '', '#library');
+  return go(Object.hasOwn(pathNames, hash) ? hash : 'library');
+}
+async function refresh(focusId = '', initial = false, afterReview = false) {
+  const run = ++loadSeq;
+  $('#sync').classList.add('busy');
+  try {
+    const [data, info] = await Promise.all([api('library?guides'), api('workbench')]);
+    if (run !== loadSeq) return;
+    docs = data.items;
+    hasIndex = !!info.navigation?.documents;
+    meaningButton();
+    // Build the shareable scope once per refresh, never on each navigation or drag.
+    sources = docs.filter((d) => d.status !== 'personal');
+    sourceTopics = [
+      ...new Set(
+        sources.flatMap((d) =>
+          d.topics.flatMap((p) => p.split('/').map((_, i, a) => a.slice(0, i + 1).join('/'))),
+        ),
+      ),
+    ];
+    directory = atlasDirectory(docs, data.atlas);
+    guides = data.guides;
+    pendingStudies = data.pendingStudies || 0;
+    pendingObservations = info.agent.observations.filter(needsReview).length;
+    record = info.history;
+    setBookmarks(info.saved);
+    current = null;
+    tasks = info.requests || [];
+    projects = (info.projects || []).filter((p) => p.project);
+    canX = info.canCollectX;
+    collecting = info.collecting;
+    lessons = info.experiences.map((d) => ({ ...d, label: d.title }));
+    setToken(info.token);
+    $('#signal').textContent = '本机资料库';
+    await helper.configure(info.agent, initial ? fromURL() : undefined);
+    if (run !== loadSeq) return;
+    if (focusId) {
+      trail.remember();
+      const entry = [...docs, ...lessons].find((d) => d.id === focusId);
+      projectId = '';
+      page = needsReview(entry) ? 'pending' : 'library';
+      topic = '';
+      look.value = '';
+      found.clear();
+      querySeq++;
+      filter = 'all';
+      detail = page === 'pending' ? 'summary' : 'text';
+      selected = focusId;
+      if (entry?.reviewState === 'raw') detail = 'text';
+      trail.push('#' + page);
+      trail.arrive();
+      await draw();
+      if (selected === focusId && mobile.matches) main.classList.add('detail-open');
+    } else if (!initial) {
+      const detailOpen = main.classList.contains('detail-open');
+      const list = $('#entries');
+      const listTop = list?.scrollTop || 0;
+      const previousRow = $('.entry.chosen', main);
+      const index = previousRow ? [...list.children].indexOf(previousRow) : -1;
+      const before = selected;
+      const offset = $('.panel-body')?.scrollTop || 0;
+      if (index >= 0) {
+        const items = visible();
+        if (!items.some((item) => item.id === selected)) {
+          selected = items[Math.min(index, items.length - 1)]?.id || '';
+          detail = page === 'pending' ? 'summary' : 'text';
+        }
+      }
+      await searchHere();
+      if (list && $('#entries')) {
+        $('#entries').scrollTop = listTop;
+        $('.entry.chosen')?.scrollIntoView({ block: 'nearest' });
+        if (before === selected && $('.panel-body')) $('.panel-body').scrollTop = offset;
+      }
+      if (detailOpen && selected && mobile.matches && main.classList.contains('shelf'))
+        main.classList.add('detail-open');
+      if (!afterReview) toast('已刷新本机资料');
+    }
+  } catch (e) {
+    $('#signal').textContent = '连接中断';
+    main.innerHTML = empty(
+      'refresh',
+      '无法读取资料',
+      e.message,
+      '<button class="secondary" data-do="sync">重新连接</button>',
+    );
+  } finally {
+    $('#sync').classList.remove('busy');
+  }
+}
+function meaningButton() {
+  const show =
+    hasIndex &&
+    !!look.value.trim() &&
+    ['library', 'wiki'].includes(page) &&
+    !['personal', 'experience'].includes(filter);
+  const button = $('#by-meaning');
+  button.hidden = !show;
+  if (!button.disabled) button.textContent = compact.matches ? '语义' : '按语义找';
+  $('.searchbar kbd').hidden = show;
+}
+$('#by-meaning').addEventListener('click', () => {
+  clearTimeout(queryTimer);
+  searchHere(true);
+});
+async function searchHere(byMeaning = false) {
+  meaningButton();
+  const key = ++querySeq;
+  const q = look.value.trim();
+  look.setAttribute('aria-busy', 'true');
+  try {
+    const hits =
+      q && page !== 'favorites' && page !== 'trash' ? await api('find?q=' + encodeURIComponent(q)) : [];
+    if (key !== querySeq) return;
+    if (byMeaning === true && q && !$('#by-meaning').hidden) {
+      const project = projectId || (page === 'wiki' && topic.startsWith('/') ? topic.slice(1) : '');
+      const scope = project ? { project } : topic ? { topic } : filter === 'approved' ? {} : { raw: true };
+      const button = $('#by-meaning');
+      button.disabled = true;
+      button.textContent = compact.matches ? '…' : '查找中…';
+      try {
+        const result = await post('tool', { scope, name: 'find_sources', query: q });
+        if (key !== querySeq) return;
+        result.evidence
+          .filter((e) => e.via)
+          .forEach((e, i) => hits.push({ id: e.id, n: e.part, text: e.text, via: e.via, rank: i }));
+        if (!result.evidence.some((e) => e.via)) toast('没有更多语义匹配，已保留原文检索结果。');
+      } finally {
+        button.disabled = false;
+        meaningButton();
+      }
+    }
+    found = new Map();
+    for (const h of hits) if (!found.has(h.id)) found.set(h.id, h);
+    // A follow-up read must see the mounted view after the catalogue is refreshed.
+    await draw();
+  } catch (e) {
+    if (key === querySeq) toast(e.message);
+  } finally {
+    if (key === querySeq) look.removeAttribute('aria-busy');
+  }
+}
+look.addEventListener('compositionend', () => look.dispatchEvent(new Event('input')));
+look.addEventListener('input', (e) => {
+  if (e.isComposing) return;
+  meaningButton();
+  if (!look.value.trim()) searchOrder = 'match';
+  else selected = '';
+  if (['study', 'requests', 'experiments', 'strategies'].includes(page)) {
+    trail.remember();
+    page = 'library';
+    projectId = '';
+    topic = '';
+    filter = 'all';
+    trail.push('#library');
+    trail.arrive();
+  }
+  detail = page === 'pending' ? 'summary' : 'text';
+  querySeq++;
+  clearTimeout(queryTimer);
+  queryTimer = setTimeout(searchHere, 150);
+});
+main.addEventListener('change', (e) => {
+  if (e.target.id === 'sort') {
+    if (look.value.trim()) searchOrder = e.target.value;
+    else sort = e.target.value;
+    pageList();
+  }
+});
+$('#navigation').addEventListener('click', (e) => {
+  const a = e.target.closest('a[href^="#"]');
+  if (a) {
+    e.preventDefault();
+    moveInline(a.hash.slice(1));
+  }
+});
+window.addEventListener('hashchange', fromURL);
+window.addEventListener('popstate', () => {
+  if (!panel.hidden || !main.classList.contains('shelf')) return;
+  const transition = trail.previewTransition();
+  if (transition === 'detail') return fromURL();
+  if (transition === 'list') {
+    trail.remember();
+    returnToList(trail.arrive());
+  }
+});
+window.addEventListener('keydown', async (e) => {
+  if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || $('dialog[open]')) return;
+  if (!panel.hidden) {
+    if (e.key === 'Escape') returnFromReading();
+    return;
+  }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    hideMenu();
+    look.focus();
+    look.select();
+    return;
+  }
+  if (e.key === 'Escape') {
+    if (root.classList.contains('menu-visible')) {
+      hideMenu();
+      return $('[data-do=menu]').focus();
+    }
+    if (e.target.matches('input[type=search]') && e.target.value) {
+      e.preventDefault();
+      e.target.value = '';
+      e.target.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
+    if (page === 'wiki' && mapView) return mapView.escape();
+    if (main.classList.contains('detail-open')) return $('[data-do=back]')?.click();
+    if (e.target === look) look.blur();
+    return;
+  }
+  if (e.key === 'Enter' && e.target === look) {
+    e.preventDefault();
+    clearTimeout(queryTimer);
+    const query = look.value;
+    await searchHere();
+    if (look.value !== query || document.activeElement !== look) return;
+    const node = $(
+      '#main [data-graph]:not([hidden]) :is([data-node],[data-center])[aria-pressed=true],#main [data-index]:not([hidden]) .tree-row[aria-pressed=true],#main [data-documents]:not([hidden]) .branch-fork:not([hidden]) [data-article]',
+    );
+    if (page === 'wiki') return node?.focus({ preventScroll: true });
+    if (selected && main.classList.contains('shelf')) {
+      if (mobile.matches) openPreview();
+      else $('.entry.chosen')?.focus();
+    }
+    return;
+  }
+  const row = e.target.closest('.entry');
+  if (!row || e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
+  if (e.key === 'Enter' && row.classList.contains('chosen') && !mobile.matches && $('.full-read')) {
+    e.preventDefault();
+    return $('.full-read').click();
+  }
+  const next = {
+    ArrowDown: row.nextElementSibling,
+    ArrowUp: row.previousElementSibling,
+    Home: row.parentElement.firstElementChild,
+    End: row.parentElement.lastElementChild,
+  }[e.key];
+  if (!next?.classList?.contains('entry')) return;
+  e.preventDefault();
+  next.focus({ preventScroll: true });
+  next.scrollIntoView({ block: 'nearest' });
+  if (!mobile.matches) next.click();
+});
+document.addEventListener('click', async (e) => {
+  const studySource = e.target.closest('[data-study-source]');
+  if (studySource && page === 'study') return inlineRead(studySource.dataset.studySource);
+  const check = e.target.closest('[data-check-sources]');
+  if (check && page === 'study') {
+    return go('wiki', check.dataset.checkSources, '', { tab: 'docs' });
+  }
+  const b = e.target.closest('[data-do]');
+  if (!b) return;
+  const { do: action, value, id, path, at } = b.dataset;
+  if (action === 'skip') {
+    e.preventDefault();
+    main.focus();
+    return;
+  }
+  if (action === 'history')
+    return openModal(
+      `<div class="modal-h"><h2 id="modal-title">审核记录</h2>${closeButton()}</div>${reviewHistory(record)}`,
+      'history-modal',
+    );
+  if (action === 'project' && projects[value]) return location.assign(projects[value].url);
+  if (action === 'hide') return hideMenu();
+  if (action === 'all-areas') {
+    hideMenu();
+    if (!mapView) return go('wiki', directory.roots[0]?.path || '', '?view=all', { view: 'all' });
+    mapView.allAreas();
+    if (look.value) {
+      clearTimeout(queryTimer);
+      look.value = '';
+      return searchHere();
+    }
+    return;
+  }
+  if (action === 'nav-tools') {
+    const first = $('#navigation [href="#library"]');
+    first?.scrollIntoView({ block: 'start' });
+    return first?.focus({ preventScroll: true });
+  }
+  if (action === 'menu') {
+    root.classList.add('menu-visible');
+    $('[data-do=menu]').setAttribute('aria-expanded', 'true');
+    $('#rail').inert = false;
+    main.inert = true;
+    $('.toolrow').inert = true;
+    $('.identity button').focus();
+    return;
+  }
+  if (action === 'close') return $('#modal').close();
+  if (action === 'sync') return refresh();
+  if (action === 'toggle-paths') {
+    topicsOpen = !topicsOpen;
+    nav();
+    return;
+  }
+  if (action === 'topic') return go('library', path);
+  if (action === 'clear-topic') return go('library');
+  if (action === 'clear') {
+    clearTimeout(queryTimer);
+    filter = 'all';
+    searchOrder = 'match';
+    look.value = '';
+    return searchHere();
+  }
+  if (action === 'select') {
+    if (id === current?.card.id && id === selected) return openPreview();
+    detail = page === 'pending' ? 'summary' : 'text';
+    return showItem(id, true);
+  }
+  if (action === 'back') {
+    if (history.state?.list) return history.back();
+    return returnToList();
+  }
+  if (action === 'filter') {
+    filter = value;
+    meaningButton();
+    detail = page === 'pending' ? 'summary' : 'text';
+    return pageList();
+  }
+  if (action === 'tag') {
+    look.value = b.dataset.text;
+    return searchHere();
+  }
+  if (action === 'detail') {
+    if (detail === value || !current) return;
+    const panelScroll = (current.panelScroll ??= {});
+    panelScroll[detail] = $('.panel-body').scrollTop;
+    detail = value;
+    drawPanel();
+    $('.panel-body').scrollTop = panelScroll[detail] ?? 0;
+    $('.slim-tabs button[aria-pressed=true]')?.focus({ preventScroll: true });
+    return;
+  }
+  if (action === 'jump') {
+    if (!current) return;
+    (current.panelScroll ??= {})[detail] = $('.panel-body').scrollTop;
+    detail = 'text';
+    drawPanel(Number(at));
+    return;
+  }
+  if (action === 'copy' && current) {
+    const block = current.blocks.find((b) => b.positions.some((p) => p.n === Number(at)));
+    if (block) copy(block.text);
+    return;
+  }
+  if (action === 'task-add')
+    return requestIntake(async () => {
+      await refresh('', false, true);
+      go('requests');
+    });
+  if (action === 'task-open') return inlineRead(id);
+  const doneTask = async (id) => {
+    await refresh('', false, true);
+    if (typeof id === 'string' && docs.some((d) => d.id === id && d.status !== 'personal')) {
+      go(needsReview(docs.find((d) => d.id === id)) ? 'pending' : 'library');
+      await showItem(id, true);
+    } else go('requests');
+  };
+  if (action === 'x-open') {
+    const task = tasks.find((t) => t.requestId === id);
+    if (task) return xIntake(refresh, doneTask, task.url, task);
+  }
+  if (action === 'add') return intake(refresh, doneTask, canX);
+  if (action === 'reflect' && current && current.card.status !== 'personal')
+    return reflect(current, refresh);
+});
+const helper = installAssistant({
+  observationsChanged(rows) {
+    const count = rows.filter(needsReview).length;
+    if (count === pendingObservations) return;
+    pendingObservations = count;
+    const badge = $('#navigation [href="#pending"] small');
+    if (badge) badge.textContent = reviewCount();
+    if (page === 'pending' && panel.hidden) pageList();
+  },
+  context() {
+    const activePath = panel.hidden ? (page === 'wiki' ? atlasState.path : topic) : '';
+    const place =
+      page === 'wiki' && activePath.startsWith('/')
+        ? directory.projects.find((p) => p.id === activePath.slice(1))
+        : null;
+    const path = activePath.startsWith('/') ? '' : activePath;
+    const id = !panel.hidden
+      ? readingTarget()?.id
+      : page === 'wiki'
+        ? atlasState.source
+        : ['library', 'pending'].includes(page) &&
+            (!mobile.matches || main.classList.contains('detail-open'))
+          ? selected
+          : '';
+    const doc = id && docs.find((d) => d.id === id);
+    return {
+      path,
+      reading: !panel.hidden || (page === 'wiki' && !!atlasState.source),
+      topicLabel: (name) => directory.locate(name)?.label || name,
+      documentLabel: (id) => directory.titles[id],
+      project: panel.hidden
+        ? place && sources.some((d) => d.linked?.project === place.id)
+          ? place.id
+          : projectId
+        : '',
+      doc: doc?.status === 'personal' ? null : doc,
+      restricted: doc?.status === 'personal',
+      topics: sourceTopics,
+      docs: sources,
+    };
+  },
+  hideMenu,
+  refresh: () => refresh('', false, true),
+  async read(id, part) {
+    if (!docs.some((d) => d.id === id && d.status !== 'personal'))
+      return toast('资料已变化，请刷新后核对。');
+    hideMenu();
+    if (panel.hidden && page === 'wiki' && mapView?.includes(id)) return mapView.openDoc(id, part);
+    return inlineRead(id, part);
+  },
+  go,
+  collect: (question, path) =>
+    requestIntake(
+      async () => {
+        await refresh('', false, true);
+        go('requests');
+      },
+      '',
+      path,
+      question,
+    ),
+  intake: () => $('.toolrow [data-do=add]').click(),
+});
+panel.addEventListener('reader-change', helper.changed);
+installBookmarks(() => {
+  if (page !== 'favorites') return;
+  if (panel.hidden) draw();
+  else parentView = null;
+});
+installReview({
+  onError: toast,
+  onChange: async (change) => {
+    if (change && $('#modal').classList.contains('history-modal')) $('#modal').close();
+    if (
+      change?.type === 'study' &&
+      page === 'study' &&
+      change.id === topic &&
+      panel.hidden &&
+      ['withdraw', 'discard', 'restore'].includes(change.action)
+    ) {
+      history.replaceState(null, '', location.hash.split('?')[0]);
+    }
+    if (change?.type === 'source' && page === 'wiki') {
+      atlasState.source = '';
+      atlasState.part = 0;
+      if (location.hash.startsWith('#wiki/') && location.hash.includes('?source='))
+        history.replaceState(null, '', location.hash.split('?')[0]);
+      if (change.action === 'discard' || change.action === 'source') atlasState.tab = 'docs';
+    }
+    if (
+      change?.manage === 'trash' &&
+      ['experiment', 'strategy'].includes(change.type) &&
+      page === (change.type === 'experiment' ? 'experiments' : 'strategies')
+    )
+      history.replaceState(history.state, '', '#' + page + '/' + encodeURIComponent(change.project));
+    await refresh('', false, true);
+    if (!panel.hidden) {
+      const next = readingTarget();
+      if (next && docs.some((d) => d.id === next.id))
+        await inlineRead(next.id, next.part, next.view, next.wiki, true);
+      else returnFromReading();
+    }
+    if (change) toast(change.manage ? change.message : change.message + ' · 已记入审核记录');
+  },
+});
+installLinks(() => docs, inlineRead, moveInline);
+// Old bookmarks address the same shell and are normalized without navigating.
+const initialReader = readingTarget();
+if (initialReader) {
+  const { id, view, part, wiki } = initialReader;
+  history.replaceState(
+    history.state,
+    '',
+    '/#read/' +
+      id +
+      '/' +
+      view +
+      (part ? '/' + part : '') +
+      (wiki ? '?wiki=' + encodeURIComponent(wiki) : ''),
+  );
+} else if (location.pathname === '/wiki' || new URLSearchParams(location.search).has('wiki')) {
+  const name = new URLSearchParams(location.search).get('wiki');
+  history.replaceState(
+    null,
+    '',
+    '/#wiki' +
+      (name
+        ? '/' + encodeURIComponent(name)
+        : location.hash.length > 1
+          ? '/' + location.hash.slice(1)
+          : ''),
+  );
+} else if (location.pathname === '/reader') history.replaceState(null, '', '/#library');
+refresh('', true);

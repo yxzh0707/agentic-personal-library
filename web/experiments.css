@@ -1,0 +1,1066 @@
+/* The same experiment workspace hosts small notes and wide, multi-period comparisons. */
+.experiments,
+.strategies {
+  container: experiments / inline-size;
+}
+.exp-workspace {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.exp-workspace :where(header, .exp-nav, .exp-meta, .exp-browse, .exp-proof li > div) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px 14px;
+}
+.exp-workspace :where(header, .exp-meta, .exp-proof li > div) {
+  flex-wrap: wrap;
+}
+.exp-workspace select {
+  max-width: 100%;
+  color: var(--body);
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+}
+.exp-workspace :where(a:hover, button.quiet:hover) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.exp-workspace .exp-top {
+  flex-wrap: nowrap;
+  padding: 22px var(--pad) 12px;
+}
+.exp-top h1 {
+  flex: none;
+}
+.exp-top select {
+  max-width: min(50%, 400px);
+  font-weight: 550;
+}
+.exp-top button {
+  margin-left: auto;
+}
+.exp-nav {
+  padding: 0 var(--pad) 16px;
+  border-bottom: 1px solid var(--line);
+}
+.exp-nav label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+  min-width: 0;
+  max-width: 65%;
+}
+.exp-nav select {
+  background: transparent;
+  border-color: transparent;
+  padding: 5px 2px;
+  color: var(--deep);
+  font-weight: 550;
+  font-size: 14px;
+}
+.exp-nav select:hover {
+  background: var(--chosen);
+}
+.exp-body {
+  display: grid;
+  grid-template-columns: clamp(235px, 27%, 350px) minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+.exp-workspace .exp-browse {
+  display: none;
+}
+#exp-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+  background: var(--paper);
+}
+.exp-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 18px 15px 12px;
+  gap: 8px;
+}
+.exp-filters select {
+  padding: 6px;
+}
+.exp-tree,
+.exp-detail,
+.exp-scroll,
+.exp-import ul {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+  overscroll-behavior: contain;
+}
+.exp-tree {
+  padding: 0 11px 26px;
+  scroll-padding-block: 10px;
+}
+.exp-node {
+  display: block;
+  position: relative;
+  border-radius: 10px;
+  padding: 12px 11px 13px 29px;
+  color: var(--body);
+  border: 1px solid transparent;
+}
+.exp-node + .exp-node {
+  margin-top: 2px;
+}
+.exp-tree .exp-node:hover {
+  background: var(--field);
+  text-decoration: none;
+}
+.exp-tree .exp-node[aria-current] {
+  background: var(--chosen);
+  border-color: transparent;
+  color: var(--deep);
+}
+.exp-tree .exp-node[aria-current] small {
+  color: var(--accent);
+}
+.exp-indent-1 {
+  margin-left: 13px;
+}
+.exp-indent-2 {
+  margin-left: 26px;
+}
+.exp-indent-3 {
+  margin-left: 39px;
+}
+.exp-node strong {
+  display: block;
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.exp-stem {
+  position: absolute;
+  top: 0;
+  left: 15px;
+  bottom: -4px;
+  border-left: 1px solid var(--border);
+}
+.exp-node:first-child .exp-stem {
+  top: 21px;
+}
+.exp-node:last-of-type .exp-stem {
+  bottom: auto;
+  height: 21px;
+}
+.exp-stem::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bg);
+  border: 1.5px solid var(--edge);
+  position: absolute;
+  top: 17px;
+  left: -5px;
+}
+.exp-node:first-child .exp-stem::before {
+  top: -5px;
+}
+.exp-node[aria-current] .exp-stem::before {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.exp-node:not(.exp-indent-0) .exp-stem::after {
+  content: '';
+  width: 13px;
+  height: 13px;
+  position: absolute;
+  left: -14px;
+  top: -2px;
+  border-left: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  border-radius: 0 0 0 6px;
+}
+.exp-tree .quiet,
+.exp-tree > .exp-muted {
+  margin: 12px;
+}
+.exp-workspace .exp-meta {
+  justify-content: flex-start;
+  gap: 5px 13px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.exp-tree .exp-meta {
+  font-size: 12px;
+  gap: 3px 10px;
+}
+.exp-good {
+  color: var(--accent);
+}
+.exp-workspace .exp-caution,
+.exp-workspace .exp-caution small {
+  color: var(--ochre);
+}
+.exp-workspace .exp-alert,
+.exp-import .exp-alert {
+  color: var(--error);
+}
+.exp-workspace .exp-off {
+  background: var(--wash);
+  color: var(--body);
+}
+.exp-status::before {
+  display: inline-block;
+  content: '';
+  background: currentColor;
+  width: 5px;
+  height: 5px;
+  margin: 0 6px 2px 0;
+  border-radius: 50%;
+}
+.exp-detail {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  scroll-padding-block: 18px;
+  container: experiment-record / inline-size;
+}
+.exp-detail article {
+  margin: auto;
+  padding: 25px var(--pad) 48px;
+  max-width: 1130px;
+}
+.exp-detail article.exp-wide {
+  max-width: 1500px;
+}
+.exp-workspace p {
+  white-space: pre-line;
+  line-height: 1.8;
+  color: var(--body);
+}
+.exp-workspace p b,
+.exp-workspace :is(.exp-relations, .exp-vars) b {
+  font-weight: 550;
+  color: var(--ink);
+  margin-right: 12px;
+}
+.exp-workspace p + p,
+.exp-section h3 + p,
+.exp-section .exp-meta + h3 {
+  margin-top: 8px;
+}
+.exp-record h2 {
+  margin: 18px 0 8px;
+  font-size: clamp(23px, 3.6cqi, 30px);
+}
+.exp-detail .exp-muted,
+.exp-muted {
+  color: var(--muted);
+  font-size: 13px;
+}
+.exp-detail .exp-wide > .exp-muted {
+  margin-top: 9px;
+}
+.exp-warnings {
+  padding: 11px 16px 11px 29px;
+  margin: 16px 0 0;
+  background: var(--cream);
+  color: var(--ochre);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.exp-findings:not(:empty) {
+  display: grid;
+  gap: 18px;
+  margin: 26px 0 30px;
+}
+.exp-findings p {
+  display: grid;
+  grid-template-columns: 8.5em minmax(0, 1fr);
+  column-gap: 16px;
+  font-size: 16px;
+  line-height: 1.85;
+}
+.exp-workspace .exp-findings p + p {
+  margin: 0;
+}
+.exp-workspace .exp-findings b {
+  font-size: 14px;
+  line-height: 1.7;
+  margin: 3px 0 0;
+}
+.exp-record .exp-question {
+  font-size: 17px;
+  margin-bottom: 12px;
+}
+.exp-tree .exp-node small,
+.record-version {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.record-version {
+  max-width: min(64cqi, 290px);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.exp-tree .exp-node small {
+  margin-bottom: 5px;
+}
+.exp-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px 19px;
+  margin-top: 21px;
+  padding: 14px 0;
+  border-block: 1px solid var(--line);
+}
+.exp-shortcuts .quiet {
+  line-height: 1.8;
+}
+.exp-shortcuts .quiet:last-child {
+  margin-left: auto;
+}
+.exp-search .modal-body {
+  gap: 12px;
+}
+.exp-search nav {
+  max-height: 50dvh;
+  overflow: auto;
+}
+.exp-search a {
+  display: block;
+  padding: 14px 12px;
+  border-top: 1px solid var(--line);
+}
+.exp-search a:focus-visible {
+  outline-offset: -3px;
+}
+.exp-search a:hover {
+  background: var(--wash);
+}
+.exp-search a span {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 6px;
+}
+.exp-workspace > .empty {
+  margin: auto;
+  padding-bottom: 10dvh;
+}
+@container experiment-record (max-width:700px) {
+  .exp-findings p {
+    display: block;
+    font-size: 15px;
+  }
+  .exp-workspace .exp-findings b {
+    display: block;
+    margin: 0 0 4px;
+  }
+  .exp-shortcuts {
+    column-gap: 14px;
+  }
+  .exp-shortcuts .quiet:last-child {
+    margin: 0;
+  }
+  .exp-record .exp-question {
+    font-size: 15px;
+  }
+}
+
+.exp-section {
+  border-top: 1px solid var(--line);
+  padding-top: 19px;
+  margin-top: 22px;
+}
+.exp-section header {
+  margin-bottom: 11px;
+}
+.exp-section header select {
+  max-width: min(66%, 360px);
+}
+.exp-section h3 svg {
+  display: inline-block;
+  vertical-align: text-bottom;
+  color: var(--accent);
+}
+.exp-section details {
+  font-size: 13px;
+  margin: 10px 0 0;
+}
+.exp-section summary {
+  color: var(--accent);
+  padding: 5px 0;
+}
+.exp-section:focus {
+  outline-offset: 5px;
+}
+.exp-scroll {
+  margin: 12px 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+.exp-workspace table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  width: 100%;
+}
+.exp-workspace :is(td, th) {
+  text-align: left;
+  padding: 10px 13px;
+  vertical-align: middle;
+  min-width: 6em;
+}
+.exp-workspace tr + tr :is(td, th) {
+  border-top: 1px solid var(--line);
+}
+.exp-workspace thead th {
+  background: var(--field);
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 12px;
+}
+.exp-workspace tbody th {
+  font-weight: 550;
+}
+.exp-workspace td strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.exp-workspace td small,
+.exp-workspace th small {
+  display: block;
+  margin: 3px 0 0;
+}
+.exp-number {
+  white-space: nowrap;
+}
+.exp-workspace .exp-unit {
+  display: inline-block;
+  max-width: 100%;
+  font-size: 12.5px;
+  font-weight: 500;
+  margin-left: 2px;
+}
+.exp-workspace .exp-plot {
+  min-width: 114px;
+  width: 24%;
+}
+.exp-plot svg {
+  width: 100%;
+  max-width: 180px;
+  color: var(--border);
+}
+.exp-plot i {
+  display: inline-block;
+  width: 10px;
+  height: 5px;
+  margin: 0 5px 2px 1px;
+}
+.exp-ref-bar {
+  stroke: var(--soft);
+  background: var(--soft);
+}
+.exp-now-bar {
+  stroke: var(--accent);
+  background: var(--accent);
+}
+.exp-workspace .exp-matrix th:first-child {
+  position: sticky;
+  left: 0;
+  min-width: 175px;
+  width: 23%;
+  border-right: 1px solid var(--line);
+}
+.exp-matrix tbody th:first-child {
+  background: var(--bg);
+}
+.exp-matrix .exp-meta {
+  margin-top: 6px;
+  font-size: 12px;
+}
+.exp-workspace .exp-matrix td {
+  min-width: 130px;
+}
+.exp-workspace .exp-matrix td:last-child {
+  min-width: 190px;
+  width: 25%;
+}
+.exp-vars,
+.exp-proof ul,
+.exp-import ul {
+  list-style: none;
+  padding: 0;
+  margin: 9px 0 0;
+}
+.exp-vars li,
+.exp-relations > div {
+  display: grid;
+  grid-template-columns: minmax(80px, 24%) minmax(0, 1fr);
+  padding-block: 6px;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--body);
+}
+.exp-vars li + li,
+.exp-proof li + li,
+.exp-import li + li {
+  border-top: 1px solid var(--line);
+}
+.exp-vars li strong {
+  color: var(--deep);
+}
+.exp-proof li,
+.exp-import li {
+  padding: 10px 0;
+}
+.exp-proof li a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.exp-proof li p {
+  margin-top: 4px;
+  font-size: 13px;
+}
+.exp-proof li details {
+  margin-top: 2px;
+}
+.exp-proof code {
+  display: block;
+  margin: 4px 0;
+  color: var(--muted);
+}
+.exp-review h3 .badge {
+  vertical-align: 2px;
+  margin-left: 6px;
+}
+.exp-review details > div {
+  margin-top: 9px;
+}
+.exp-record footer {
+  margin-top: 20px;
+}
+.exp-import {
+  overflow-wrap: anywhere;
+}
+.exp-import input {
+  width: 100%;
+}
+.exp-import ul {
+  max-height: 25dvh;
+  overflow-y: auto;
+}
+.exp-import summary {
+  padding-top: 4px;
+  color: var(--deep);
+}
+.exp-import details p {
+  margin-top: 5px;
+  font-size: 13px;
+  color: var(--body);
+}
+.exp-import [role='alert']:empty,
+.exp-import [data-exp-preview]:empty {
+  display: none;
+}
+.exp-horizontal-hint {
+  display: block;
+  margin-top: 4px;
+}
+
+@container experiments (max-width: 810px) {
+  .exp-body {
+    display: flex;
+    flex-direction: column;
+  }
+  #exp-sidebar {
+    display: none;
+  }
+  .exp-open #exp-sidebar {
+    display: flex;
+    border-right: none;
+  }
+  .exp-open .exp-body .exp-detail {
+    display: none;
+  }
+  .exp-workspace .exp-browse {
+    display: flex;
+    justify-content: flex-start;
+    gap: 8px;
+    flex: none;
+    padding: 10px var(--pad);
+    color: var(--deep);
+    background: var(--chosen);
+    font-size: 13px;
+  }
+  .exp-browse svg:last-child {
+    margin-left: auto;
+  }
+  .exp-open .exp-browse svg:last-child {
+    transform: rotate(180deg);
+  }
+}
+@container experiments (max-width: 620px) {
+  .exp-workspace .exp-top {
+    padding-block: 14px 5px;
+    gap: 8px;
+  }
+  .exp-workspace h1 {
+    font-size: 20px;
+  }
+  .exp-workspace .exp-top:has(select) {
+    flex-wrap: wrap;
+    padding-bottom: 10px;
+  }
+  .exp-top select {
+    order: 1;
+    flex: 1 0 100%;
+    max-width: 100%;
+    min-width: 0;
+    font-size: 13px;
+    padding: 7px;
+  }
+  .exp-top button {
+    padding: 5px 9px;
+    min-height: 32px;
+    font-size: 12px;
+  }
+  .exp-top button:not([data-exp='find']) svg,
+  .exp-top [data-exp='find'] span,
+  .exp-top .spacer {
+    display: none;
+  }
+  .exp-top [data-exp='find'] {
+    width: 33px;
+    padding: 0;
+  }
+  .exp-top button + button {
+    margin-left: 0;
+  }
+  .exp-top h1 {
+    font-size: 19px;
+  }
+  .exp-workspace .exp-nav {
+    display: block;
+    padding-bottom: 8px;
+  }
+  .exp-nav label {
+    max-width: 100%;
+    margin-bottom: 4px;
+  }
+  .exp-nav select {
+    flex: 1;
+    font-size: 13px;
+  }
+  .exp-nav .seg {
+    width: 100%;
+  }
+  .exp-nav .seg button {
+    flex: 1;
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+}
+@container experiment-record (max-width: 620px) {
+  .exp-values th:first-child {
+    position: sticky;
+    left: 0;
+    max-width: 9em;
+    border-right: 1px solid var(--line);
+  }
+  .exp-values tbody th:first-child {
+    background: var(--bg);
+  }
+  .exp-detail article {
+    padding: 16px var(--pad) 30px;
+  }
+  .exp-detail .exp-meta {
+    font-size: 12px;
+    gap: 5px 9px;
+  }
+  .exp-record h2 {
+    font-size: 20px;
+  }
+  .exp-section {
+    padding-top: 16px;
+    margin-top: 17px;
+  }
+  .exp-workspace :is(td, th) {
+    padding: 9px 7px;
+    min-width: 5em;
+  }
+  .exp-workspace td strong {
+    font-size: 14px;
+  }
+  .exp-workspace td small {
+    font-size: 11.5px;
+  }
+  .exp-workspace .exp-matrix th:first-child {
+    min-width: 119px;
+  }
+  .exp-workspace .exp-matrix td {
+    min-width: 105px;
+  }
+  .exp-values :is(td, th) {
+    min-width: 4.3em;
+    padding-inline: 5px;
+  }
+  .exp-workspace .exp-values .exp-plot {
+    min-width: 82px;
+    padding-inline: 4px;
+  }
+  .exp-plot i {
+    width: 7px;
+    margin-inline: 0 3px;
+  }
+}
+
+/* The project view keeps the research question and its original evidence in reach. */
+.exp-projects,
+.exp-summary,
+.exp-totals,
+.exp-back,
+.exp-files summary,
+.exp-files a,
+.exp-narrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.exp-projects {
+  padding: 0 var(--pad);
+  gap: 24px;
+  overflow: auto;
+  scrollbar-width: thin;
+  flex: none;
+}
+.exp-projects a {
+  flex: none;
+  font-weight: 550;
+  color: var(--muted);
+  padding: 10px 0;
+  border-bottom: 2px solid transparent;
+}
+.exp-projects a[aria-current] {
+  color: var(--ink);
+  border-color: currentColor;
+}
+.exp-projects a:hover,
+.exp-back:hover {
+  text-decoration: none;
+  color: var(--ink);
+}
+.exp-projects small {
+  margin-left: 5px;
+}
+@container experiments (width > 810px) {
+  .exp-top:has(+ .exp-projects) select {
+    display: none;
+  }
+}
+.exp-back {
+  flex: none;
+  gap: 4px;
+  padding: 6px 12px 6px 0;
+  border-right: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+.exp-summary {
+  flex: none;
+  justify-content: space-between;
+  border-block: 1px solid var(--line);
+  padding: 8px var(--pad);
+}
+.exp-summary > a {
+  flex: none;
+}
+.exp-totals {
+  flex-wrap: wrap;
+  gap: 4px 22px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.exp-totals b {
+  font-size: 16px;
+  color: var(--ink);
+  margin-right: 2px;
+}
+.exp-index {
+  display: grid;
+  grid-template-columns: clamp(236px, 27%, 355px) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.exp-index aside {
+  padding: 14px 12px;
+  overflow: auto;
+  scrollbar-width: thin;
+  border-right: 1px solid var(--line);
+}
+.exp-index aside header {
+  padding: 8px 12px 12px;
+  font-size: 14px;
+}
+.exp-index aside select {
+  display: none;
+}
+.exp-narrow {
+  border-radius: 20px;
+  background: var(--field);
+  color: var(--muted);
+  margin: 0 5px 14px;
+  padding: 8px 14px;
+}
+.exp-narrow input {
+  flex: 1;
+  width: 0;
+  font-size: 14px;
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  outline: 0;
+}
+.exp-narrow:focus-within {
+  outline: 1px solid var(--accent);
+}
+.exp-index nav button {
+  display: block;
+  width: 100%;
+  padding: 15px 13px;
+  margin-bottom: 4px;
+  color: var(--body);
+  text-align: left;
+  line-height: 1.45;
+  border-radius: 10px;
+}
+.exp-index nav button:hover {
+  background: var(--field);
+}
+.exp-index nav button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--chosen);
+}
+.exp-index nav strong {
+  font-size: 15px;
+  font-weight: 550;
+}
+.exp-index nav small {
+  display: block;
+  margin-top: 6px;
+  font-size: 12.5px;
+}
+.exp-index nav p {
+  padding-left: 14px;
+}
+.exp-brief h2 {
+  font-size: clamp(20px, 3.3cqi, 26px);
+  margin: 12px 0 8px;
+}
+.exp-brief > p {
+  font-size: 15px;
+}
+.exp-observation {
+  margin: 20px 0;
+}
+.exp-observation > .exp-meta:first-child {
+  justify-content: start;
+  margin-bottom: 7px;
+}
+.exp-observation p {
+  font-size: 15px;
+  max-width: 53em;
+}
+.exp-observation p + b,
+.exp-observation p b {
+  white-space: nowrap;
+}
+.exp-files {
+  font-size: 14px;
+  margin: 5px 0 16px;
+  border-block: 1px solid var(--line);
+}
+.exp-files summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 13px 3px;
+  font-weight: 550;
+}
+.exp-files summary::-webkit-details-marker {
+  display: none;
+}
+.exp-files svg {
+  flex: none;
+}
+.exp-files summary svg:last-child {
+  margin-left: auto;
+  color: var(--muted);
+}
+.exp-files[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.exp-files[open] {
+  padding-bottom: 8px;
+}
+.exp-files a {
+  color: var(--body);
+  padding: 8px 4px;
+  line-height: 1.5;
+}
+.exp-files a:hover {
+  color: var(--ink);
+}
+.exp-index aside .exp-files {
+  margin: 0 10px 10px;
+  border-top: 0;
+}
+.exp-brief .exp-section {
+  margin-top: 22px;
+  border-top: none;
+  padding-top: 0;
+}
+.exp-brief .exp-scroll {
+  margin-top: 12px;
+}
+.exp-brief .exp-sample th:first-child {
+  min-width: 12em;
+}
+.exp-brief .exp-sample td {
+  white-space: nowrap;
+}
+.exp-milestones > a {
+  display: block;
+  position: relative;
+  border-top: 1px solid var(--line);
+  padding: 16px 22px 16px 0;
+}
+.exp-milestones > a > svg {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  color: var(--muted);
+}
+.exp-milestones strong {
+  display: block;
+  margin: 5px 0;
+  font-size: 15px;
+}
+.exp-milestones > a:hover {
+  text-decoration: none;
+}
+.exp-milestones > a:hover strong {
+  text-decoration: underline;
+}
+.exp-milestones p {
+  font-size: 14px;
+  line-height: 1.65;
+}
+@container experiments (max-width:810px) {
+  .exp-index {
+    display: flex;
+    flex-direction: column;
+  }
+  .exp-index aside {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 9px var(--pad);
+    max-height: 33cqh;
+  }
+  .exp-index aside header,
+  .exp-index nav,
+  .exp-index .exp-narrow {
+    display: none;
+  }
+  .exp-index aside select {
+    display: block;
+    flex: 1;
+    min-width: 0;
+  }
+  .exp-index aside .exp-files {
+    margin: 0;
+    border: 0;
+  }
+  .exp-index aside .exp-files[open] {
+    width: 100%;
+  }
+  .exp-index aside .exp-files summary {
+    padding: 6px;
+    font-size: 12px;
+  }
+  .exp-summary {
+    padding-block: 9px;
+  }
+  .exp-totals {
+    font-size: 12px;
+    gap: 3px 12px;
+  }
+  .exp-totals b {
+    font-size: 13px;
+  }
+  .exp-projects {
+    display: none;
+  }
+  .exp-summary > .quiet {
+    font-size: 12px;
+    padding-right: 0;
+  }
+  .exp-brief .exp-section header {
+    gap: 5px;
+  }
+  .exp-detail .exp-brief {
+    padding-top: 16px;
+  }
+}
+@container experiments (max-width:480px) {
+  .exp-summary {
+    gap: 5px;
+  }
+  .exp-totals {
+    column-gap: clamp(6px, 2.5cqw, 12px);
+  }
+  .exp-totals span {
+    white-space: nowrap;
+  }
+  .exp-summary > .quiet {
+    padding-inline: 0;
+    gap: 2px;
+  }
+  .exp-index aside select {
+    font-size: 12px;
+  }
+  .exp-brief > header {
+    gap: 4px;
+  }
+  .exp-brief > header .secondary {
+    font-size: 12px;
+    padding: 6px 9px;
+  }
+  .exp-brief > header .exp-meta {
+    font-size: 12px;
+    gap: 5px;
+  }
+  .exp-brief > header .exp-meta > span:last-child {
+    display: none;
+  }
+}

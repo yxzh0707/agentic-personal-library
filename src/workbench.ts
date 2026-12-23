@@ -1,0 +1,187 @@
+import type { DatabaseSync } from 'node:sqlite';
+import type { IncomingMessage } from 'node:http';
+import { randomBytes } from 'node:crypto';
+import { link } from './x.ts';
+import { reviewDesk, reviewHistory } from './review-desk.ts';
+import { openVault } from './storage.ts';
+import { queueRequest, requests } from './agent-input.ts';
+import { fields, inspectInput, submitInput, uploadLimit } from './intake.ts';
+import { ensure } from './parse.ts';
+import { experiences, layeredSearch, proposeExperience } from './experience.ts';
+import { assistant } from './assistant.ts';
+import { experimentLimit } from './experiment-format.ts';
+import { appendExperiments, previewExperiments } from './experiments.ts';
+import { projectLinks } from './projects.ts';
+import { runLibraryTool } from './agent-tools.ts';
+import { navigationStatus, hasNavigation } from './navigation.ts';
+import { localVector, queryEncoder } from './query.ts';
+import { bookmarks, bookmark } from './collection.ts';
+
+async function readBody(req: IncomingMessage, limit: number) {
+  const items: Buffer[] = [];
+  let bytes = 0;
+  ensure(Number(req.headers['content-length'] ?? 0) <= limit, '请求过大，请缩小文件');
+  for await (const part of req) {
+    bytes += part.length;
+    ensure(bytes <= limit, '请求过大，请缩小文件');
+    items.push(part);
+  }
+  try {
+    return JSON.parse(Buffer.concat(items).toString('utf8')) as unknown;
+  } catch {
+    throw new Error('提交内容不完整，请重新预览');
+  }
+}
+
+export function workbench(dir: string, db: DatabaseSync) {
+  const token = randomBytes(24).toString('hex');
+  const review = reviewDesk(db, dir);
+  const agent = assistant(db, dir);
+  const canCollectX = process.env.LIBRARY_X_PIPE === '1' && !!process.send && process.connected;
+  let collecting = '';
+  async function collectX(input: unknown) {
+    const { requestId, summarize } = fields(input, ['requestId', 'summarize']);
+    ensure(canCollectX && process.connected && process.send, '当前工作台仅支持登记采集要求');
+    ensure(typeof requestId === 'string' && typeof summarize === 'boolean', '请明确选择原帖和整理方式');
+    ensure(!collecting, '已有原帖正在读取，请稍后重试。');
+    const task = requests(db, requestId)[0];
+    ensure(task?.url, '采集任务缺少公开原帖链接');
+    link(task.url);
+    collecting = requestId;
+    return new Promise((resolve, reject) => {
+      const finish = () => {
+        collecting = '';
+        process.off('message', receive);
+        clearTimeout(timer);
+      };
+      function receive(result: { requestId: string; state: string; id?: string }) {
+        if (result.requestId !== requestId) return;
+        finish();
+        if (!result.id || !requests(db, requestId)[0].sources.some((s) => s.id === result.id)) {
+          reject(new Error('没有取得可核对的原帖。请检查公开范围、登录和链接，采集要求已保留。'));
+        } else resolve(result);
+      }
+      const timer = setTimeout(() => {
+        finish();
+        reject(new Error('本次读取超时，请刷新采集任务查看进度。'));
+      }, 425000);
+      process.on('message', receive);
+      process.send!({ requestId, summarize }, (err) => {
+        if (err) {
+          finish();
+          reject(new Error('采集程序已断开'));
+        }
+      });
+    });
+  }
+  function overview(personal = false, owner = false) {
+    return {
+      token,
+      saved: owner ? bookmarks(db, personal) : [],
+      agent: agent.overview(),
+      navigation: navigationStatus(db),
+      uploadLimit,
+      canCollectX,
+      collecting,
+      experiences: experiences(db, true),
+      history: reviewHistory(db),
+      requests: requests(db),
+      projects: projectLinks(db, dir),
+    };
+  }
+  async function post(path: string, req: IncomingMessage) {
+    const input = await readBody(
+      req,
+      ['preview', 'stage'].includes(path)
+        ? uploadLimit * 2 + 65536
+        : path.startsWith('experiment-')
+          ? experimentLimit + 1024
+          : path === 'review-preview'
+            ? 131072
+            : 32768,
+    );
+    const owner = req.headers['sec-fetch-site'] === 'same-origin';
+    const personal = owner && req.headers['x-library-view'] === 'personal';
+    if (path === 'bookmark') {
+      ensure(owner, '请在本机工作台管理收藏');
+      const writer = openVault(dir);
+      try {
+        return bookmark(writer, input, personal);
+      } finally {
+        writer.close();
+      }
+    }
+    if (path === 'agent') return agent.post(input);
+    if (path === 'tool') return runLibraryTool(db, dir, input);
+    if (path === 'review-preview' || path === 'review-confirm') {
+      return review(path, input, { owner, personal });
+    }
+    if (path === 'collect-x') return collectX(input);
+    if (path === 'experiment-preview') return previewExperiments(db, input);
+    if (path === 'preview') return (await inspectInput(db, input)).card;
+    if (path === 'search') {
+      const { query, layer, topic, limit, budget } = fields(input, [
+        'query',
+        'layer',
+        'topic',
+        'limit',
+        'budget',
+      ]);
+
+      ensure(layer === 'source' || layer === 'experience' || layer === 'both', '检索层无效');
+      ensure(
+        typeof query === 'string' &&
+          (topic === undefined || (typeof topic === 'string' && topic.length <= 180)),
+        '请核对查询条件',
+      );
+      ensure(
+        (typeof limit === 'number' || limit === undefined) &&
+          (typeof budget === 'number' || budget === undefined),
+        '检索预算无效',
+      );
+      const vector = await localVector(db, query.trim());
+      return layeredSearch(
+        db,
+        query,
+        layer,
+        { directory: dir, semantic: !!vector, topic, limit, budget },
+        vector ? () => queryEncoder(query.trim(), vector) : undefined,
+      );
+    }
+    ensure(
+      path === 'stage' || path === 'experience' || path === 'request' || path === 'experiment-append',
+      '无法执行该操作',
+    );
+    const writer = openVault(dir);
+    try {
+      if (path === 'experiment-append') {
+        const { data, token } = fields(input, ['data', 'token']);
+        return appendExperiments(writer, data, token);
+      }
+      if (path === 'request') return queueRequest(writer, input);
+      if (path === 'experience') return proposeExperience(writer, input);
+      const { data, fingerprint } = fields(input, ['data', 'fingerprint']);
+      return await submitInput(writer, data, fingerprint);
+    } finally {
+      writer.close();
+    }
+  }
+  return {
+    token,
+    overview,
+    async post(path: string, req: IncomingMessage) {
+      const notify =
+        process.connected &&
+        process.env.LIBRARY_NAV_PIPE === '1' &&
+        ['stage', 'review-confirm', 'agent', 'collect-x'].includes(path) &&
+        hasNavigation(db);
+      const version = () => db.prepare('PRAGMA data_version').get()?.data_version;
+      const before = notify && version();
+      try {
+        return await post(path, req);
+      } finally {
+        if (notify && process.connected && before !== version()) process.send?.({ kind: 'nav-refresh' });
+      }
+    },
+  };
+}

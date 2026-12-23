@@ -1,0 +1,23 @@
+{
+  "name": "personal-library",
+  "version": "0.1.0",
+  "license": "MIT",
+  "dependencies": {
+    "htmlparser2": "12.0.0",
+    "mammoth": "1.13.1",
+    "pdf-parse": "2.4.5"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=24.12"
+  },
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --test test/framework.test.ts"
+  }
+}

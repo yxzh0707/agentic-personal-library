@@ -1,0 +1,72 @@
+/* Source reader / topic wiki navigation. */
+#switch-view{height:33px;display:none;gap:6px;padding:0 11px;align-items:center;color:var(--green);background:var(--tint);font-size:13.5px;font-weight:580;border-radius:8px;white-space:nowrap;margin-right:10px}
+#switch-view:hover{background:var(--tag);text-decoration:none}
+#switch-view svg{stroke-width:1.9}
+@media(max-width:1139px){.masthead .mode{display:none}#switch-view{margin-right:3px;padding:0 8px}}
+@media(max-width:930px){.masthead{grid-template-columns:var(--left) minmax(0,1fr) 184px}}
+@media(max-width:800px){#switch-view{font-size:13px;height:30px;gap:5px;margin-right:0}.masthead #switch-view svg{display:none}}
+@media(max-width:400px){.head-tools [data-action=refresh]{display:none}#switch-view{padding:0 6px}.head-tools{gap:1px}}
+@media(max-width:350px){.brand a img{display:none}}
+
+/* Keep the original and both companions independently scrollable. */
+#notes-bar .tabs{gap:clamp(14px,1.3vw,24px)}
+#notes-bar .tabs button{font-size:15px}
+#notes-bar .status{white-space:nowrap}
+.focused #switch-view{display:inline-flex}
+#analysis .practice h3{margin-bottom:6px}
+.practice h3+p{color:var(--body);line-height:1.8}
+.practice h3:not(:first-child){margin-top:17px}
+.practice .text-button{font-size:12px;font-weight:500;margin-left:auto}
+.practice p:last-child{border-left:3px solid var(--active-edge);padding-left:13px}
+
+#wiki{padding:0 var(--pad) 40px;overflow-wrap:anywhere;overflow-x:hidden}
+.ref-fragment small,.wiki-source summary,#wiki h3{display:flex;align-items:center}
+.wiki-sheet{padding-top:23px}
+.wiki-sheet+.wiki-sheet,.wiki-sources{border-top:1px solid var(--line);margin-top:26px}
+.wiki-sources{padding-top:21px}
+.wiki-sheet h2{font-size:1.26em;line-height:1.4;font-weight:650;color:var(--strong)}
+.wiki-meta{color:var(--mute);font-size:12px;margin:5px 0 16px}
+.wiki-intro{border-left:3px solid var(--green);padding-left:14px;line-height:1.8;font-weight:500}
+.wiki-block{margin-top:22px}
+#wiki h3{font-weight:620;font-size:1.07em;line-height:1.5;margin-bottom:8px;gap:8px}
+.wiki-block p{line-height:1.85;color:var(--body)}
+.wiki-block h3 svg,.fallback-quote svg{display:inline;vertical-align:middle}
+.wiki-sheet p>a:not(.footnote){font-weight:550;text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--active-edge)}
+.footnotes{white-space:normal}
+.footnote{display:inline-grid;place-items:center;min-width:21px;height:21px;padding:0 5px;line-height:1;background:var(--tag);color:var(--strong);border-radius:5px;margin-left:4px;font-size:12px;font-weight:600;vertical-align:3px;font-variant-numeric:tabular-nums}
+.footnote:hover,.footnote:focus-visible{background:var(--strong);color:var(--bg);text-decoration:none}
+#popover.ref-tip{width:min(358px,90vw);pointer-events:none;padding:15px 18px;font-size:14px;line-height:1.65}
+.ref-tip small{display:block;color:var(--mute);margin-top:3px}
+.ref-tip p{font-family:var(--serif);font-size:16px;line-height:1.55;margin-top:10px;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.wiki-source{padding-bottom:7px;margin-bottom:13px}
+.wiki-source .relative{color:var(--ink)}
+.wiki-source .relative svg{margin-left:auto;color:var(--hint)}
+.wiki-source summary{color:var(--green);cursor:pointer;font-size:12.5px;gap:4px;width:fit-content;padding:4px 4px 4px 0}
+.wiki-source summary::-webkit-details-marker{display:none}
+.wiki-source details[open] summary svg{transform:rotate(90deg)}
+.ref-fragment,.fallback-quote{display:block;margin:7px 0 10px;border-radius:8px;padding:11px 13px;background:var(--rail);color:var(--body);font-family:var(--serif);font-size:15px;line-height:1.5;overflow-wrap:anywhere}
+.ref-fragment small{gap:5px;font:550 12px/1.5 var(--ui);color:var(--green);margin-bottom:7px}
+.ref-fragment:hover,.fallback-quote:hover{text-decoration:none;background:var(--tint)}
+@media(min-width:1600px){
+  #wiki,.practice p,#notes-bar .tabs button{font-size:16px}
+  .wiki-source summary{font-size:15px}
+  .wiki-meta,.practice .text-button{font-size:13.5px}
+}
+@media(max-width:1450px){
+  #notes-bar .tabs svg{display:none}
+  #notes-bar .tabs button{font-size:14px}
+}
+@media(max-width:1139px){#switch-view{display:inline-flex}}
+@media(max-width:365px){
+  #notes-bar{padding-inline:14px}
+  #notes-bar .tabs{gap:11px}
+  #notes-bar .status i{display:none}
+  #notes-bar .status{padding-inline:5px}
+}
+#analysis .topic-preview,.wiki-guide{margin:0 0 18px;padding:15px;background:var(--tint);border-radius:11px;color:var(--body);line-height:1.75}
+#analysis .topic-preview h3,#wiki .wiki-guide h3{font-weight:600;color:var(--green);margin:0 0 7px;font-size:1em}
+#analysis .topic-preview h3 small{font-size:12px;color:var(--mute);margin-left:5px}
+.topic-preview a.study-link,.wiki-guide a.study-link{color:var(--green);display:inline-flex;gap:4px;align-items:center;margin:8px 0 0;font-size:14px;font-weight:600}
+.wiki-guide{margin-top:18px}.wiki-guide ol{list-style-type:decimal;padding-left:1.3em;margin:12px 0}
+.wiki-guide li{margin:9px 0}.wiki-guide li::marker{color:var(--green)}
+.wiki-guide p:last-of-type:not(li p){font-size:.93em;color:var(--mute)}

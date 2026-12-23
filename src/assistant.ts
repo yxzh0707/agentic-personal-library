@@ -1,0 +1,460 @@
+import { randomBytes } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { fields } from './intake.ts';
+import { ensure, validText } from './parse.ts';
+import { guardReading } from './personal.ts';
+import { openVault, preview, proposeBatch, proposedTopics, viewParts } from './storage.ts';
+import { agentSource } from './agent-input.ts';
+import { type Draft } from './knowledge.ts';
+import { proposeStudy, studyEvidence, studyPacket, validateStudy, type StudyInput } from './studies.ts';
+import { model, primary, organizePrompt, validateProposals, studyPrompt, normalizeStudy } from './codex.ts';
+import { type Generate, generate } from './agent-model.ts';
+import { researchTools, toolManifest, sourceIdentity, type Scope } from './agent-tools.ts';
+import { respond, type Reply, type LastTurn, type Synthesis } from './answer.ts';
+import { type Plan, type Round, channels, researchPlan } from './research.ts';
+import {
+  filterReflection,
+  includeProject,
+  localDay,
+  observations,
+  reflectionInfo,
+  reflectionPacket,
+  reflectionSetting,
+  saveReflection,
+} from './reflection.ts';
+
+type Mode = 'ask' | 'outline' | 'research' | 'organize' | 'study' | 'reflect';
+type Job = {
+  id: string;
+  mode: Mode;
+  created: number;
+  scope: Scope;
+  revision: string;
+  question: string;
+  history: LastTurn[];
+  rounds: Round[];
+  past: Round[];
+  trace: string[];
+  plan?: Plan;
+  controller: AbortController;
+  status: 'running' | 'done' | 'failed' | 'stopped';
+  result?: Reply;
+  synthesis?: Synthesis;
+  error?: string;
+  commit?: (writer: DatabaseSync) => unknown;
+};
+const say = (text: string): Reply => ({
+  paragraphs: [{ text, refs: [] }],
+  action: 'none',
+  instruction: '',
+  evidence: [],
+  sources: [],
+});
+function studyPreview({ scope, checked, coverage }: ReturnType<typeof validateStudy>) {
+  const { intro, guide, sections } = checked;
+  const reply = say(guide ? [guide.headline, guide.takeaway, guide.scope, intro].join('\n') : intro);
+  for (const section of sections) {
+    const refs = section.refs.map((r) => {
+      const old = reply.evidence.findIndex((e) => e.id === r.id && e.part === r.part);
+      if (old >= 0) return old + 1;
+      const doc = scope.docs.get(r.id)!;
+      return reply.evidence.push({
+        kind: 'source',
+        ...sourceIdentity(doc),
+        id: r.id,
+        part: r.part,
+        role: r.role,
+        location: [r.location, r.time].filter(Boolean).join(' · '),
+        text: r.text,
+      });
+    });
+    reply.paragraphs.push({ text: section.heading + '\n' + section.body, refs });
+  }
+  for (const app of guide?.applications ?? []) {
+    const refs = new Set(app.sections?.flatMap((n) => reply.paragraphs[n].refs));
+    reply.paragraphs.push({ text: '迁移练习 · ' + app.title + '\n' + app.summary, refs: [...refs] });
+  }
+  reply.warning =
+    '综合预览 · ' +
+    studyEvidence(scope, checked, coverage).scope +
+    '。保存为待审草稿，原件和现有批准保持独立。';
+  return reply;
+}
+const snapshot = (j: Job) => ({
+  id: j.id,
+  mode: j.mode,
+  scope: j.scope,
+  question: j.question,
+  status: j.status,
+  trace: j.trace,
+  rounds: j.rounds,
+  plan: j.plan,
+  error: j.error,
+  result: j.result,
+  canSave: j.status === 'done' && !!j.commit,
+  canRetry: j.status === 'failed' && !!j.synthesis,
+});
+const errorText = (e: unknown) =>
+  e instanceof Error && /[\u4e00-\u9fa5]/u.test(e.message) && e.message.length < 180
+    ? e.message
+    : '这次没有完成，请缩小范围重试。';
+
+export function assistant(
+  db: DatabaseSync,
+  dir: string,
+  run: Generate = generate,
+  online = process.env.LIBRARY_AGENT_PIPE === '1' && !!process.connected,
+) {
+  const jobs = new Map<string, Job>();
+  const writer = <T>(op: (w: DatabaseSync) => T) => {
+    const db = openVault(dir);
+    try {
+      return op(db);
+    } finally {
+      db.close();
+    }
+  };
+  const running = (daily: boolean) =>
+    [...jobs.values()].find((j) => j.status === 'running' && (j.mode === 'reflect') === daily);
+  const overview = () => ({
+    online,
+    primary,
+    model,
+    tools: toolManifest,
+    channels,
+    active: !!(running(true) || running(false)),
+    activeReflection: running(true)?.id,
+    reflection: reflectionInfo(db),
+    observations: observations(db, true),
+  });
+  function clean() {
+    for (const [k, j] of jobs)
+      if (j.status !== 'running' && (jobs.size > 12 || j.created < Date.now() - 3600000)) jobs.delete(k);
+  }
+  function get(id: unknown) {
+    ensure(typeof id === 'string', '会话编号无效');
+    const job = jobs.get(id);
+    ensure(job, '本次会话已结束，请重新发起。');
+    return job;
+  }
+  async function processJob(j: Job, context: ReturnType<typeof researchTools>, includeToday: boolean) {
+    const progress = (s: string) => {
+      if (j.trace.length < 125 && j.status === 'running') j.trace.push(s);
+    };
+    const signal = j.controller.signal;
+    try {
+      let result: Reply;
+      if (j.mode === 'reflect') {
+        const queue = reflectionInfo(db);
+        const waiting = j.scope.topic
+          ? (queue.groups.find((g) => g.topic === j.scope.topic)?.count ?? 0)
+          : queue.waiting;
+        let count = 0,
+          proposed = 0;
+        while (count < waiting) {
+          const packet = reflectionPacket(db, includeToday, localDay(), j.scope.topic);
+          if (!packet) break;
+          progress(packet.day + ' · 读取 ' + packet.docs.filter((d) => d.fresh).length + ' 份新增原文');
+          const processBatch = async (hint = '') => {
+            const { data } = await run('reflect', packet.prompt + hint, signal, progress);
+            signal.throwIfAborted();
+            return writer((w) => saveReflection(w, packet, data));
+          };
+          const batch = await processBatch().catch((err) => {
+            if (
+              !(err instanceof Error) ||
+              !/^观察(必须绑定|引用超出|数量超限)|^不能只用旧资料/.test(err.message)
+            )
+              throw err;
+            progress('引用未通过核对，重试当前批次');
+            return processBatch('\n上次检查未通过。' + err.message + '。只保留能准确定位的观察。');
+          });
+          count += batch.items;
+          proposed += batch.observations;
+          progress('已处理 ' + count + ' 份，提出 ' + proposed + ' 条待审观察');
+        }
+        result = say(
+          count
+            ? '处理了 ' + count + ' 份新资料，提出 ' + proposed + ' 条待审观察。没有自动采纳任何结论。'
+            : '没有尚未处理的增量。',
+        );
+      } else if (j.mode === 'study') {
+        const path = j.scope.topic!;
+        const packet = studyPacket(db, dir, path);
+        progress(
+          '核对 ' +
+            packet.documents.length +
+            ' 份来源 · ' +
+            packet.chars +
+            ' 字' +
+            (packet.coverage === 'selected' ? ' · 选段' : ''),
+        );
+        const prompt =
+          '本轮只生成专题草稿。用户指定的用途仅决定关注点，不是证据。\n' +
+          JSON.stringify({ goal: j.question }) +
+          '\n' +
+          studyPrompt(packet);
+        const { data } = await run('study', prompt, signal, progress);
+        const draft = normalizeStudy(data as StudyInput);
+        result = studyPreview(validateStudy(db, dir, path, packet.token, draft));
+        j.commit = (w) => proposeStudy(w, dir, path, packet.token, draft);
+      } else if (j.mode === 'organize') {
+        const item = preview(db, j.scope.document!);
+        ensure(item.status === 'pending', '只能整理尚未批准的单篇材料。');
+        const input = {
+          id: item.id,
+          title: item.title,
+          kind: item.kind,
+          note: '',
+          parts: viewParts(db, item.id),
+          warnings: item.warnings,
+          video: item.video,
+          handle: item.source?.handle,
+          clipping: item.clipping,
+        };
+        progress('仅整理所选原件 · ' + item.parts + ' 段');
+        const { data } = await run('organize', organizePrompt([input], []), signal, progress);
+        const [draft] = validateProposals((data as { drafts: (Draft & { index: number })[] }).drafts, [
+          input,
+        ]);
+        const topics = proposedTopics(db, item.id, item.content.topics, draft.topics);
+        result = say(draft.brief + '\n\n' + draft.summary + '\n\n主题 · ' + topics.join('、'));
+        result.evidence = draft.claims.map((c) => ({
+          kind: 'source',
+          id: item.id,
+          title: item.title,
+          revision: item.revision,
+          role: input.parts[c.part - 1].role,
+          part: c.part,
+          location: '片段 ' + c.part,
+          status: item.status,
+          text: c.quote,
+        }));
+        result.paragraphs[0].refs = result.evidence.map((_, i) => i + 1);
+        result.warning = '单篇整理预览 · 保存会生成新版本，旧引用可能需要重新核对。';
+        j.commit = (w) => {
+          const [changed] = proposeBatch(
+            w,
+            [{ id: item.id, token: item.token, changes: draft }],
+            model + ' high',
+          );
+          return { id: changed.id, revision: changed.revision };
+        };
+      } else {
+        result = await respond(db, {
+          question: j.question,
+          context,
+          progress,
+          signal,
+          run,
+          plan: j.plan,
+          outline: j.mode === 'outline',
+          rounds: j.rounds,
+          past: j.past,
+          history: j.history,
+          resume: j.synthesis,
+          checkpoint: (state) => {
+            j.synthesis = state;
+          },
+        });
+      }
+      signal.throwIfAborted();
+      if (j.mode !== 'reflect')
+        ensure(
+          j.revision === researchTools(db, dir, j.scope).revision,
+          '处理期间资料或审批发生了变化，请改用最新资料重试。',
+        );
+      j.result = result;
+      j.synthesis = undefined;
+      j.status = 'done';
+    } catch (e) {
+      j.commit = undefined;
+      j.status = signal.aborted ? 'stopped' : 'failed';
+      j.error = signal.aborted ? '已停止，已完成的步骤保留。' : errorText(e);
+    }
+  }
+  function start(value: unknown) {
+    const input = fields(value, ['op', 'mode', 'question', 'scope', 'plan', 'previous', 'includeToday']);
+    ensure(online, '离线工作台可用本地检索，不能调用模型。');
+    // A goal alone can only prepare a plan. Live search requires a separate public brief.
+    const mode = input.mode === 'research' && input.plan === undefined ? 'outline' : (input.mode as Mode);
+    ensure(
+      ['ask', 'outline', 'research', 'organize', 'study', 'reflect'].includes(mode),
+      '不支持的助手任务',
+    );
+    ensure(
+      !running(mode === 'reflect'),
+      mode === 'reflect' ? '正在处理每日增量，请稍后查看。' : '已有交互任务进行中，请稍后再试。',
+    );
+    const context = researchTools(db, dir, input.scope);
+    const question = validText(input.question, 3000, '问题');
+    guardReading(db, Buffer.from(question));
+    const plan =
+      mode === 'research' ? researchPlan(input.plan, context.topicCandidates(question)) : undefined;
+    if (plan) {
+      guardReading(db, Buffer.from(plan.publicQuery));
+      guardReading(db, Buffer.from(plan.topic));
+    }
+    if (mode === 'reflect')
+      ensure(
+        reflectionInfo(db).enabled &&
+          !context.scope.document &&
+          !context.scope.project &&
+          !context.scope.raw,
+        '请先启用增量观察并选择主主题或全部。',
+      );
+    if (mode === 'study') ensure(context.scope.topic, '请选择一个具体主题。');
+    if (mode === 'organize') ensure(context.scope.document, '请先打开一份普通原件。');
+    const prior = typeof input.previous === 'string' ? jobs.get(input.previous) : undefined;
+    const history: LastTurn[] = [];
+    let past: Round[] = [];
+    if (
+      prior &&
+      prior.revision === context.revision &&
+      prior.status === 'done' &&
+      ['ask', 'research'].includes(prior.mode)
+    ) {
+      history.push(...prior.history.slice(-2), {
+        question: prior.question,
+        answer: (prior.result?.paragraphs.map((p) => p.text).join('\n') || '').slice(0, 1450),
+      });
+    }
+    // Capturing an excerpt legitimately changes the local revision. Carry only
+    // public rounds across this boundary, never stale private text or answers.
+    if (
+      prior &&
+      JSON.stringify(prior.scope) === JSON.stringify(context.scope) &&
+      ((mode === 'ask' && prior.status === 'done') || (plan && prior.plan?.topic === plan.topic))
+    )
+      past = [...prior.past, ...prior.rounds].slice(-5);
+    const job: Job = {
+      id: randomBytes(16).toString('hex'),
+      mode,
+      question,
+      scope: context.scope,
+      created: Date.now(),
+      history,
+      past,
+      rounds: [],
+      revision: context.revision,
+      plan,
+      status: 'running',
+      trace: [],
+      controller: new AbortController(),
+    };
+    jobs.set(job.id, job);
+    void processJob(job, context, input.includeToday === true);
+    return snapshot(job);
+  }
+  async function post(value: unknown) {
+    clean();
+    const op = (value as { op?: string } | null)?.op;
+    if (op === 'reflection-filter') {
+      const { topic, pause } = fields(value, ['op', 'topic', 'pause']);
+      ensure(
+        typeof topic === 'string' && topic.length <= 180 && typeof pause === 'boolean',
+        '请检查观察分组',
+      );
+      return writer((w) => filterReflection(w, topic, pause));
+    }
+    if (op === 'reflection-setting' || op === 'reflection-project') {
+      const perProject = op === 'reflection-project';
+      const { enabled, project } = fields(
+        value,
+        perProject ? ['op', 'enabled', 'project'] : ['op', 'enabled'],
+      );
+      ensure(typeof enabled === 'boolean' && (online || !enabled), '请确认增量处理开关。');
+      return writer((w) =>
+        perProject
+          ? includeProject(w, validText(project, 64, '项目'), enabled)
+          : reflectionSetting(w, enabled),
+      );
+    }
+    const input = fields(value, [
+      'op',
+      'mode',
+      'question',
+      'scope',
+      'plan',
+      'previous',
+      'includeToday',
+      'id',
+      'url',
+      'quote',
+    ]);
+    if (input.op === 'start') return start(input);
+    const job = get(input.id);
+    if (input.op === 'capture') {
+      const { url, quote } = fields(value, ['op', 'id', 'url', 'quote']);
+      const lead = job.rounds
+        .flatMap((r) => r.leads)
+        .find((l) => l.opened && l.quote && l.author && l.url === url);
+      ensure(
+        job.status !== 'running' && job.plan && lead?.quote && lead.author,
+        '只能保存实际打开且有明确出处的短选摘',
+      );
+      const text = validText(quote, 400, '原文选摘');
+      guardReading(db, Buffer.from(text));
+      const clip = {
+        title: lead.title,
+        label: lead.label,
+        author: lead.author,
+        url: lead.url,
+        accessed: localDay(new Date(job.created)),
+        excerpts: [text],
+      };
+      const w = openVault(dir);
+      try {
+        const saved = await agentSource(w, {
+          name: '调研选摘.clip.json',
+          kind: 'web',
+          bytes: Buffer.from(JSON.stringify(clip)),
+          topics: [job.plan.topic],
+        });
+        return {
+          id: saved.id,
+          status: saved.status,
+          duplicate: saved.duplicate,
+          topic: job.plan.topic,
+          topics: 'topics' in saved ? saved.topics : [],
+        };
+      } finally {
+        w.close();
+      }
+    }
+    fields(value, ['op', 'id']);
+    if (input.op === 'poll') return snapshot(job);
+    if (input.op === 'resynthesize') {
+      // Reuse only this job's bounded evidence. No new question, scope, model
+      // tools or web calls are accepted. Expiry and forgetting apply as usual.
+      ensure(
+        online && job.status === 'failed' && job.mode === 'research' && job.synthesis,
+        '仅已完成查证但未能整理的任务可以重试。',
+      );
+      ensure(!running(false), '已有交互任务进行中，请稍后再试。');
+      const context = researchTools(db, dir, job.scope);
+      ensure(job.revision === context.revision, '原文或审批已经变化，请用最新资料重新核对。');
+      job.status = 'running';
+      job.error = undefined;
+      void processJob(job, context, false);
+      return snapshot(job);
+    }
+    if (input.op === 'stop') {
+      if (job.status === 'running') job.controller.abort();
+      return { stopped: true };
+    }
+    if (input.op === 'forget') {
+      job.controller.abort();
+      jobs.delete(job.id);
+      return { cleared: true };
+    }
+    if (input.op === 'save') {
+      ensure(job.status === 'done' && job.commit, '没有可保存的草稿，或已保存。');
+      const result = writer(job.commit);
+      job.commit = undefined;
+      return result;
+    }
+    throw new Error('未知助手操作。');
+  }
+  return { overview, post };
+}

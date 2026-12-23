@@ -1,0 +1,273 @@
+import { displayBlocks, tableView, localReferences } from './prose.js';
+import { personalProse } from './personal.js';
+import { icon, esc, control } from './icons.js';
+export function topicPreview(doc, guides) {
+  const g = guides
+    .filter(({ path }) => doc.topics.some((t) => t === path || t.startsWith(path + '/')))
+    .sort((a, b) => b.path.split('/').length - a.path.split('/').length)[0];
+  if (!g) return '';
+  return `<section class="topic-preview">
+    <h3>专题总览 · ${esc(g.path.split('/').at(-1))} <small>${g.approved ? '已审核' : '草稿'}</small></h3>
+    <p>${esc(g.takeaway)}</p>
+    <a class="study-link" href="#study/${encodeURIComponent(g.path)}">查看完整专题与依据 ${icon('next', 14)}</a>
+  </section>`;
+}
+export const assetURL = (d, n) => '/api/items/' + d.id + '/assets/' + n;
+export const thumb = (d) =>
+  d.assets.find((f) => f.kind === 'cover') || d.assets.find((f) => f.kind === 'image');
+export const author = (d) =>
+  (
+    d.author ||
+    d.handle ||
+    (d.href && new URL(d.href).hostname.replace(/^www\./, '')) ||
+    {
+      conversation: '对话记录',
+      note: '个人笔记',
+      document: '本地文件',
+      memory: '记忆记录',
+      code: '公式与代码',
+      web: '网页资料',
+    }[d.kind]
+  ).replace(/[\s\p{Extended_Pictographic}\uFE0F]+$/gu, '');
+export const day = (s, full = false) => {
+  const date = new Date(s);
+  if (!Number.isFinite(+date)) return '';
+  return (full ? date.getFullYear() + '年' : '') + (date.getMonth() + 1) + '月' + date.getDate() + '日';
+};
+export const clipDates = (c) =>
+  (c.published ? c.published + ' 发布' : '发布日期未注明') + ' · ' + c.accessed + ' 查阅';
+const roles = {
+  user: '用户',
+  assistant: 'AI 助手',
+  author: '作者',
+  system: '系统',
+  memory: '记忆',
+  unknown: '未署名',
+  tool: '工具',
+};
+export const roleLabel = (r) => roles[r] || r;
+export const assetName = (a) =>
+  (({ cover: '文章封面', shot: '原始截图', image: '正文图片', video: '内嵌视频' })[a.kind] || '附件') +
+  (['cover', 'shot'].includes(a.kind) ? '' : ' ' + (a.name.match(/\d+/)?.[0] || ''));
+export const sizeLabel = (n) =>
+  n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(Math.round(n / 1024), 1) + ' KB';
+const stamp = (seconds) =>
+  [Math.floor(seconds / 60), seconds % 60].map((n) => String(n).padStart(2, '0')).join(':');
+function clipUrl(d, time) {
+  if (!/^BV[A-Za-z0-9]{10}$/.test(d.video?.bvid) || !/^\d+:[0-5]\d$/.test(time)) return '';
+  const [m, s] = time.split(':').map(Number);
+  const at = m * 60 + s;
+  return at < d.video.duration ? `https://www.bilibili.com/zh-Hans/video/${d.video.bvid}/?t=${at}` : '';
+}
+function timeLink(d, time) {
+  const target = clipUrl(d, time);
+  return target
+    ? `<a class="time-link" rel="noopener noreferrer" href="${esc(target)}" aria-label="查看 B 站时间链接  ${esc(time)}" title="查看 B 站时间链接  ${esc(time)}">${icon('play', 12)}${esc(time)}</a>`
+    : esc(time || '');
+}
+const clipNote = (d, time) =>
+  d.summary
+    ?.split('\n\n')
+    .find((p) => p.startsWith(time + '　'))
+    ?.slice(time.length + 1);
+function frameView(d, part, time) {
+  if (!d.frames?.includes(part)) return '';
+  const title = author(d) + ' · ' + time + ' · 放大关键帧';
+  return `<a class="study-frame" data-image="${d.id}" data-frame="${part}" data-stamp="${esc(time)}" href="/api/items/${d.id}/frames/${part}" rel="noopener" aria-label="${esc(title)}" title="${esc(title)}"><img src="/api/items/${d.id}/frames/${part}" alt="${esc(title)}" loading="lazy"><span>${icon('expand', 14)} 放大画面</span></a>`;
+}
+export { stamp, clipUrl, timeLink, clipNote, frameView };
+export function thumbnail(d) {
+  if (d.video)
+    return `<span class="thumb blank video-thumb">${icon('video', 25)}<small>${stamp(d.video.duration)}</small></span>`;
+  const a = thumb(d);
+  return a
+    ? `<span class="thumb" data-focus="${esc(d.coverFocus)}"><img src="${assetURL(d, a.n)}" alt="" loading="lazy"></span>`
+    : `<span class="thumb blank">${icon('file', 24)}</span>`;
+}
+export function bar(d, tab, focus) {
+  const tabs = [
+    ['text', d.video ? 'video' : 'book', d.video ? '时间轴' : d.clipping && !d.reading ? '选摘' : '原文'],
+  ];
+  if (d.assets.some((a) => a.kind === 'shot')) tabs.push(['shot', 'screenshot', '截图']);
+  if (d.assets.length) tabs.push(['assets', 'paperclip', '附件']);
+  return `<div class="tabs" aria-label="阅读视图">${tabs
+    .map(
+      ([val, i, label]) =>
+        `<button data-action="tab" data-tab="${val}" aria-pressed="${tab === val}">${icon(i, 17)}${label}${val === 'assets' ? '<small>' + d.assets.length + '</small>' : ''}</button>`,
+    )
+    .join('')}</div>
+    <div class="read-tools">${
+      tab === 'text'
+        ? control('list', 'outline', '文章目录') +
+          control('search', 'find', '在原文中查找') +
+          '<button title="阅读设置" aria-label="阅读设置" class="icon-button type" data-action="type">Aa</button><span class="divider"></span>'
+        : ''
+    }
+    ${control(focus ? 'shrink' : 'expand', 'focus', focus ? '退出专注阅读' : '专注阅读')}</div>`;
+}
+function annotated(block, citations, localLinks) {
+  const { text, positions } = block;
+  const runs = [...block.runs];
+  const anchors = new Map();
+  const boundaries = new Set([0, text.length]);
+  for (const p of positions) {
+    anchors.set(p.start, p.n);
+    boundaries.add(p.start);
+    citations.forEach((c, index) => {
+      if (c.part !== p.n) return;
+      const start = text.indexOf(c.quote, p.start);
+      if (start < 0 || start + c.quote.length > p.end) return;
+      runs.push({ start, end: start + c.quote.length, kind: 'cite', index });
+    });
+  }
+  for (const r of runs) {
+    boundaries.add(r.start);
+    boundaries.add(r.end);
+  }
+  const at = [...boundaries].sort((a, b) => a - b);
+  let html = '';
+  for (let i = 0; i < at.length - 1; i++) {
+    const start = at[i],
+      end = at[i + 1];
+    if (anchors.has(start)) html += '<' + 'span class="part" id="p-' + anchors.get(start) + '"></span>';
+    const active = runs.filter((r) => r.start <= start && r.end >= end);
+    const raw = text.slice(start, end);
+    let bit = localLinks && !active.some((r) => r.kind === 'link') ? localReferences(raw) : esc(raw);
+    if (active.some((r) => r.kind === 'bold')) bit = '<strong>' + bit + '</strong>';
+    if (active.some((r) => r.kind === 'italic')) bit = '<em>' + bit + '</em>';
+    const cite = active.find((r) => r.kind === 'cite');
+    if (cite) bit = `<mark data-cite="${cite.index}" title="摘录 ${cite.index + 1}">${bit}</mark>`;
+    const link = active.find((r) => r.kind === 'link');
+    if (link) bit = `<a href="${esc(link.href)}" rel="noreferrer noopener">${bit}</a>`;
+    html += bit;
+  }
+  return html;
+}
+
+function media(d, n, cover = false, dimensions) {
+  const f = d.assets.find((x) => x.n === n);
+  if (!f) return '<div class="media-missing">此处有未下载的媒体</div>';
+  const path = assetURL(d, n);
+  if (f.kind === 'video')
+    return `<figure class="movie"><video controls preload="metadata" playsinline src="${path}" aria-label="${assetName(f)}"></video></figure>`;
+  const size =
+    dimensions?.width && dimensions?.height
+      ? `width="${dimensions.width}" height="${dimensions.height}"`
+      : ``;
+  return `<button class="picture ${cover ? 'cover' : ''}" data-action="view" data-num="${n}" aria-label="放大${assetName(f)}">
+    <img src="${path}" ${size} alt="${assetName(f)}" ${cover ? 'fetchpriority="high"' : 'loading="lazy"'}><span>${icon('magnify')}</span></button>`;
+}
+
+function renderBlocks(d, blocks) {
+  let list = '',
+    html = '',
+    turn = 0;
+  let originalIndex = 0;
+  const display = displayBlocks(d, blocks);
+  display.forEach((b) => {
+    const i = originalIndex;
+    originalIndex += b.parts?.length || 1;
+    const k = b.kind;
+    const group = k === 'ordered-list-item' ? 'ol' : k === 'unordered-list-item' ? 'ul' : '';
+    if (group !== list) {
+      if (list) html += '</' + list + '>';
+      if (group) html += '<' + group + '>';
+      list = group;
+    }
+    const attr = `id="block-${i}" class="block"`;
+    if (b.table) {
+      html += `<section ${attr}>${tableView(b, esc, i)}</section>`;
+      return;
+    }
+    const text = annotated(b, d.citations, d.status !== 'personal' && d.kind !== 'code' && k !== 'code');
+    if (d.video) {
+      const note = clipNote(d, b.time);
+      html += `<section class="timeline-cue"><div>${timeLink(d, b.time)} ${esc(b.location)}</div><p ${attr}>${text}</p>${frameView(d, b.positions[0].n, b.time)}${note ? `<aside><strong>研读</strong> ${esc(note)}</aside>` : ''}</section>`;
+    } else if (d.kind === 'code')
+      html += `<div class="code-row"><span>${esc(b.location)}</span><code ${attr}>${text}</code></div>`;
+    else if (d.clipping)
+      html += `<section class="clip-passage"><small>${esc(b.location)}</small><p ${attr}>${text}</p></section>`;
+    else if (k === 'media') html += media(d, b.media, false, b);
+    else if (group) html += `<li ${attr}>${text}</li>`;
+    else if (k === 'code') html += `<pre ${attr}><code>${text}</code></pre>`;
+    else if (k === 'blockquote') html += `<blockquote ${attr}>${text}</blockquote>`;
+    else if (k === 'header-one' || k === 'header-two')
+      html += `<h2 ${attr}>${text.replace(/^(<span class="part" id="p-\d+"><\/span>)?#{1,6} /, '$1')}</h2>`;
+    else if (k === 'turn')
+      html += `<section class="turn" data-person="${esc(b.role)}"><div>${esc(roleLabel(b.role))} <small>${esc(b.location || '第 ' + ++turn + ' 轮')} ${esc(b.time || '')}</small></div><p ${attr}>${text}</p></section>`;
+    else html += `<p ${attr}>${text}</p>`;
+  });
+  if (list) html += '</' + list + '>';
+  return html;
+}
+export function readingText(doc) {
+  if (!doc.reading?.length) return '';
+  if (doc.reading[0].code) {
+    const match =
+      doc.card.clipping?.url?.match(/#L(\d+)(?:-L(\d+))?$/) || doc.card.href?.match(/#L(\d+)(?:-L(\d+))?$/);
+    const first = Number(match?.[1]) || 1,
+      last = Number(match?.[2]) || first;
+    const lines = doc.reading.map(({ text }, i) => String(i + 1).padStart(4) + '  ' + text);
+    const clip = lines.slice(Math.max(first - 3, 0), Math.min(lines.length, last + 2));
+    return `<section class="reading-copy code-copy" aria-label="源码上下文"><div class="copy-info timeline-info">固定版本 · 第 ${first}–${last} 行附近 · 仅作阅读对照</div>
+      <pre dir="ltr">${esc(clip.join('\n'))}</pre><details><summary>查看整个源文件 · ${lines.length} 行</summary><pre dir="ltr">${esc(lines.join('\n'))}</pre></details><h3 class="copy-end">引用的选摘</h3></section>`;
+  }
+  const clip = doc.card.reading;
+  return `<section class="reading-copy" aria-label="网页正文"><div class="copy-info timeline-info">网页文字副本 · ${esc(clip.at.slice(0, 10))} 保存 · ${esc(doc.card.clipping.accessed)} 查阅<br>已匹配 ${clip.matched} 段选摘。可在这里核对上下文，正式检索限于选摘。</div>
+   <div class="copy-text" dir="auto">${doc.reading.map(({ heading, text }) => (heading ? `<h3>${esc(text)}</h3>` : `<p>${esc(text)}</p>`)).join('')}</div>
+   <h3 class="copy-end">已存选摘</h3></section>`;
+}
+
+export function original({ card: d, blocks, minutes, reading }) {
+  const cover = d.assets.find((f) => f.kind === 'cover');
+  const name = d.status === 'personal' ? '特殊标记' : author(d);
+  const ext = d.href
+    ? `<a class="source" href="${esc(d.href)}" rel="noopener noreferrer" title="${esc(d.href)}">${d.video ? 'B 站原片' : d.handle ? '原帖链接' : '原始网页'}${icon('link', 14)}</a>`
+    : '';
+  return `<article class="reading">
+    <h1 dir="auto">${esc(d.title)}</h1>
+    <div class="byline">
+      <span class="who"><span class="avatar">${esc(name.slice(0, 1).toUpperCase())}</span><strong title="${d.handle ? '@' + esc(d.handle) : esc(name)}">${esc(name)}</strong></span>
+      <span class="date">${day(d.published, true) || '发布日期未注明'}</span>
+      <span class="read-time">${icon('clock', 14)}${d.video ? '原片 ' + stamp(d.video.duration) : '约 ' + minutes + ' 分钟'}</span>${ext}
+    </div>
+    ${d.video ? '<div class="timeline-info">视频文字摘录 · 点击时间可复制原片对应时间点的链接</div>' : ''}
+    ${d.clipping && !reading ? '<div class="timeline-info">网页选摘 · 共 ' + blocks.length + ' 段 · ' + esc(d.clipping.accessed) + ' 查阅。可复制来源链接核对全文。</div>' : ''}
+    ${readingText({ card: d, reading })}
+    ${cover ? media(d, cover.n, true) : ''}
+    <div class="prose" dir="auto">${d.status === 'personal' ? personalProse({ card: d, blocks }) : renderBlocks(d, blocks)}</div>
+    <footer class="end"><span>${d.video || d.clipping ? '摘录结束' : '原文结束'}</span>${ext}<button data-action="top">回到顶部 ${icon('up', 14)}</button></footer>
+  </article>`;
+}
+export function screenshots(d) {
+  return `<section class="gallery shots"><div class="gallery-heading"><h2>原始截图</h2><button class="subbtn" data-action="tab" data-tab="text">返回原文 ${icon('next', 15)}</button></div>
+    ${d.assets
+      .filter((a) => a.kind === 'shot')
+      .map((a) => media(d, a.n))
+      .join('')}</section>`;
+}
+export function gallery(d) {
+  return `<section class="gallery"><div class="gallery-heading"><h2>全部附件 <small>${d.assets.length}</small></h2><span>${sizeLabel(d.assets.reduce((sum, f) => sum + f.size, 0))}</span></div>
+    <div class="tiles">${d.assets
+      .map((a) => {
+        const url = assetURL(d, a.n),
+          video = a.kind === 'video';
+        return `<div class="tile">
+        <button class="preview ${a.kind}" data-action="view" data-num="${a.n}" aria-label="查看${assetName(a)}">
+          ${video ? `<video src="${url}#t=0.1" muted playsinline preload="metadata"></video><span>${icon('play', 20)}</span>` : `<img src="${url}" alt="" loading="lazy">`}
+        </button>
+        <div class="metadata"><div><b>${assetName(a)}</b><small>${esc(a.name.split('.').pop().toUpperCase())} · ${sizeLabel(a.size)}</small></div>
+        <a class="icon-button" href="${url}?download=1" title="下载" aria-label="下载${assetName(a)}" download>${icon('download', 17)}</a></div>
+      </div>`;
+      })
+      .join('')}</div></section>`;
+}
+export function lightbox(d, a, index) {
+  const mediaUrl = assetURL(d, a.n);
+  return `<div class="view-toolbar"><strong>${assetName(a)}</strong><span>${index + 1} / ${d.assets.length}</span>
+    <div>${a.kind !== 'video' ? control('magnify', 'zoom', '切换原始大小') : ''}
+    <a class="icon-button" href="${mediaUrl}?download=1" aria-label="下载附件" download title="下载">${icon('download')}</a>
+    ${control('close', 'close-view', '关闭预览', '', 22)}</div></div>
+    <div class="light-stage">${a.kind === 'video' ? `<video controls playsinline src="${mediaUrl}"></video>` : `<img src="${mediaUrl}" alt="${assetName(a)}" data-action="zoom">`}</div>
+    ${d.assets.length > 1 ? control('prev', 'prev-asset', '上一个附件', '', 24) + control('next', 'next-asset', '下一个附件', '', 24) : ''}`;
+}
