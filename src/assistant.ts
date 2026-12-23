@@ -488,7 +488,7 @@ export function assistant(
           ? { name: tool, scope, query: question }
           : { name: 'list_sources', scope };
       const prompt = [
-        '请在 Personal Library 项目目录使用本机只读工具。先用 ./library inspect status --json 核对目标库，再用 ./library inspect tools --json 查看工具。如果无法访问，请说明缺少什么。',
+        '请在 Agentic Personal Library 项目目录使用本机只读工具。先用 ./library inspect status --json 核对目标库，再用 ./library inspect tools --json 查看工具。如果无法访问，请说明缺少什么。',
         '把下面这行 JSON 通过标准输入交给 ./library inspect tool --json。后续调用保持相同 scope，不扩大资料范围。',
         JSON.stringify(first),
         !question

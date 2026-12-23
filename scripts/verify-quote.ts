@@ -129,7 +129,7 @@ async function article(u: URL, signal: AbortSignal, collect: boolean): Promise<s
         headers: {
           accept: 'text/html, text/plain, text/markdown',
           'accept-encoding': 'identity',
-          'user-agent': 'PersonalLibrary/0.1 (public citation check)',
+          'user-agent': 'AgenticPersonalLibrary/0.1 (public citation check)',
         },
       },
       (res) => {

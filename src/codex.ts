@@ -64,7 +64,7 @@ export function codexArgs(
 }
 
 function ask<T>(prompt: string, schema: unknown, images: Image[] = [], search = false, deep = search): T {
-  const dir = mkdtempSync(join(tmpdir(), 'personal-library-'));
+  const dir = mkdtempSync(join(tmpdir(), 'agentic-personal-library-'));
   try {
     const file = join(dir, 'schema.json');
     writeFileSync(file, JSON.stringify(schema), { mode: 0o600 });

@@ -38,7 +38,7 @@ import {
 import { card, print, review, reviewStudy } from './review.ts';
 
 const usage = [
-  'Personal Library · 知识工作台',
+  'Agentic Personal Library · 知识工作台',
   '  ./library init | status | doctor',
   '  ./library workbench [--port 4178] [--offline | --on-demand]   本机添加、审阅、检索与专题研读',
   '    --offline 仅本机查阅和操作。--on-demand 可主动调用已配置的助手，打开工作台不会自动运行增量观察。',

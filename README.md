@@ -1,4 +1,4 @@
-# Personal Library
+# Agentic Personal Library
 
 [English](README.en.md) · [MIT](LICENSE)
 
@@ -8,7 +8,14 @@
 
 ## 从一份资料开始
 
-使用 Node.js **24.12 或更高版本**、npm 和 POSIX shell。请在仓库根目录执行。初始化使用空目录，默认位置是 `vault/`。也可以先设置 `LIBRARY_HOME`，指向当前用户独占的绝对路径，目录权限为 `0700`。
+使用 Node.js **24.12 或更高版本**、npm 和 POSIX shell。首次使用可以先下载源码。
+
+```sh
+git clone https://github.com/yxzh0707/agentic-personal-library.git
+cd agentic-personal-library
+```
+
+在仓库根目录执行以下命令。初始化使用空目录，默认位置是 `vault/`。也可以先设置 `LIBRARY_HOME`，指向当前用户独占的绝对路径，目录权限为 `0700`。
 
 ```sh
 npm ci

@@ -406,7 +406,7 @@ async function go(id, view = 'text', opts = {}) {
   }
   if (seq !== loadId || !current) return;
   tab = view;
-  document.title = target.label + ' · 个人知识库';
+  document.title = target.label + ' · Agentic Personal Library';
   if (needsRender) renderReader();
   const anchor = opts.part || 0;
   const quote = opts.quote ?? (anchor ? current.card.citations.findIndex((c) => c.part === anchor) : -1);
@@ -755,7 +755,7 @@ function clearReader(message) {
   reader.innerHTML = message;
   resetPanels();
   $('#reader-bar').textContent = '';
-  document.title = '个人知识库 · 阅读工作台';
+  document.title = 'Agentic Personal Library · 阅读工作台';
   if (focus) readerMode(false);
   if (!panel) history.replaceState(null, '', location.pathname);
   scrollProgress();

@@ -483,7 +483,7 @@ function requestList(main, tasks, docs, canX = false, collecting = '') {
   for (const b of $$('[data-copy-task]', main))
     b.onclick = () =>
       copy(
-        '在个人知识库项目中接手这条采集任务。先用 ./library inspect requests ' +
+        '在 Agentic Personal Library 项目中接手这条采集任务。先用 ./library inspect requests ' +
           b.dataset.copyTask +
           ' --json 读取要求与已有来源，核对作者、出处及版本后通过 intake 提交。原件直接入库，整理稿留待本人审核，说明已覆盖和缺失的部分。',
       );

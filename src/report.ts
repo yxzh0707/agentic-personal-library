@@ -132,9 +132,9 @@ export function inboxHtml(items: ReturnType<typeof preview>[], topics: ReturnTyp
   return (
     '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">" +
-    '<title>原文与整理稿 · 个人资料库</title><style>' +
+    '<title>原文与整理稿 · Agentic Personal Library</title><style>' +
     css +
-    '</style></head><body><header><small>个人资料库　/　' +
+    '</style></head><body><header><small>Agentic Personal Library　/　' +
     esc(new Date().toLocaleString('zh-CN', { hour12: false })) +
     ' 生成的快照</small><h1>原文已入库 · ' +
     items.length +

@@ -1045,7 +1045,7 @@ export function installAssistant(host) {
       const goal = b.closest('form').elements.goal.value.trim();
       return copy(
         [
-          '请在 Personal Library 使用只读工具 research_brief，参数如下。',
+          '请在 Agentic Personal Library 使用只读工具 research_brief，参数如下。',
           JSON.stringify({ name: 'research_brief', scope, goal }),
           '先按目标拆解问题。核对库内原文、已审判断与经验，说明缺口和验收方式。提出脱敏的公开问题，等我确认后再查。新归纳仅供讨论。',
         ].join('\n'),

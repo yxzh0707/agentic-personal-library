@@ -54,6 +54,21 @@
   --mark: #404040;
   --shadow: 0 10px 40px #0007;
 }
+.library-name {
+  font-size: 16px;
+  font-weight: 680;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  white-space: nowrap;
+}
+.library-name small {
+  display: block;
+  margin-top: 1px;
+  font-size: 12px;
+  font-weight: 520;
+  letter-spacing: 0;
+  color: var(--muted);
+}
 [data-theme='light'] :is(.identity, .brand) img[src='/mark.svg'] {
   filter: invert(1);
 }

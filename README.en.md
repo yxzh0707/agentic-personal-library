@@ -1,4 +1,4 @@
-# Personal Library
+# Agentic Personal Library
 
 [简体中文](README.md) · [MIT](LICENSE)
 
@@ -8,7 +8,14 @@ The workbench, CLI and agent tools share a SQLite store and the same review rule
 
 ## Start with one document
 
-Use Node.js **24.12 or newer**, npm and a POSIX shell. Run these commands from the repository root. The default vault is `vault/`. To choose another location, first set `LIBRARY_HOME` to the absolute path of a new or empty directory owned by your account with mode `0700`.
+Use Node.js **24.12 or newer**, npm and a POSIX shell. To get a fresh copy, run the following commands.
+
+```sh
+git clone https://github.com/yxzh0707/agentic-personal-library.git
+cd agentic-personal-library
+```
+
+Run the remaining commands from the repository root. The default vault is `vault/`. To choose another location, first set `LIBRARY_HOME` to the absolute path of a new or empty directory owned by your account with mode `0700`.
 
 ```sh
 npm ci

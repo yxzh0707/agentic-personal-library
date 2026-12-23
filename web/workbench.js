@@ -172,7 +172,7 @@ function areaLink(d) {
 }
 function nav() {
   hint();
-  if (panel.hidden) document.title = pathNames[page] + ' · 个人知识库';
+  if (panel.hidden) document.title = pathNames[page] + ' · Agentic Personal Library';
   const inAtlas = page === 'wiki';
   const railScroll =
     document.body.classList.contains('wiki-open') === inAtlas ? $('#navigation').scrollTop : 0;
