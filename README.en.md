@@ -41,7 +41,7 @@ The intake is text-oriented. Run OCR on scanned pages first. Keep media projects
 ```mermaid
 flowchart TB
   H("Person · workbench") --> I["Intake, scope and revision checks"]
-  A("External agent · CLI / JSON") --> I
+  A("External agent · MCP / CLI") --> I
   B("In-app assistant · optional") --> I
   I --> S[("SQLite · originals, versions and drafts")]
   S --> F["Full-text search"]
@@ -54,12 +54,13 @@ flowchart TB
   E --> Q("Scoped results by layer")
   K --> Q
   L --> Q
-  Q -.->|Feedback as a draft| S
+  Q -.->|Report| T["Unreviewed task feedback"]
+  T -->|Draft from a documented outcome| R
   classDef surface fill:#181b20,stroke:#818993,color:#ffffff
   classDef record fill:#f4f5f7,stroke:#89929e,color:#1a2028
   classDef check fill:#364152,stroke:#98a6b8,color:#ffffff
   class H,A,B,Q surface
-  class S,F,N,E,K,L record
+  class S,F,N,E,K,L,T record
   class I,R check
 ```
 
@@ -89,6 +90,41 @@ On a fresh vault, the first lookup returns source evidence with `id`, `revision`
 - Use `find_knowledge` for reviewed conclusions and `find_experience` for reviewed lessons. `./library inspect search 'handoff' --layer both --json` returns separate lists. `./library inspect grep 'QA-172' --json` matches exact text in formal sources only.
 - `./library intake --ask 'Find a published handoff checklist' --json` records a collection request. Check `./library inspect requests --json` for progress. An agent can deliver a source with `./library intake FILE --for REQUEST_ID --json` or use `intake -` for JSON.
 - The owner reviews items in the workbench or interactively with `./library review`. Read-only tools cannot approve. Check the current revision again after an edit. Run `./library --help` to list commands.
+
+## Working through an agent
+
+**In the workbench**, use the plus button next to the assistant composer or drop a document into the conversation. You can write your question first. Check the source, speaker and preview, then save it. The assistant selects the new source and keeps your question unsent. Open a citation to jump to the passage. Offline mode supports lookup. Enable on-demand mode below for follow-up questions and drafting.
+
+**In a local client**, initialize the vault first. With Codex CLI installed and signed in, the first command opens a project conversation. The remaining commands show other entry points. The connection uses standard input and output, with no additional port or global configuration change.
+
+```sh
+./library agent --project demo
+./library agent --read-only
+./library agent --owner
+./library agent --project demo --json
+./library tools --json
+printf '%s' '{"name":"rehearse_feedback"}' | ./library inspect tool --json
+```
+
+- A regular client can read, deliver documents, sync and propose drafts. `--project demo` limits this connection to a project and hides library-wide management. Read-only mode has no writes. Reserve `--owner` for your own interactive client. Approvals, withdrawals, restores and settings changes require an individual confirmation in a supported client. A decline, timeout or unsupported client leaves the vault unchanged. The workbench remains available for review. Keep strategy credentials out of model inputs.
+- For another local MCP client, generate a configuration with `--json` or copy it from 外部 Agent in the assistant. The client starts `./library mcp`. Configuration contains local paths. Paste it only into trusted client settings. A project selection limits tool calls on this connection. It cannot restrict the host's own file access. The library does not collect other agents' private sessions or memories.
+- `./library tools --json` lists actions and arguments. `./library tool --json` accepts one request containing `name` on stdin. For read-only access use `./library inspect tools --json` and `./library inspect tool --json`. An `ingest` call with a URL alone queues a request. Deliver the source when you have its text. You can explicitly start configured X collection in the workbench or with `./library x`.
+
+| Task | Actions and results |
+| --- | --- |
+| Get oriented | `library_status` shows scope. `handoff` separates current files, missing locations, approved lessons and unreviewed reports. `document_info` shows revisions and passage numbers |
+| Verify and organize | `browse_topics` navigates topics. Check originals with `find_sources` and `read_source`. Query judgments and lessons separately with `find_knowledge` and `find_experience`. Use `prepare_draft` and `submit_draft` for review |
+| Review and manage | `list_requests`, `review_queue`, `list_collection` and `list_principles` expose requests, drafts, bookmarks and principles. `request_decision` asks the owner to decide |
+| Research | `find_experiments`, `experiment_handoff` and `append_experiments` find, hand over and append experiments. Research does not authorize execution |
+
+### Incremental updates and task feedback
+
+Choose 项目工具 → 同步资料 to compare selected documents. For a dedicated directory, run `./library agent --project demo --folder /absolute/path/to/docs` and ask the assistant to show changes since the previous sync. `sync_project` previews either selected `files` or the bound folder with `fromFolder: true`. After checking the changes, repeat the same parameters with the preview `token`. If the file set changes, preview again. Partial lists affect only supplied paths. Missing files retain history without falling back to old versions. The library does not watch or modify the source folder. The browser accepts 18 MiB per batch. A directory sync accepts up to 500 files and 48 MiB combined, with 12 MiB per file.
+
+1. Check the objective, current versions and approved lessons. Within a project, ask “What is the current registration process?” or “Compare the current version with the previous one.” For “What feedback is there for QA-317?”, the assistant searches current reports before choosing excerpts. Use `handoff` with `query` to search outcomes and quotations, or `task` to filter by task name including historical reports.
+2. Record only the results you explicitly want to keep. Use `feedback` with `suggestion` for a proposed next step. An `observed` report includes expectations, action, outcome, limitations, next step and versioned quotations. Separate lessons `considered` from those `used`. Supporting or challenging a lesson requires new source evidence.
+3. Use `submit_draft` with `type: feedback` to propose a reusable lesson. It becomes available as a lesson only after owner approval. Counterexamples prompt review. Recheck evidence when files change.
+4. Without a live task, choose 演练反馈闭环 in 项目工具. A separate in-memory vault uses two documents to exercise rollback, reporting, simulated approval, reuse and withdrawal. It verifies the workflow without writing to your library or establishing business impact.
 
 ## Optional features
 
@@ -131,6 +167,6 @@ Online answers and synthesis may send selected excerpts to a model provider. Pub
 - Designed for a single trusted local account. Servers listen on `127.0.0.1` only. Projects and topics limit retrieval but do not isolate multiple users. On macOS, local write commands also use an operating system sandbox.
 - `./library stage FILE.md --reading-only` keeps Markdown or TXT in an owner-only area excluded from models, vectors, studies and decisions. Explicit owner promotion is required to start ordinary intake.
 - Stop the server and copy the entire vault directory for a backup. Originals and history may remain in the trash or backups. Keep vaults, models, local settings and credentials out of Git. This source distribution excludes personal material, design documents, experiment reports and runtime data.
-- `npm run check` type-checks the code. `npm test` uses disposable vaults and simulated vectors to check intake, retrieval, scope boundaries, read-only handoff, Mermaid diagrams and incremental indexing. No external account is required.
+- `npm run check` type-checks the code. `npm test` uses disposable vaults and simulated vectors to check intake, retrieval, scope boundaries, MCP access, incremental sync, feedback reuse, Mermaid diagrams and incremental indexing. No external account is required.
 
 The source code is distributed under the [MIT License](LICENSE). External models, dependencies and imported material retain their own licenses.

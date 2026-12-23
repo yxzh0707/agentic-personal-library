@@ -12,6 +12,12 @@ export const operations = [
   'research',
   'study',
   'organize',
+  'handoff',
+  'sync_project',
+  'feedback',
+  'save_note',
+  'manage',
+  'rehearse_feedback',
 ] as const;
 export const answerLimits = { calls: 3, paragraphs: 24, chars: 2150 } as const;
 export const schemas = {

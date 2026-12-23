@@ -2,7 +2,7 @@
 // backs inspect, the local assistant and model calls.
 import type { DatabaseSync } from 'node:sqlite';
 import { fields } from './intake.ts';
-import { digest, fold, searchable } from './knowledge.ts';
+import { codeFilter, digest, fold, searchable } from './knowledge.ts';
 import { ensure, validText } from './parse.ts';
 import { catalogue, displayNames } from './reading.ts';
 import { experienceDetail, experiences, layeredSearch } from './experience.ts';
@@ -10,14 +10,16 @@ import { provenance, viewParts } from './storage.ts';
 import { readingAnchors, studyIndex, type Card } from './wiki.ts';
 import { passages, studyOverview, type Pin, type Evidence } from './evidence.ts';
 import { observations } from './reflection.ts';
-import { latestRequested, projectId, snapshotOrder } from './projects.ts';
+import { currentKeyword, latestRequested, projectId, projectState } from './projects.ts';
 import { experiments } from './experiments.ts';
 import { guardReading } from './personal.ts';
 import { navigation, route, type Navigation } from './navigation.ts';
 import { localVector, queryEncoder } from './query.ts';
+import { lessonWarnings } from './feedback.ts';
 
 export const tools = {
-  list_sources: '列出当前范围的原件。可用 query 筛选标题、作者或指定项目内的路径，part 为起始序号。',
+  list_sources:
+    '列出当前范围的原件。可用 query 筛选标题、作者或指定项目内的路径，项目内可用“最新”限定当前版本。part 为起始序号。',
   find_sources:
     '按 query 查原文。默认只查正式来源。选全部原文、主题、项目或单篇可检索未整理原件。项目内问“最新”时，原文、判断和经验均限定到最近保存的依据。',
   read_source: '读取本次目录中 document 序号对应的原文，从 part 段起最多三段。序号从 1 开始。',
@@ -120,7 +122,10 @@ export function researchTools(db: DatabaseSync, dir: string, selection: unknown)
   if (scope.document) ensure(docs.length === 1, '这份资料不在助手可用范围内');
   const chapters = topic?.draft?.sections ?? [];
   const readingOrder = readingAnchors(topic?.draft);
-  const snapshots = scope.project ? snapshotOrder(db, scope.project) : undefined;
+  const state = scope.project ? projectState(db, scope.project) : undefined;
+  const snapshots = state && new Map(state.rows.map((r) => [r.id, state.active(r)]));
+  const captured = (d: Card) =>
+    d.linked && snapshots?.get(d.id) ? (state?.heads.get(d.linked.path)?.at ?? d.created) : d.created;
   const ordered = new Set([
     ...(snapshots?.keys() ?? []),
     ...readingOrder.map((r) => r.id),
@@ -135,7 +140,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection: unknown)
     ...sourceIdentity(d),
     reviewState: d.reviewState,
     ...(scope.project
-      ? { path: d.linked?.path, captured: d.created, latestSaved: snapshots?.get(d.id) }
+      ? { path: d.linked?.path, captured: captured(d), latestSaved: snapshots?.get(d.id) }
       : {}),
   }));
   const restricted = scope.topic || scope.document || scope.project;
@@ -155,6 +160,12 @@ export function researchTools(db: DatabaseSync, dir: string, selection: unknown)
       topic?.token,
       docs.map((d) => [d.id, d.revision, d.status, d.reviewState, d.parked, d.topics]),
       snapshots && items.map((d) => d.latestSaved),
+      scope.project &&
+        db
+          .prepare(
+            "SELECT max(seq) AS seq FROM events WHERE action IN ('project-current','task-feedback') AND json_extract(data,'$.project')=? AND json_extract(data,'$.visibility') IS NULL",
+          )
+          .get(scope.project)?.seq,
       allowedLessons.map((e) => e.id),
       observed.map((o) => [o.id, o.revision]),
       studied.map((s) => s.token),
@@ -193,7 +204,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection: unknown)
       location: [
         latestSaved === undefined ? '' : latestSaved ? '本库最近保存' : '历史快照',
         scope.project && d.linked?.path,
-        scope.project && d.created,
+        scope.project && captured(d),
         d.video ? '视频摘录' : '',
         p.at,
         p.time,
@@ -322,7 +333,10 @@ export function researchTools(db: DatabaseSync, dir: string, selection: unknown)
       });
     }
     const terms = [...new Set([fold(query), ...searchable(query)])].slice(0, 30);
-    const eligible = (row: Evidence) => !current || row.pins?.every((p) => current.has(p.id));
+    const code = codeFilter(query);
+    const eligible = (row: Evidence) =>
+      (!current || row.pins?.every((p) => current.has(p.id))) &&
+      (!code || code([row.title, row.originalTitle, row.text].join(' ')));
     const matches = rows
       .filter(eligible)
       .map((r) => {
@@ -381,8 +395,14 @@ export function researchTools(db: DatabaseSync, dir: string, selection: unknown)
       };
     }
     if (tool === 'list_sources') {
-      const filtered = items.filter((d) =>
-        fold([d.title, d.originalTitle, d.author, d.path].join(' ')).includes(fold(query)),
+      const keyword = current ? currentKeyword(query) : query;
+      const code = codeFilter(keyword);
+      const filtered = items.filter(
+        (d) =>
+          (!current || current.has(d.id)) &&
+          (code
+            ? code([d.title, d.originalTitle, d.author, d.path].join(' '))
+            : fold([d.title, d.originalTitle, d.author, d.path].join(' ')).includes(fold(keyword))),
       );
       sources = filtered.slice(offset - 1, offset + 39);
       if (offset + 39 < filtered.length) next = offset + 40;
@@ -415,19 +435,25 @@ export function researchTools(db: DatabaseSync, dir: string, selection: unknown)
         },
         q ? () => queryEncoder(query, q) : undefined,
       );
-      evidence = result.experiences.map((e) => {
-        const { scope, brief, summary } = experienceDetail(e);
-        return {
-          id: e.id,
-          kind: 'experience',
-          title: e.title,
-          status: e.status,
-          part: 0,
-          location: '已审经验',
-          text: [scope, brief, summary].join('\n'),
-          pins: e.refs.map((r) => ({ id: r.id, revision: r.revision, part: r.part, label: r.title })),
-        };
-      });
+      const flags =
+        scope.project && result.experiences.length ? lessonWarnings(db, scope.project) : undefined;
+      evidence = result.experiences
+        .filter((e) => !flags || !current || flags.current.has(e.id))
+        .map((e) => {
+          const { scope, brief, summary } = experienceDetail(e);
+          const warning = flags?.warnings.get(e.id);
+          return {
+            id: e.id,
+            kind: 'experience',
+            title: e.title,
+            status: e.status,
+            part: 0,
+            location: '已审经验' + (warning ? ' · ' + warning : ''),
+            ...(flags && !flags.current.has(e.id) ? { latestSaved: false } : {}),
+            text: [scope, brief, summary].join('\n'),
+            pins: e.refs.map((r) => ({ id: r.id, revision: r.revision, part: r.part, label: r.title })),
+          };
+        });
     } else request = query;
     // Historical evidence can still explain a past judgment or lesson, but
     // it does not describe the present state of the project.

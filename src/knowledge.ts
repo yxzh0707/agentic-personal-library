@@ -12,6 +12,22 @@ const stop = new Set(
   ),
 );
 export const fold = (t: string) => t.normalize('NFKC').toLowerCase();
+// Keep structured record numbers intact. Tokenizing "QA-172" as two words
+// would also accept QA-1729, QB-172 and a document containing only "QA".
+export function recordCodes(value: string) {
+  return [
+    ...new Set(
+      fold(value).match(
+        /(?<![a-z0-9_-])[a-z]{1,24}[-_]\d{1,24}[a-z0-9]*(?:\.\d+)*(?:[-_][a-z0-9]+)*(?![a-z0-9_-])/g,
+      ) ?? [],
+    ),
+  ];
+}
+export function codeFilter(query: string) {
+  const codes = recordCodes(query);
+  if (!codes.length) return;
+  return (text: string) => recordCodes(text).some((code) => codes.includes(code));
+}
 export function words(t: string) {
   const keys: string[] = [];
   for (const p of segmenter.segment(fold(t))) {

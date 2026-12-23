@@ -4,7 +4,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { digest } from './knowledge.ts';
 import { fields } from './intake.ts';
-import { legacyProject, projectId, projectRows } from './projects.ts';
+import { legacyProject, projectId, projectRows, snapshotOrder } from './projects.ts';
 import { ensure, validText } from './parse.ts';
 import { tx, viewParts, preview, writeEvent } from './storage.ts';
 
@@ -99,30 +99,44 @@ function due(db: DatabaseSync, from: number, today: string, includeToday: boolea
   // A different intake note can create another item for the same bytes.
   // Within a project, never count copies twice. Another project's copy must
   // neither enroll this version nor mark it as processed.
-  return db
+  const candidates = db
     .prepare(
       `WITH links AS (${projectRows}), done AS (
       SELECT DISTINCT old.sha, seen.project FROM events batch, json_each(batch.data,'$.items') x
       JOIN items old ON old.id=x.value LEFT JOIN links seen ON seen.item=old.id
       WHERE batch.action='reflection-batch'
-    ) SELECT seq,id,created,topic,project FROM (
+    )
     SELECT e.seq,i.id,i.created,coalesce(json_extract(d.data,'$.topics[0]'),'') AS topic,
-      p.project,
-      row_number() OVER (PARTITION BY p.project,i.sha ORDER BY e.seq) AS rn
+      p.project,i.sha
     FROM events e JOIN items i ON i.id=e.item JOIN drafts d ON d.item=i.id AND d.revision=(SELECT max(revision) FROM drafts WHERE item=i.id)
     LEFT JOIN links p ON p.item=i.id
     LEFT JOIN done ON done.sha=i.sha AND done.project IS p.project
     WHERE done.sha IS NULL AND e.action='draft' AND e.seq>? AND i.status IN ('pending','approved')
       AND e.seq=(SELECT min(e2.seq) FROM events e2 WHERE e2.item=i.id AND e2.action='draft')
-      AND date(i.created,'localtime')<?) WHERE rn=1 ORDER BY seq`,
+      AND date(i.created,'localtime')<? ORDER BY e.seq`,
     )
     .all(from, day) as {
     seq: number;
     id: string;
+    sha: string;
     created: string;
     topic: string;
     project: string | null;
   }[];
+  const active = new Map<string, Map<string, boolean>>();
+  const seen = new Set<string>();
+  // A day's edits to the same path are not independent new observations.
+  // Filter history and missing heads before deduplicating identical copies.
+  return candidates.filter(({ project, id, sha }) => {
+    if (project) {
+      if (!active.has(project)) active.set(project, snapshotOrder(db, project));
+      if (!active.get(project)!.get(id)) return false;
+    }
+    const key = (project ?? '') + '/' + sha;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 export function reflectionInfo(db: DatabaseSync, today = localDay()) {
   const { enabled, from, muted, included } = policy(db);

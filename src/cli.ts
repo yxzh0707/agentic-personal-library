@@ -44,6 +44,10 @@ const usage = [
   '    --offline 仅本机查阅和操作。--on-demand 可主动调用已配置的助手，打开工作台不会自动运行增量观察。',
   '  ./library desk [--port 4178]            仅在本机打开只读工作台服务',
   '  ./library codex                         打开知识库专用的只读 Codex 会话',
+  '  ./library agent [MCP 启动参数] [--json]  单次接入 Codex，--json 仅生成含本机路径的连接配置',
+  '  ./library mcp [--project 项目] [--folder 项目资料目录] [--read-only | --owner]   接入本机 Agent，走标准输入输出',
+  '  ./library tools [--project 项目] --json  发现完整的 Agent 工具和参数',
+  '  ./library tool --json                   接收一次工具调用，支持交付原件、交接、反馈、同步与草稿',
   '  ./library inspect 查询命令               供已在沙箱内的 Agent 只读查询',
   '  ./library stage 文件 --project 项目标识 --path 相对位置    关联项目的文字快照',
   '  ./library inspect project 项目标识 --json  列出快照位置、指纹和状态，不返回正文',
@@ -52,7 +56,7 @@ const usage = [
   '  实验的 --approved 仅列当前有效的已审研究判断。采纳研究不授予策略、执行或交易权限。',
   '  ./library inspect strategies 项目 --json   只看策略与授权数量，不返回策略正文',
   '  ./library inspect strategy --json           仅按标准输入中的版本、用途和专用授权返回一条策略',
-  '  ./library inspect tools --json            列出内置助手的只读工具和准备动作',
+  '  ./library inspect tools --json            列出只读连接可用的全部操作',
   '  ./library inspect tool --json             从标准输入读取一次 JSON 工具调用',
   '  ./library stage 文件 [--kind note|document|conversation|memory|web|code] [--note 说明] [--url 原始网址] [--topic 项目/名称] [--title 标题]',
   '  ./library intake 文件 [--for 采集编号] [--topic 主题] [--kind 类型] --json  Agent 交付本地资料',
@@ -168,6 +172,8 @@ async function stdin(max: number) {
 }
 async function run(db: DatabaseSync) {
   const options: Record<string, string[]> = {
+    tools: ['project'],
+    tool: ['project'],
     intake: ['ask', 'url', 'title', 'topic', 'note', 'kind', 'for', 'twitter-json'],
     stage: v['reading-only']
       ? ['name', 'title', 'reading-only']
@@ -278,11 +284,18 @@ async function run(db: DatabaseSync) {
     }
     case 'tools':
     case 'tool': {
-      const { runLibraryTool, toolManifest } = await import('./agent-tools.ts');
-      ensure(inspect && !args.length, '请用 ./library inspect tools 或 inspect tool');
-      if (command === 'tools') return show(toolManifest);
-      const input = JSON.parse((await stdin(32768)).toString('utf8'));
-      return show(await runLibraryTool(db, home(), input));
+      ensure(!args.length, '请从标准输入提供工具调用');
+      const { agentManifest, runAgentTool, maxToolBytes } = await import('./agent-actions.ts');
+      const { projectId } = await import('./projects.ts');
+      const binding = {
+        readOnly: inspect,
+        project: v.project === undefined ? undefined : projectId(v.project),
+      };
+      if (command === 'tools') return show(agentManifest(binding));
+      const input = JSON.parse(
+        new TextDecoder('utf-8', { fatal: true }).decode(await stdin(inspect ? 32768 : maxToolBytes)),
+      );
+      return show(await runAgentTool(db, home(), input, binding));
     }
     case 'status':
     case 'init': {
@@ -319,7 +332,7 @@ async function run(db: DatabaseSync) {
       const note = (await stdin(16384)).toString('utf8');
       const expected = note ? JSON.parse(note) : '';
       ensure(typeof expected === 'string', '说明无效');
-      return show(findX(db, id, expected));
+      return show(findX(db, id, expected, v.for ? requests(db, v.for)[0]?.project : undefined));
     }
     case 'capture-x-text': {
       ensure(v.json && !args.length, '通过下载入口提交文字快照');
@@ -861,7 +874,7 @@ async function main() {
     }
     return show({ node: process.versions.node, home: home(), model });
   }
-  const db = openVault(home(), command === 'init', inspect);
+  const db = openVault(home(), command === 'init', inspect || command === 'tools');
   try {
     await run(db);
     if (

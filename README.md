@@ -41,7 +41,7 @@ printf '%s\n' '交接前核对来源版本。' '本次记录的编号是 QA-172�
 ```mermaid
 flowchart TB
   H("人 · 本机工作台") --> I["资料入口 · 范围与版本校验"]
-  A("外部 Agent · CLI / JSON") --> I
+  A("外部 Agent · MCP / CLI") --> I
   B("内置助手 · 可选") --> I
   I --> S[("SQLite · 原件、版本与草稿")]
   S --> F["原文检索"]
@@ -54,12 +54,13 @@ flowchart TB
   E --> Q("按范围查询 · 分层返回")
   K --> Q
   L --> Q
-  Q -.->|执行反馈进入草稿| S
+  Q -.->|回传| T["任务反馈 · 未审记录"]
+  T -->|有原始依据的实测经验草稿| R
   classDef surface fill:#181b20,stroke:#818993,color:#ffffff
   classDef record fill:#f4f5f7,stroke:#89929e,color:#1a2028
   classDef check fill:#364152,stroke:#98a6b8,color:#ffffff
   class H,A,B,Q surface
-  class S,F,N,E,K,L record
+  class S,F,N,E,K,L,T record
   class I,R check
 ```
 
@@ -89,6 +90,41 @@ printf '%s' '{"name":"find_sources","scope":{},"query":"QA-172"}' |
 - `find_knowledge` 查询已审知识，`find_experience` 单独查询已审经验。`./library inspect search '交接' --layer both --json` 并列返回两层结果。`./library inspect grep 'QA-172' --json` 只精确匹配正式原文。
 - `./library intake --ask '查找公开的交接检查清单' --json` 只登记采集要求。`./library inspect requests --json` 查看进度。Agent 可用 `./library intake 文件 --for 采集编号 --json` 交付原件，或用 `intake -` 传入 JSON。
 - `./library review` 在本人终端审阅。也可以在工作台逐项处理。只读工具没有批准动作。修改后需用新版本重新核对。运行 `./library --help` 查看其余命令。
+
+## 让 Agent 接手一项工作
+
+**在工作台操作**。打开知识助手，点输入框边的「＋」或把一份文档拖进来。可先写问题，再核对原件、来源和说话者。确认后自动切到该原文，问题仍需手动发送。点回答上的引文可以直接读到对应段落。离线时能查原文和已审内容。要连续问答或生成整理稿，请按下文启用按需模式。
+
+**在自己的客户端操作**。初始化资料库后，已登录 Codex CLI 的用户可以用第一条命令打开独立对话。其余命令是不同的接入选项。连接通过本机标准输入输出通信，无需额外端口，也不修改全局配置。
+
+```sh
+./library agent --project demo
+./library agent --read-only
+./library agent --owner
+./library agent --project demo --json
+./library tools --json
+printf '%s' '{"name":"rehearse_feedback"}' | ./library inspect tool --json
+```
+
+- 普通连接可查阅、交付、同步和提交草稿。`--project demo` 把这条连接固定在项目内，不提供全库管理。只读连接没有写操作。`--owner` 仅限本人使用，客户端支持交互确认时才能逐项请求采纳、撤回、恢复或修改设置。拒绝、超时或客户端不支持时均不执行，可回工作台审阅。策略授权凭据不交给模型。
+- 其他本机 MCP 客户端用 `--json` 生成配置，或在助手「外部 Agent」里复制。客户端实际启动 `./library mcp`。配置含本机路径，只粘贴到受信任的客户端设置。项目范围约束这条连接的工具调用，无法限制宿主本身的文件权限。当前版本不读取其他 Agent 的会话和私有记忆。
+- `./library tools --json` 查看操作和参数。`./library tool --json` 从标准输入接收一条带 `name` 的请求。只查阅时使用 `./library inspect tools --json` 和 `./library inspect tool --json`。只有网址时，`ingest` 登记采集要求。取得正文后再交付。已配置的 X 采集可通过工作台或 `./library x` 主动发起。
+
+| 工作 | 操作与结果 |
+| --- | --- |
+| 了解现状 | `library_status` 查看范围，`handoff` 列出当前文件、缺失项、已审经验和未审回传，`document_info` 查看版本和段号 |
+| 查证与整理 | `browse_topics` 找主题，`find_sources` 和 `read_source` 核对原文，`find_knowledge`、`find_experience` 分别查判断和经验。`prepare_draft`、`submit_draft` 生成待审项 |
+| 查阅与管理 | `list_requests`、`review_queue`、`list_collection` 和 `list_principles` 查看任务、草稿、收藏与原则。`request_decision` 交给本人确认 |
+| 研究与复核 | `find_experiments`、`experiment_handoff` 和 `append_experiments` 分别查找、交接和追加实验。研究结果不授予执行权限 |
+
+### 增量更新与回传
+
+选择「项目工具 → 同步资料」比较指定文件。要从专用目录按需同步，可用 `./library agent --project demo --folder /absolute/path/to/docs`。告诉助手“先比较目录和上次的资料，只列变化”。`sync_project` 预览指定的 `files` 或已绑定目录的 `fromFolder: true`。确认后原样提交参数与 `token`。清单变化就重新预览。部分提交只更新选中的位置，缺失项保留历史且不回退到旧版。不会持续监听或修改源目录。浏览器每批最多 18 MiB。目录同步最多 500 份，合计 48 MiB，单份 12 MiB。
+
+1. 先交接目标、当前版本和已审经验。选定项目后，可以问“目前客户登记怎么做？”或“对比现在和上一版”。问“QA-317 有什么反馈？”时，助手会先从当前有效的回传中查找，再选取相关记录。`handoff` 的 `query` 可找结果和引文，`task` 按任务名筛选并保留历史。
+2. 仅在明确要求下回传。`feedback` 的 `suggestion` 只写建议。`observed` 记录预期、动作、实测结果、例外、下次建议及原文版本和引句。区分看过的经验 `considered` 与实际采用的 `used`。支持或挑战旧经验要有新的原始依据。
+3. 有推广价值时，用 `submit_draft` 的 `type: feedback` 提交待审经验。本人采纳后，下一次交接才会列为经验。反例会提示复核。原件换版后须核对依据。
+4. 暂无真实任务时，在「项目工具」点「演练反馈闭环」。独立内存库用两份文件演练回退、回传、模拟审核、再用和撤回。演练只验证流程，不写入当前资料库，也不能证明业务效果。
 
 ## 可选能力
 
@@ -131,6 +167,6 @@ uv pip install --python .local/bge/bin/python -r scripts/requirements.txt
 - 适用于受信任的单个本机账户。服务仅绑定 `127.0.0.1`。项目和主题用于限定查询范围，不提供多用户隔离。macOS 的本地写入命令额外使用系统沙箱。
 - `./library stage 文件.md --reading-only` 将 Markdown 或 TXT 放入仅供本人阅读的独立区域。它们不会进入模型、向量索引、专题和决策。只有本人明确升格后才进入普通资料流程。
 - 备份前先停服务并复制整个资料目录。原件和版本历史可能保留在回收站或备份中。请勿提交资料库、模型、个人配置或凭据。源码仓库不包含个人资料、设计文档、实验报告或运行数据。
-- `npm run check` 进行类型检查。`npm test` 在临时库验证导入、回查、范围隔离、只读任务交接、Mermaid 图表与增量索引，使用模拟向量，无需外部账号。
+- `npm run check` 进行类型检查。`npm test` 在临时库验证导入、回查、范围隔离、MCP 接入、增量同步、反馈复用、Mermaid 图表与增量索引，使用模拟向量，无需外部账号。
 
 源码采用 [MIT 许可证](LICENSE)。外部模型、依赖和导入内容各自适用其原有许可。

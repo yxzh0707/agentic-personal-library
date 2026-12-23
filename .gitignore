@@ -17,6 +17,7 @@
 !/package-lock.json
 !/package.json
 !/scripts/agent-runner.ts
+!/scripts/agent-session.ts
 !/scripts/bge.py
 !/scripts/install-model.py
 !/scripts/librarian
@@ -24,6 +25,7 @@
 !/scripts/model.json
 !/scripts/requirements.txt
 !/scripts/workbench.ts
+!/src/agent-actions.ts
 !/src/agent-input.ts
 !/src/agent-model.ts
 !/src/agent-tools.ts
@@ -34,6 +36,7 @@
 !/src/clipping.ts
 !/src/codex.ts
 !/src/collection.ts
+!/src/connection.ts
 !/src/desk.ts
 !/src/download.ts
 !/src/evidence.ts
@@ -41,11 +44,13 @@
 !/src/experiment-format.ts
 !/src/experiment-frontier.ts
 !/src/experiments.ts
+!/src/feedback.ts
 !/src/groups.ts
 !/src/intake.ts
 !/src/knowledge.ts
 !/src/launch-workbench.ts
 !/src/local.ts
+!/src/mcp.ts
 !/src/navigation.ts
 !/src/online.ts
 !/src/parse.ts
@@ -64,14 +69,17 @@
 !/src/storage.ts
 !/src/strategies.ts
 !/src/studies.ts
+!/src/sync.ts
 !/src/twitter-runner.ts
 !/src/twitter.ts
 !/src/video.ts
 !/src/wiki.ts
 !/src/workbench.ts
 !/src/x.ts
+!/test/agent-actions.test.ts
 !/test/diagrams.test.ts
 !/test/framework.test.ts
+!/test/text-fixtures.ts
 !/tsconfig.json
 !/web/app.js
 !/web/assistant.css
@@ -101,6 +109,7 @@
 !/web/palette.css
 !/web/personal.css
 !/web/personal.js
+!/web/project.js
 !/web/prose.js
 !/web/reader.js
 !/web/shelf.js

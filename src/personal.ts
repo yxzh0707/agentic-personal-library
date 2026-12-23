@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { digest } from './knowledge.ts';
+import { codeFilter, digest } from './knowledge.ts';
 import { ensure } from './parse.ts';
 
 // Separate from items, parts, events and semantic indexes. Only the local reading
@@ -86,6 +86,7 @@ export function readingDocument(db: DatabaseSync, id: string) {
 export function findReadings(db: DatabaseSync, query: string) {
   const q = query.trim().slice(0, 160);
   if (!q || !hasReadings(db)) return [];
+  const code = codeFilter(q);
   const rows = db
     .prepare(
       'SELECT * FROM personal_readings WHERE ' +
@@ -95,7 +96,7 @@ export function findReadings(db: DatabaseSync, query: string) {
     .all(q) as Reading[];
   return rows.flatMap((row) =>
     blocks(row)
-      .filter((b) => b.text.toLowerCase().includes(q.toLowerCase()))
+      .filter((b) => b.text.toLowerCase().includes(q.toLowerCase()) && (!code || code(b.text)))
       .slice(0, 4)
       .map((b) => ({ id: row.id, n: b.positions[0].n, text: b.text, status: 'personal' })),
   );

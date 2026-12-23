@@ -3,10 +3,12 @@ import { $, $$, api, post, icon, esc, button, spin, toast, copy } from './ui.js'
 import { reviewButtons } from './decisions.js';
 import { roleLabel } from './reader.js';
 import { keepReadingPlace } from './navigation.js';
+import { connectPanel, projectPanel, workspaceActions } from './project.js';
 
 const agent = (data) => post('agent', data);
 const tabs = { ask: '对话', research: '领域调研', daily: '每日观察' };
 const actions = {
+  ...workspaceActions,
   request: '核对采集要求',
   intake: '添加原件',
   pending: '核对待审稿',
@@ -412,9 +414,8 @@ export function installAssistant(host) {
     return `<form class="agent-compose" id="agent-form">
       <div class="agent-box" ${local ? 'data-local' : ''}>
        <textarea id="agent-question" aria-label="提问或描述操作" rows="3" maxlength="${local && mode !== 'prepare_request' ? 350 : 3000}" placeholder="${local ? (mode === 'list_sources' ? '按标题或作者筛选，可留空' : mode === 'prepare_request' ? '描述需要采集的资料' : '输入要查找的内容') : '提问或描述任务…'}" ${busy() ? 'disabled' : ''}>${esc(compose)}</textarea>
-       <div><select aria-label="选择助手工具" data-agent-tool ${busy() ? 'disabled' : ''}>${Object.entries(
-         tools,
-       )
+       <div><button type="button" class="agent-attach" data-agent-attach aria-label="添加原文或文件" title="添加原文或文件，也可拖入文件" ${busy() || context.restricted ? 'disabled' : ''}>${icon('plus', 18)}</button>
+       <select aria-label="选择助手工具" data-agent-tool ${busy() ? 'disabled' : ''}>${Object.entries(tools)
          .filter(([id]) => info.online || id !== 'ask')
          .map(([k, l]) => `<option value="${k}" ${mode === k ? 'selected' : ''}>${l}</option>`)
          .join('')}</select>
@@ -422,7 +423,7 @@ export function installAssistant(host) {
        <button type="button" class="agent-transfer" data-handoff title="预览给外部 Agent 的只读任务" ${busy() || context.restricted ? 'disabled' : ''}>${icon('copy', 14)} 外部 Agent</button>
        <button class="agent-send" aria-label="发送" type="submit" ${busy() ? 'disabled' : ''}>${icon('up', 18)}</button></div>
       </div>
-      <small data-private-hint ${context.restricted ? '' : 'hidden'}>特殊标记资料仅供本人阅读。请先离开当前原文，再交给外部 Agent。</small>
+      <small data-private-hint ${context.restricted ? '' : 'hidden'}>特殊标记资料仅供本人阅读。请先离开当前原文，再添加资料或交给外部 Agent。</small>
       <small>${local ? (mode === 'prepare_request' ? '你确认后才会登记采集要求。' : '仅在本机查找，点击引用可查看原文。') : '发送后，Codex 会收到问题、必要片段和近期对话。'}</small>
     </form>`;
   }
@@ -633,7 +634,7 @@ export function installAssistant(host) {
             `<button aria-pressed="${tab === k}" data-agent-tab="${k}">${k === 'ask' && !info.online ? '本机查找' : l}</button>`,
         )
         .join('')}</nav></div>
-      ${tab === 'daily' || edit ? '' : `<div class="agent-range">${options()}<span>${scopeKey(scope) === '{}' ? '仅已审' : '含未审原文'}</span></div>`}
+      ${tab === 'daily' || edit ? '' : `<div class="agent-range">${options()}<span>${scopeKey(scope) === '{}' ? '仅已审' : '含未审原文'}</span>${tab === 'ask' ? `<button type="button" class="task-start" data-project-tools ${busy() || context.restricted ? 'disabled' : ''}>${icon('folder', 15)}项目工具</button>` : ''}</div>`}
       ${tab === 'ask' ? '<button class="agent-current" type="button" data-current-scope hidden></button>' : ''}
       <div class="agent-body">${tab === 'daily' ? daily() : edit ? researchForm() : rows.length ? rows.map((j) => message(j, info)).join('') : tab === 'ask' ? (bridge ? '' : intro()) : '<p class="agent-none">助手正在处理另一项任务。</p>'}${bridge}</div>
       <div id="agent-notice" role="status" hidden></div>
@@ -862,10 +863,76 @@ export function installAssistant(host) {
       <pre tabindex="0">${esc(prompt)}</pre>
       <button class="primary" type="button" data-copy-transfer>${icon('copy', 15)} 复制${question ? '任务' : '接入说明'}</button>
       <details><summary>怎样直接在这里问答？</summary><p>${help} 使用内置问答会把必要片段发给模型服务。</p></details>`;
+    connectPanel(panel, scope);
     body.hidden = form.hidden = true;
     body.after(panel);
     $('[data-transfer-back]', panel).focus({ preventScroll: true });
   }
+  async function showProject(initial, job) {
+    if (busy()) return notice('请等本次任务完成后再操作。');
+    if (host.context().restricted) return notice('请先离开仅供本人阅读的原件，再打开项目工具。');
+    capture();
+    hideTransfer();
+    const body = $('.agent-body', win),
+      panel = document.createElement('section');
+    panel.className = 'agent-body agent-task task-panel';
+    panel.dataset.transferPanel = '';
+    body.hidden = $('#agent-form', win).hidden = true;
+    body.after(panel);
+    await projectPanel(panel, {
+      host,
+      scope,
+      job,
+      initial,
+      notify: notice,
+      select: (project) => {
+        hideTransfer();
+        switchScope({ project });
+        render(true);
+        focusComposer();
+      },
+    });
+    $('[data-transfer-back]', panel)?.focus({ preventScroll: true });
+  }
+  function attach(files) {
+    if (busy() || host.context().restricted) return notice('请先结束当前任务或离开仅供本人阅读的资料。');
+    capture();
+    const question = compose;
+    const original = scopeKey(scope);
+    return host.intake({
+      project: scope.project,
+      topic: scope.topic,
+      files,
+      ready(id) {
+        context = host.context();
+        if (
+          busy() ||
+          tab !== 'ask' ||
+          original !== scopeKey(scope) ||
+          context.restricted ||
+          !context.docs.some((d) => d.id === id)
+        )
+          return;
+        switchScope({ document: id });
+        if (!compose) compose = question;
+        mode = info.online && mode === 'ask' ? 'ask' : 'find_sources';
+        render(true);
+        notice('已切换到这份原文。问题尚未发送，点上方范围可返回原对话。');
+        focusComposer();
+      },
+    });
+  }
+  win.addEventListener('dragover', (e) => {
+    if (e.dataTransfer?.types.includes('Files')) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = tab === 'ask' && !busy() && !context.restricted ? 'copy' : 'none';
+    }
+  });
+  win.addEventListener('drop', (e) => {
+    if (!e.dataTransfer?.files.length) return;
+    e.preventDefault();
+    if (tab === 'ask' && !$('#agent-form', win)?.hidden) attach(e.dataTransfer.files);
+  });
   async function handle(e) {
     const b = e.target.closest('button');
     if (!b) return;
@@ -873,6 +940,8 @@ export function installAssistant(host) {
       node = b.closest('[data-turn]');
     const job = threads().find((t) => t.id === node?.dataset.turn);
     if (b.hasAttribute('data-agent-close')) return close();
+    if (ds.agentAttach !== undefined) return attach();
+    if (ds.projectTools !== undefined) return showProject(scope.project ? 'handoff' : 'home');
     if (ds.handoff !== undefined) return showTransfer();
     if (ds.transferBack !== undefined) {
       hideTransfer();
@@ -987,10 +1056,8 @@ export function installAssistant(host) {
     }
     if (ds.assistNext) {
       const action = ds.assistNext;
-      if (action === 'intake') {
-        capture();
-        return host.intake();
-      }
+      if (Object.hasOwn(workspaceActions, action)) return showProject(action, job);
+      if (action === 'intake') return attach();
       if (action === 'pending') {
         capture();
         return host.go('pending');
@@ -1001,7 +1068,7 @@ export function installAssistant(host) {
           threads().find((t) => t === job) ||
           threads().filter((t) => !t.id)[Array.from($$('[data-turn=""]', win)).indexOf(node)];
         capture();
-        return host.collect(localIntent?.result?.instruction || compose, scope.topic || '');
+        return host.collect(localIntent?.result?.instruction || compose, scope.topic || '', scope.project);
       }
       if (['study', 'organize'].includes(action)) return startDraft(action);
     }
@@ -1189,6 +1256,10 @@ export function installAssistant(host) {
     context = host.context();
     readerButton.hidden = !!context.restricted;
     if (context.restricted) hideTransfer();
+    const projectTools = $('[data-project-tools]', win);
+    if (projectTools) projectTools.disabled = busy() || !!context.restricted;
+    const add = $('[data-agent-attach]', win);
+    if (add) add.disabled = busy() || !!context.restricted;
     const handoff = $('[data-handoff]', win);
     if (handoff) {
       handoff.disabled = busy() || !!context.restricted;

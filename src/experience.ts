@@ -1,6 +1,6 @@
 import { guardReading } from './personal.ts';
 import type { DatabaseSync } from 'node:sqlite';
-import { checkDraft, digest, fold, searchable } from './knowledge.ts';
+import { checkDraft, codeFilter, digest, fold, searchable } from './knowledge.ts';
 import { ensure, validText } from './parse.ts';
 import { tx, writeEvent } from './storage.ts';
 import { fields } from './intake.ts';
@@ -52,14 +52,14 @@ function evidence(db: DatabaseSync) {
     };
   };
 }
-function lesson(db: DatabaseSync, value: unknown) {
-  const v = fields(value, ['title', 'when', 'action', 'result', 'exception', 'topics', 'refs']);
-  ensure(
-    Array.isArray(v.refs) && v.refs.length > 0 && v.refs.length <= 4,
-    '请提供 1 至 4 条已收录的原文依据',
-  );
+export function validateReferences(
+  db: DatabaseSync,
+  input: unknown,
+  included?: (ref: Reference) => boolean,
+) {
+  ensure(Array.isArray(input) && input.length > 0 && input.length <= 4, '请提供 1 至 4 条已收录的原文依据');
   const pinned = evidence(db);
-  const refs = v.refs.map((item): Reference => {
+  const refs = input.map((item): Reference => {
     const r = fields(item, ['id', 'revision', 'part', 'quote']);
     ensure(
       typeof r.id === 'string' &&
@@ -71,10 +71,15 @@ function lesson(db: DatabaseSync, value: unknown) {
       '请核对原文版本及段落编号',
     );
     const ref = { id: r.id, revision: r.revision, part: r.part, quote: validText(r.quote, 450, '原话') };
-    ensure(pinned(ref), '依据不可用、已变化或原文不匹配，请重新选择');
+    ensure((!included || included(ref)) && pinned(ref), '依据不可用、已变化或原文不匹配，请重新选择');
     return ref;
   });
   ensure(new Set(refs.map((r) => r.id + '#' + r.part)).size === refs.length, '请勿重复引用同一段');
+  return refs;
+}
+function lesson(db: DatabaseSync, value: unknown) {
+  const v = fields(value, ['title', 'when', 'action', 'result', 'exception', 'topics', 'refs']);
+  const refs = validateReferences(db, v.refs);
   const title = validText(v.title, 120, '经验标题');
   const { topics } = checkDraft({ brief: title, summary: '', claims: [], topics: v.topics, tags: [] }, []);
   ensure(topics.length > 0 && topics.length <= 6, '请给经验指定 1 至 6 个主题');
@@ -89,20 +94,22 @@ function lesson(db: DatabaseSync, value: unknown) {
   };
 }
 export function proposeExperience(db: DatabaseSync, value: unknown) {
-  return tx(db, () => {
-    const body = lesson(db, value);
-    const content = JSON.stringify(body),
-      id = digest('experience\n' + content).slice(0, 20);
-    db.exec(
-      "CREATE TABLE IF NOT EXISTS experiences(id TEXT PRIMARY KEY, status TEXT NOT NULL CHECK(status IN ('pending','approved','withdrawn','rejected')), created TEXT NOT NULL, body TEXT NOT NULL, model TEXT, vector BLOB) STRICT",
-    );
-    const change = db
-      .prepare("INSERT OR IGNORE INTO experiences(id,status,created,body) VALUES(?,'pending',?,?)")
-      .run(id, new Date().toISOString(), content);
-    const status = String(db.prepare('SELECT status FROM experiences WHERE id=?').get(id)!.status);
-    ensure(status === 'approved' || status === 'pending', '相同经验已撤回或搁置，请核实后提出修订内容');
-    return { id, status, duplicate: !change.changes };
-  });
+  return tx(db, () => insertExperience(db, value));
+}
+export function insertExperience(db: DatabaseSync, value: unknown) {
+  ensure(db.isTransaction, '须在经验事务内写入');
+  const body = lesson(db, value);
+  const content = JSON.stringify(body),
+    id = digest('experience\n' + content).slice(0, 20);
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS experiences(id TEXT PRIMARY KEY, status TEXT NOT NULL CHECK(status IN ('pending','approved','withdrawn','rejected')), created TEXT NOT NULL, body TEXT NOT NULL, model TEXT, vector BLOB) STRICT",
+  );
+  const change = db
+    .prepare("INSERT OR IGNORE INTO experiences(id,status,created,body) VALUES(?,'pending',?,?)")
+    .run(id, new Date().toISOString(), content);
+  const status = String(db.prepare('SELECT status FROM experiences WHERE id=?').get(id)!.status);
+  ensure(status === 'approved' || status === 'pending', '相同经验已撤回或搁置，请核实后提出修订内容');
+  return { id, status, duplicate: !change.changes };
 }
 function readExperience(
   pinned: ReturnType<typeof evidence>,
@@ -255,13 +262,15 @@ export function layeredSearch(
       ? null
       : search(db, query, { ...opts, limit, budget, requireSignal: true }, shared);
   const gaps: string[] = [];
+  const code = !opts.literal && codeFilter(query);
   const lessons =
     layer === 'source'
       ? []
       : experiences(db).filter(
           (e) =>
             (!opts.topic || e.topics.some((t) => t === opts.topic || t.startsWith(opts.topic + '/'))) &&
-            (!opts.evidenceIds || e.refs.every((r) => opts.evidenceIds!.has(r.id))),
+            (!opts.evidenceIds || e.refs.every((r) => opts.evidenceIds!.has(r.id))) &&
+            (!code || code(searchableLesson(e))),
         );
   let vector: Float32Array | undefined,
     key = '';
@@ -296,7 +305,7 @@ export function layeredSearch(
       }
       return {
         e,
-        eligible: exact || (!opts.literal && hasSignal(coverage, similarity)),
+        eligible: !!code || exact || (!opts.literal && hasSignal(coverage, similarity)),
         score: (exact ? 2 : 0) + 0.8 * similarity + 0.2 * coverage,
       };
     })

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { IncomingMessage } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { connection } from './connection.ts';
 import { link } from './x.ts';
 import { reviewDesk, reviewHistory } from './review-desk.ts';
 import { openVault } from './storage.ts';
@@ -12,6 +13,7 @@ import { assistant } from './assistant.ts';
 import { experimentLimit } from './experiment-format.ts';
 import { appendExperiments, previewExperiments } from './experiments.ts';
 import { projectLinks } from './projects.ts';
+import { runAgentTool, maxToolBytes } from './agent-actions.ts';
 import { runLibraryTool } from './agent-tools.ts';
 import { navigationStatus, hasNavigation } from './navigation.ts';
 import { localVector, queryEncoder } from './query.ts';
@@ -92,16 +94,31 @@ export function workbench(dir: string, db: DatabaseSync) {
   async function post(path: string, req: IncomingMessage) {
     const input = await readBody(
       req,
-      ['preview', 'stage'].includes(path)
-        ? uploadLimit * 2 + 65536
-        : path.startsWith('experiment-')
-          ? experimentLimit + 1024
-          : path === 'review-preview'
-            ? 131072
-            : 32768,
+      path === 'action'
+        ? maxToolBytes
+        : ['preview', 'stage'].includes(path)
+          ? uploadLimit * 2 + 65536
+          : path.startsWith('experiment-')
+            ? experimentLimit + 1024
+            : path === 'review-preview'
+              ? 131072
+              : 32768,
     );
     const owner = req.headers['sec-fetch-site'] === 'same-origin';
     const personal = owner && req.headers['x-library-view'] === 'personal';
+    if (path === 'connection') {
+      ensure(owner && !personal, '请从本机助手生成接入信息');
+      return connection(dir, fields(input, ['project', 'mode', 'folder']));
+    }
+    if (path === 'action') {
+      ensure(owner && !personal, '请在本机助手操作。');
+      const w = openVault(dir);
+      try {
+        return await runAgentTool(w, dir, input);
+      } finally {
+        w.close();
+      }
+    }
     if (path === 'bookmark') {
       ensure(owner, '请在本机工作台管理收藏');
       const writer = openVault(dir);
@@ -173,7 +190,7 @@ export function workbench(dir: string, db: DatabaseSync) {
       const notify =
         process.connected &&
         process.env.LIBRARY_NAV_PIPE === '1' &&
-        ['stage', 'review-confirm', 'agent', 'collect-x'].includes(path) &&
+        ['stage', 'review-confirm', 'agent', 'collect-x', 'action'].includes(path) &&
         hasNavigation(db);
       const version = () => db.prepare('PRAGMA data_version').get()?.data_version;
       const before = notify && version();

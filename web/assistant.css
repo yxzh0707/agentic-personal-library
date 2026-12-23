@@ -564,6 +564,21 @@ body.dragging * {
 .agent-box > div {
   gap: 8px;
 }
+.agent-attach {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: var(--deep);
+}
+.agent-attach:hover {
+  background: var(--wash);
+}
+.agent-box select {
+  min-width: 0;
+}
 .agent-send {
   justify-content: center;
   background: var(--accent);
@@ -1398,4 +1413,167 @@ button.ref-n:hover {
 }
 .agent-intro .agent-offline {
   font-size: 12px;
+}
+
+/* The project workflow reuses the conversation rail and its reading position. */
+.task-start,
+.task-ok,
+.task-buttons,
+.task-head,
+.task-file {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.task-start {
+  flex: none;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 550;
+  border-radius: 8px;
+  background: var(--wash);
+  padding: 8px;
+}
+.task-start:hover,
+.task-file:hover {
+  background: var(--chosen);
+}
+.task-head {
+  justify-content: space-between;
+}
+.task-head button,
+.task-buttons button,
+.task-list .secondary {
+  font-size: 12px;
+  min-height: 32px;
+  padding: 6px 9px;
+}
+.agent-content:has(.task-panel) :is(.agent-range, .agent-current) {
+  display: none;
+}
+.task-panel h3,
+.task-panel h4,
+.task-panel strong,
+.task-panel p {
+  overflow-wrap: anywhere;
+}
+.task-panel h4 {
+  font-size: 14px;
+  margin: 13px 0 7px;
+}
+.task-panel strong {
+  font-size: 14px;
+}
+.task-fields,
+.task-fields fieldset {
+  display: grid;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  margin: 14px 0;
+}
+.task-fields [hidden],
+.task-panel [hidden] {
+  display: none;
+}
+details.task-fields summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.5;
+}
+.task-fields label {
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.75;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.task-fields :is(input, textarea, select) {
+  font-size: 14px;
+  font-weight: 400;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 9px;
+  line-height: 1.6;
+  background: var(--field);
+  color: var(--ink);
+}
+.task-fields input[type='file'] {
+  font-size: 12px;
+}
+.task-fields .secondary {
+  margin-top: 10px;
+}
+.task-label,
+.task-meta,
+.task-list small {
+  color: var(--soft);
+  font-size: 12px;
+}
+.task-list small {
+  display: block;
+}
+.task-buttons {
+  flex-wrap: wrap;
+  margin: 12px 0 15px;
+}
+.task-list {
+  margin: 15px 0 0;
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+}
+.task-list article {
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--field);
+  margin: 10px 0;
+}
+.task-file {
+  padding: 9px 8px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+  border-radius: 7px;
+  min-width: 0;
+}
+.task-file svg {
+  flex: none;
+}
+.task-meta {
+  margin-bottom: 6px;
+}
+.task-steps {
+  display: grid;
+  gap: 12px;
+  list-style: decimal;
+  padding: 12px 0 12px 22px;
+  font-size: 14px;
+  line-height: 1.75;
+}
+.task-steps li::marker {
+  color: var(--muted);
+}
+.task-ok svg {
+  flex: none;
+}
+.task-error:not(:empty) {
+  font-size: 13px;
+  padding: 10px;
+  background: var(--field);
+  border-radius: 9px;
+  color: var(--body);
+  margin: 10px 0;
+}
+.task-panel .review-buttons,
+.task-panel .item-actions {
+  margin-top: 12px;
+  justify-content: flex-start;
 }

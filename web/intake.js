@@ -42,9 +42,10 @@ function nextForm(win, open) {
     focus?.focus({ preventScroll: true });
   };
 }
-function intake(refresh, onTask, canX = false) {
+function intake(refresh, onTask, canX = false, attach) {
+  const project = attach?.project;
   const win = openModal(
-    `${header('添加资料', 'plus')}
+    `${header(attach ? '添加到知识助手' : '添加资料', 'plus')}
   <form id="intake"><div class="modal-body">
     <div class="seg input-modes"><button type="button" data-input="text" aria-pressed="true">${icon('pen', 16)}粘贴文字</button>
      <button type="button" data-input="file" aria-pressed="false">${icon('tray', 16)}上传文件</button>${canX ? '<button type="button" data-input="x" aria-pressed="false">X 链接</button>' : ''}<button type="button" data-input="task" aria-pressed="false">${icon('spark', 16)}交给 Agent</button></div>
@@ -61,7 +62,9 @@ function intake(refresh, onTask, canX = false) {
      <button id="drop" type="button" class="dropzone">${icon('tray', 26)}<strong>选择文件或拖到这里</strong><span>Markdown、TXT、Mermaid、PDF、DOCX、HTML、文字 JSON / JSONL</span><small>单份不超过 12 MiB</small></button>
      <p class="tip">只接收文字正文，跳过媒体、工程、字幕和表格。扫描件需先提取文字。已核对的网页选摘用 .clip.json，B 站视频摘录用 .bili.json。</p>
     </div>
-    <details class="extra"><summary>主题与随附说明 <small>可选</small></summary>${topicInput()}<label>随附说明 <small>与原文分开保留</small><textarea rows="2" name="note" maxlength="3000"></textarea></label></details>
+    ${project ? `<label>保存到项目「${esc(project)}」<small>可填相对路径。留空沿用文件名或自动生成笔记名。</small><input name="path" maxlength="500" autocomplete="off"></label>` : ''}
+    <details class="extra" ${attach?.topic ? 'open' : ''}><summary>主题与随附说明 <small>可选</small></summary>${topicInput(attach?.topic)}<label>随附说明 <small>与原文分开保留</small><textarea rows="2" name="note" maxlength="3000"></textarea></label></details>
+    ${attach ? '<p class="tip">保存后在助手里切到这份原文，保留未发送的问题。确认发送后才会提问。</p>' : ''}
     <p class="tip">${icon('info', 14)} 保存后可直接查原文。整理稿、专题和经验须另行审核。</p>
   </div>${footer('预览资料')}</form>
   <section id="intake-preview" hidden></section>`,
@@ -97,10 +100,14 @@ function intake(refresh, onTask, canX = false) {
       const topics = f.topics.value;
       if (mode === 'x')
         return nextForm(win, () =>
-          xIntake(refresh, onTask, isXUrl(url) || articleLink(url) ? url : '', null, { topics, note }),
+          xIntake(refresh, onTask, isXUrl(url) || articleLink(url) ? url : '', null, {
+            topics,
+            note,
+            project,
+          }),
         );
       return nextForm(win, () =>
-        requestIntake(onTask, url, topics, note || (!url && body.length <= 3000 ? body : '')),
+        requestIntake(onTask, url, topics, note || (!url && body.length <= 3000 ? body : ''), project),
       );
     }
     input = mode;
@@ -161,6 +168,7 @@ function intake(refresh, onTask, canX = false) {
       return selectMode(canX && isXUrl(f.text.value.trim()) ? 'x' : 'task');
     const data = {
       title: f.title.value.trim(),
+      ...(project ? { linked: { project, path: f.path.value.trim() || undefined } } : {}),
       topics: topicValues(f.topics.value),
       note: f.note.value.trim(),
       kind: f.kind.value,
@@ -174,7 +182,7 @@ function intake(refresh, onTask, canX = false) {
         data.base64 = await fileToText(picked);
       } else data.text = f.text.value;
       const item = await post('preview', data);
-      if (form.isConnected && win.open) present(win, form, data, item, refresh);
+      if (form.isConnected && win.open) present(win, form, data, item, refresh, !!attach);
     } catch (e) {
       err(form, e.message);
     } finally {
@@ -182,12 +190,16 @@ function intake(refresh, onTask, canX = false) {
       btn.disabled = false;
     }
   };
-  f.text.focus();
+  if (attach?.files?.length) {
+    selectMode('file');
+    choose(attach.files);
+  } else f.text.focus();
 }
-function present(win, form, data, item, refresh) {
+function present(win, form, data, item, refresh, attach) {
   const preview = $('#intake-preview'),
     dupe = item.duplicate,
-    visible = dupe && ['source', 'pending', 'approved'].includes(dupe.status);
+    visible = dupe && ['source', 'pending', 'approved'].includes(dupe.status),
+    restore = visible && item.linked?.change === 'restored';
   const parts = diagramBlocks(
     { filename: data.name || '文字资料.md', kind: item.kind, clipping: item.clipping },
     item.parts,
@@ -197,13 +209,15 @@ function present(win, form, data, item, refresh) {
   win.scrollTop = 0;
   preview.innerHTML = `<div class="modal-body">
     <div><div class="eyebrow">确认内容</div><h3>${esc(item.title)}</h3></div>
+    ${item.linked ? `<p class="sub">${esc(item.linked.project)} · ${esc(item.linked.path)}</p>` : ''}
+    ${item.linked?.change === 'updated' ? '<p class="advice">这会更新该位置的当前版本，旧版仍可查询。</p>' : ''}
     ${item.clipping ? `<div class="sub">${esc(item.clipping.author)} · ${esc(clipDates(item.clipping))}<br>${esc(item.url)}</div>` : ''}
     <div class="parse-stats"><strong>${item.count}</strong> 段 <strong>${item.characters}</strong> 字符 <span class="spacer"></span>${Object.entries(
       item.roles,
     )
       .map(([k, n]) => `<span>${esc(roleLabel(k))} ${n}</span>`)
       .join('')}</div>
-    ${dupe ? `<div class="advice">${visible ? '相同资料已存在，将打开已有版本。' : '这份资料已被搁置或撤回。可在终端核对归档，不会重复保存。'}</div>` : ''}
+    ${dupe ? `<div class="advice">${restore ? '这是以前的版本。确认后将把它恢复为该位置的当前版本，相关经验需重新核对。' : visible ? '相同资料已存在，将打开已有版本。' : '这份资料已被搁置或撤回。可在回收站核对归档，不会重复保存。'}</div>` : ''}
     ${item.warnings.map((w) => `<div class="advice">${esc(w)}</div>`).join('')}
     ${item.topics.length ? `<div><div class="sub">建议主题</div><div class="chips">${chips(item.topics)}</div></div>` : ''}
     <div class="peek"><div class="sub">原文预览 ${item.count > item.parts.length ? '· 前 ' + item.parts.length + ' 段' : ''}</div>
@@ -212,7 +226,7 @@ function present(win, form, data, item, refresh) {
     <p class="tip">分段和主题建议来自本机解析，尚未进行 AI 总结。</p></div>
     <div class="form-error" role="alert" hidden></div><div class="modal-foot">
      <button class="secondary" type="button" id="back-edit">${icon('prev', 16)} 返回编辑</button><span class="spacer"></span>
-     ${!dupe || visible ? `<button class="primary" id="store">${dupe ? '打开已有资料' : '保存原文'}</button>` : ''}</div>`;
+     ${!dupe || visible ? `<button class="primary" id="store">${restore ? '恢复为当前版本' : dupe ? (attach ? '在助手中打开' : '打开已有资料') : attach ? '保存并切到本文' : '保存原文'}</button>` : ''}</div>`;
   const back = $('#back-edit', win);
   back.onclick = () => {
     form.hidden = false;
@@ -224,8 +238,9 @@ function present(win, form, data, item, refresh) {
   const save = $('#store', win);
   if (save)
     save.onclick = async () => {
-      if (visible) {
+      if (visible && !restore) {
         win.close();
+        if (attach) return refresh(item.id);
         document.dispatchEvent(new CustomEvent('library:read', { detail: { id: item.id } }));
         return;
       }
@@ -236,7 +251,9 @@ function present(win, form, data, item, refresh) {
         const result = await post('stage', { data, fingerprint: item.fingerprint });
         if (preview.isConnected && win.open) win.close();
         await refresh(result.id);
-        toast(result.duplicate ? '已存在，未重复写入' : '原文已入库，可直接查阅');
+        toast(
+          restore ? '已恢复为当前版本' : result.duplicate ? '已存在，未重复写入' : '原文已入库，可直接查阅',
+        );
       } catch (e) {
         err(preview, e.message);
         save.disabled = false;
@@ -288,9 +305,10 @@ function reflect(doc, refresh) {
   };
 }
 
-function requestIntake(onSaved, initial = '', topics = '', request = '') {
+function requestIntake(onSaved, initial = '', topics = '', request = '', project) {
   const win = openModal(
     `${header('交给 Agent 采集', 'spark')}<form id="collect-request"><div class="modal-body">
+     ${project ? `<p class="sub">采集到项目「${esc(project)}」</p>` : ''}
      <label>查找要求 <small>也可以只填原帖链接</small><textarea name="ask" maxlength="3000" rows="4"></textarea></label>
      <label>网页或 X 链接 <small>可选</small><input type="url" name="url" autocomplete="off" maxlength="2048"></label>
      ${topicInput()}
@@ -319,7 +337,7 @@ function requestIntake(onSaved, initial = '', topics = '', request = '') {
     const submit = $('[type=submit]', form);
     submit.disabled = true;
     try {
-      const task = await post('request', {
+      const task = await queue(project, {
         ask: ask || undefined,
         url: url || undefined,
         topics: topicValues(f.topics.value),
@@ -335,6 +353,8 @@ function requestIntake(onSaved, initial = '', topics = '', request = '') {
     }
   };
 }
+const queue = (project, data) =>
+  project ? post('action', { name: 'ingest', project, data }) : post('request', data);
 const articleLink = (value) =>
   /^https:\/\/(?:(?:www|mobile)\.)?(?:x|twitter)\.com\/[a-z0-9_]{1,15}\/article\/\d{15,20}\/?(?:[?#].*)?$/i.test(
     value,
@@ -346,6 +366,7 @@ const isXUrl = (value) =>
 function xIntake(refresh, onTask, source = '', task = null, context = {}) {
   const win = openModal(
     `${header('导入 X 原帖', 'link')}<form id="x-import"><div class="modal-body">
+    ${task?.project || context.project ? `<p class="sub">采集到项目「${esc(task?.project || context.project)}」</p>` : ''}
     <label>X 或 Twitter 原帖链接<input name="url" type="url" required maxlength="2048" autocomplete="off" ${task ? 'readonly' : ''}></label>
     ${task ? '' : topicInput(context.topics)}
     ${!task && context.note ? '<label>采集说明 <small>仅保存在本机任务中</small><textarea name="note" maxlength="3000" rows="2"></textarea></label>' : ''}
@@ -367,7 +388,15 @@ function xIntake(refresh, onTask, source = '', task = null, context = {}) {
     err(form, '');
     const url = f.url.value.trim();
     if (articleLink(url)) {
-      nextForm(win, () => requestIntake(onTask, url, f.topics?.value || '', f.note?.value.trim()));
+      nextForm(win, () =>
+        requestIntake(
+          onTask,
+          url,
+          f.topics?.value || '',
+          f.note?.value.trim(),
+          task?.project || context.project,
+        ),
+      );
       $('#collect-request .tip', win).textContent =
         '这个链接只有文章编号。请登记为查找任务，Agent 找到对应的作者原帖后才能核对正文。也可以直接粘贴带 status 的分享链接。';
       return;
@@ -389,7 +418,7 @@ function xIntake(refresh, onTask, source = '', task = null, context = {}) {
     try {
       const req =
         task ||
-        (await post('request', {
+        (await queue(context.project, {
           url: clean.href,
           topics: topicValues(f.topics.value),
           ask: f.note?.value.trim() || undefined,

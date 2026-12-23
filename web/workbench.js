@@ -71,10 +71,14 @@ const pathNames = {
   requests: '采集任务',
 };
 const needsReview = (d) => (d?.reviewState ?? d?.status) === 'pending';
-const match = (s, q) =>
-  String(s ?? '')
-    .toLocaleLowerCase()
-    .includes(q.toLocaleLowerCase());
+const match = (s, q) => {
+  const text = String(s ?? '').toLocaleLowerCase();
+  if (!text.includes(q)) return false;
+  // A record number in a title, note or topic follows the same boundary as
+  // a body hit. All other input keeps the usual substring search.
+  if (!/^[a-z]{1,24}[-_]\d+[a-z0-9]*(?:\.\d+)*(?:[-_][a-z0-9]+)*$/.test(q)) return true;
+  return new RegExp('(?<![a-z0-9_-])' + q.replaceAll('.', '\\.') + '(?![a-z0-9_-]|\\.\\d)').test(text);
+};
 let docs = [],
   sources = [],
   sourceTopics = [],
@@ -1241,7 +1245,7 @@ const helper = installAssistant({
     return inlineRead(id, part);
   },
   go,
-  collect: (question, path) =>
+  collect: (question, path, project) =>
     requestIntake(
       async () => {
         await refresh('', false, true);
@@ -1250,8 +1254,16 @@ const helper = installAssistant({
       '',
       path,
       question,
+      project,
     ),
-  intake: () => $('.toolrow [data-do=add]').click(),
+  intake: (attach) => {
+    const ready = async (id) => {
+      await refresh('', false, true);
+      if (typeof id === 'string') attach.ready(id);
+      else if (id?.requestId) go('requests');
+    };
+    intake(ready, ready, canX, attach);
+  },
 });
 panel.addEventListener('reader-change', helper.changed);
 installBookmarks(() => {

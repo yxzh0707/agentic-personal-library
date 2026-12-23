@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { codeFilter } from './knowledge.ts';
 import { localData } from './local.ts';
 import { projectRows } from './projects.ts';
 import { readingMeta, readingCopy } from './reading-copy.ts';
@@ -310,6 +311,27 @@ export function documentData(db: DatabaseSync, id: string, names: Labels) {
 export function findPassages(db: DatabaseSync, query: string) {
   const q = query.trim().slice(0, 160);
   if (!q) return [];
+  const code = codeFilter(q);
+  if (code) {
+    const counts = new Map<string, number>();
+    const hits = [];
+    // Check the boundary before the result cap. Even a long table full of
+    // neighbouring numbers must not hide the matching row.
+    const rows = db.prepare(
+      'SELECT p.item AS id,p.n,p.text FROM parts p JOIN items i ON p.item=i.id WHERE i.' +
+        live +
+        ' AND instr(lower(p.text),lower(?))>0 ORDER BY i.created DESC,id,n',
+    );
+    for (const row of rows.iterate(q)) {
+      const id = String(row.id),
+        n = counts.get(id) ?? 0;
+      if (n >= 4 || !code(String(row.text))) continue;
+      counts.set(id, n + 1);
+      hits.push(row);
+      if (hits.length === 120) break;
+    }
+    return hits;
+  }
   // A long article with many hits must not crowd other sources out of the preview.
   return db
     .prepare(

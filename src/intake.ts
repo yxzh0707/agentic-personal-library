@@ -1,9 +1,10 @@
 import { guardReading } from './personal.ts';
+import { legacyNote, projectLink, projectState } from './projects.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { extname, basename } from 'node:path';
 import { ensure, validText, type Kind } from './parse.ts';
 import { digest } from './knowledge.ts';
-import { intakeDraft, prepareInput, saveInput, type Input } from './storage.ts';
+import { intakeDraft, prepareInput, insertPrepared, tx, type Input } from './storage.ts';
 
 export const uploadLimit = 12 * 1024 * 1024;
 const allowed = new Set([
@@ -73,8 +74,9 @@ function jsonText(bytes: Buffer, ext: string): 'conversation' | 'document' {
   return 'document';
 }
 
+const inputKeys = ['title', 'topics', 'note', 'url', 'kind', 'text', 'name', 'base64'];
 export function textInput(value: unknown): Input {
-  const v = fields(value, ['title', 'topics', 'note', 'url', 'kind', 'text', 'name', 'base64']);
+  const v = fields(value, inputKeys);
   const title = optional(v.title, 220, '标题'),
     note = optional(v.note, 3000, '随附说明'),
     url = optional(v.url, 2048, '来源链接');
@@ -163,21 +165,42 @@ export function textInput(value: unknown): Input {
   return { name, bytes, title: title || autoTitle, kind: docKind, url, note, topics };
 }
 
-export async function inspectInput(db: DatabaseSync, value: unknown) {
-  const input = textInput(value);
+async function parseInput(db: DatabaseSync, value: unknown) {
+  const { linked, ...raw } = fields(value, [...inputKeys, 'linked']);
+  const input = textInput(raw);
+  ensure(!input.note?.startsWith(legacyNote), '请用项目入口指定位置');
+  if (linked !== undefined) {
+    const link = fields(linked, ['project', 'path']);
+    const fallback = raw.name ?? 'notes/' + digest(input.bytes).slice(0, 16) + extname(input.name);
+    input.linked = projectLink(link.project, link.path ?? fallback);
+  }
   guardReading(db, input.bytes);
-  const prepared = await prepareInput(input);
-  const { id, title, parsed, sha } = prepared;
+  return prepareInput(input);
+}
+
+export async function inspectInput(db: DatabaseSync, value: unknown) {
+  const prepared = await parseInput(db, value);
+  return { prepared, card: describeInput(db, prepared) };
+}
+
+function describeInput(db: DatabaseSync, prepared: Awaited<ReturnType<typeof prepareInput>>) {
+  const { id, title, parsed, sha, input } = prepared;
   const initial = intakeDraft(db, prepared);
   const duplicate = db.prepare('SELECT status,title FROM items WHERE id=?').get(id) ?? null;
+  // A second session can update this path while the preview is open. Never
+  // silently switch the current version back using an obsolete confirmation.
+  const link = prepared.linked;
+  const head = link && projectState(db, link.project).heads.get(link.path);
+  const change = !head ? 'added' : head.id === id ? 'current' : duplicate ? 'restored' : 'updated';
   const roles: Record<string, number> = {};
   for (const p of parsed.parts) roles[p.role] = (roles[p.role] ?? 0) + 1;
-  const card = {
+  return {
     id,
     title,
     kind: parsed.kind,
     ...(prepared.clip ? { clipping: prepared.clip.info, url: prepared.url } : {}),
     duplicate,
+    ...(link ? { linked: { ...link, change } } : {}),
     roles,
     count: parsed.parts.length,
     characters: parsed.parts.reduce((n, p) => n + p.text.length, 0),
@@ -186,15 +209,31 @@ export async function inspectInput(db: DatabaseSync, value: unknown) {
     warnings: parsed.warnings.slice(0, 6),
     parts: parsed.parts.slice(0, 10),
     brief: initial.brief,
-    fingerprint: digest(JSON.stringify([id, sha, title, input.name, initial])),
+    fingerprint: digest(
+      JSON.stringify([
+        id,
+        sha,
+        title,
+        input.name,
+        initial,
+        ...(head && head.id !== id ? [head.seq, duplicate?.status] : []),
+      ]),
+    ),
   };
-  return { prepared, card };
 }
 
 export async function submitInput(db: DatabaseSync, value: unknown, fingerprint: unknown) {
-  const { prepared, card } = await inspectInput(db, value);
-  ensure(card.fingerprint === fingerprint, '内容或主题已变动，请重新预览后再保存。');
-  if (card.duplicate) return { id: card.id, status: card.duplicate.status, duplicate: true };
-  const saved = saveInput(db, prepared);
-  return { id: saved.id, status: saved.status, duplicate: saved.duplicate };
+  const prepared = await parseInput(db, value);
+  return tx(db, () => {
+    const card = describeInput(db, prepared);
+    ensure(card.fingerprint === fingerprint, '内容、主题或当前版本已变动，请重新预览后再保存。');
+    if (card.duplicate && card.linked?.change !== 'restored')
+      return { id: card.id, status: card.duplicate.status, duplicate: true };
+    ensure(
+      !card.duplicate || !['withdrawn', 'rejected'].includes(String(card.duplicate.status)),
+      '此版本已停用，请先在回收站核对。',
+    );
+    const saved = insertPrepared(db, prepared);
+    return { id: saved.id, status: saved.status, duplicate: saved.duplicate };
+  });
 }

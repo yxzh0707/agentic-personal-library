@@ -1,5 +1,5 @@
-// A link is provenance for a text snapshot. No adapter opens a project file or
-// adopts its release status. Older studio snapshots used the note field.
+// A link is provenance for a text snapshot, independent of business approval.
+// Older studio snapshots used the note field.
 import type { DatabaseSync } from 'node:sqlite';
 import { localData } from './local.ts';
 import { ensure, validText } from './parse.ts';
@@ -24,36 +24,80 @@ export function projectLink(project: unknown, locator: unknown) {
   );
   return { project: projectId(project), path };
 }
-export function snapshots(db: DatabaseSync, name: string) {
-  return db
+// A file can move back to a known snapshot without inserting a new item.
+// Replay changes of the active binding independently of the time a blob was saved.
+// A missing path or a withdrawn head must never make an older file current.
+export type Head = { id: string | null; seq: number; at: string; origin?: string };
+export type Snapshot = {
+  id: string;
+  sha: string;
+  path: string;
+  status: string;
+  created: string;
+  revision: number;
+};
+export function projectState(db: DatabaseSync, name: string) {
+  const project = projectId(name);
+  const rows = db
     .prepare(
-      `SELECT i.id, i.sha, p.path, i.status, i.created
+      `SELECT i.id, i.sha, p.path, i.status, i.created,
+      (SELECT max(revision) FROM drafts WHERE item=i.id) revision
     FROM (${projectRows}) p JOIN items i ON i.id=p.item
     WHERE p.project=? ORDER BY i.created DESC, i.rowid DESC`,
     )
-    .all(projectId(name));
-}
-
-// Follow the same creation order as inspect project, including rowid ties.
-// A withdrawn newest item must not silently make an older file current.
-export function snapshotOrder(db: DatabaseSync, project: string) {
-  const seen = new Set<string>();
-  const order = new Map<string, boolean>();
-  for (const row of snapshots(db, project)) {
-    const path = String(row.path);
-    order.set(String(row.id), !seen.has(path));
-    seen.add(path);
+    .all(project) as Snapshot[];
+  const heads = new Map<string, Head>();
+  for (const r of db
+    .prepare(
+      `SELECT item AS id,seq,time AS at,json_extract(data,'$.path') AS path,
+      json_extract(data,'$.origin') AS origin FROM events
+      WHERE action IN ('project-link','project-current') AND json_extract(data,'$.project')=?
+      ORDER BY seq DESC`,
+    )
+    .all(project)) {
+    const path = String(r.path);
+    if (!heads.has(path))
+      heads.set(path, {
+        id: r.id === null ? null : String(r.id),
+        seq: Number(r.seq),
+        at: String(r.at),
+        ...(r.origin ? { origin: String(r.origin) } : {}),
+      });
   }
-  return order;
+  // Older local importers stored the locator in the note only.
+  for (const r of rows) if (!heads.has(r.path)) heads.set(r.path, { id: r.id, seq: 0, at: r.created });
+  const active = (r: Snapshot) => heads.get(r.path)?.id === r.id;
+  rows.sort((a, b) => Number(active(b)) - Number(active(a)));
+  return { rows, heads, active };
 }
 
+export function snapshots(db: DatabaseSync, name: string) {
+  const { rows, heads } = projectState(db, name);
+  return rows.map(({ revision: _, ...r }) =>
+    heads.get(r.path)?.id === null ? { ...r, missing: true } : r,
+  );
+}
+
+export function snapshotOrder(db: DatabaseSync, project: string) {
+  const { rows, active } = projectState(db, project);
+  return new Map(rows.map((r) => [r.id, active(r)]));
+}
+
+// Ranking and the model's follow-up calls must agree on which versions
+// are usable. A comparison can mention the present and still need old rows.
+const present =
+  /(?:最新(?:一?版(?:本)?)?|最近保存|最近入库|当前(?:版本)?|现行(?:版)?|目前|(?<![出发体表展实])现在)(?:的)?|\b(?:latest|newest|current)(?:\s+version)?\b/iu;
 export function latestRequested(question: string) {
   return (
-    /最新|最近保存|最近入库|当前版本|现行版|\b(?:latest|newest|current version)\b/iu.test(question) &&
-    !/对比|比较|变化|变更|沿革|历史|之前|此前|旧版|差异|区别|演变|\b(?:diff|compar\w*|previous|history|changed)\b/iu.test(
+    present.test(question) &&
+    !/对比|比较|变化|变更|沿革|历史|之前|以前|此前|过往|原先|上一?版|[旧老][稿版]|差异|区别|演变|\b(?:diff|compar\w*|previous|history|changed|older|old version)\b/iu.test(
       question,
     )
   );
+}
+
+export function currentKeyword(question: string) {
+  return question.replace(present, '').trim();
 }
 
 // Optional navigation is owner configuration, never taken from incoming notes.

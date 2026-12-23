@@ -13,7 +13,7 @@ unset NODE_OPTIONS NODE_COMPILE_CACHE NODE_V8_COVERAGE
 # A model pair is opt-in. Never execute configuration or inherit a different
 # vault's model choice when switching workspaces.
 case "${1:-}" in
-    workbench|codex|intake|x|fetch|organize|synthesize)
+    workbench|codex|agent|intake|x|fetch|organize|synthesize)
         if [ "$VAULT" = "$ROOT/vault" ] && [ -z "${LIBRARY_MAIN_MODEL+x}${LIBRARY_TEXT_MODEL+x}" ] &&
            [ -f "$ROOT/.local/models" ] && [ ! -L "$ROOT/.local/models" ]; then
             read -r LIBRARY_MAIN_MODEL LIBRARY_TEXT_MODEL < "$ROOT/.local/models" || :
@@ -48,6 +48,33 @@ esac
 if [ "${1:-}" = codex ]; then
     shift
     exec "$ROOT/scripts/librarian" "$@"
+fi
+if [ "${1:-}" = agent ]; then
+    shift
+    exec "$NODE" "$ROOT/scripts/agent-session.ts" "$@"
+fi
+if [ "${1:-}" = mcp ]; then
+    shift
+    # Only startup arguments can grant access to a document directory.
+    # No shell, network, credential helper or child process in the MCP worker.
+    MOUNT=
+    NEXT=
+    LIMITED=
+    for ARG in "$@"; do
+        if [ -n "$NEXT" ]; then MOUNT=$ARG; NEXT=; continue; fi
+        case "$ARG" in --folder) NEXT=1 ;; --folder=*) MOUNT=${ARG#--folder=} ;; --read-only) LIMITED=1 ;; esac
+    done
+    if [ -n "$LIMITED" ]; then read_only "$ROOT/src/mcp.ts" "$@"; fi
+    if [ -n "$MOUNT" ]; then
+        case "$MOUNT" in /*) ;; *) echo 'Expected absolute folder' >&2; exit 1;; esac
+        case "$MOUNT" in *\**|*,*) echo 'Expected literal folder' >&2; exit 1;; esac
+        if [ -L "$MOUNT" ]; then echo 'Refusing symbolic link' >&2; exit 1; fi
+        MOUNT_REAL=$(CDPATH= cd -P "$MOUNT" && pwd)
+        case "$MOUNT_REAL" in *\**|*,*) echo 'Expected literal folder' >&2; exit 1;; esac
+        read_only --allow-addons --allow-fs-read="$MOUNT" --allow-fs-read="$MOUNT_REAL" --allow-fs-write="$VAULT" "$ROOT/src/mcp.ts" "$@"
+    fi
+    # pdf-parse loads its native canvas binding, just like the local workbench.
+    read_only --allow-addons --allow-fs-write="$VAULT" "$ROOT/src/mcp.ts" "$@"
 fi
 case "${1:-}" in
     intake)

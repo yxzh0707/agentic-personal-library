@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { closeSync, openSync, readSync, lstatSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, join } from 'node:path';
-import { searchable, kinds } from './knowledge.ts';
+import { codeFilter, recordCodes, searchable, kinds } from './knowledge.ts';
 import { hasNavigation, navigation, route } from './navigation.ts';
 import { guardReading } from './personal.ts';
 import { manifest, vectorKey } from './semantic.ts';
@@ -205,15 +205,36 @@ export function search(db: DatabaseSync, raw: string, opts: Filters = {}, getEnc
     return hit;
   }
   const base = ' FROM parts p JOIN items i ON i.id=p.item ';
+  const code = !opts.literal && codeFilter(query);
+  // A long natural-language question may have very low FTS coverage despite
+  // naming the exact record. Apply the same source filters before ranking it.
+  if (code) {
+    const byCode = db.prepare(
+      'SELECT p.item,p.n,p.text' +
+        base +
+        'WHERE ' +
+        where +
+        ' AND instr(lower(p.text),?)>0 ORDER BY i.created DESC,p.item,p.n',
+    );
+    for (const ref of recordCodes(query).slice(0, 8)) {
+      let count = 0;
+      for (const row of byCode.iterate(...values, ref)) {
+        if (!recordCodes(String(row.text)).includes(ref)) continue;
+        candidate(String(row.item), Number(row.n), 'literal');
+        if (++count >= 160) break;
+      }
+    }
+  }
   const direct =
     'SELECT p.item,p.n ' +
     base +
     'WHERE ' +
     where +
     ' AND instr(lower(p.text),lower(?))>0 ORDER BY i.created DESC,p.item,p.n LIMIT 160';
-  for (const row of db.prepare(direct).all(...values, query)) {
-    candidate(String(row.item), Number(row.n), 'literal');
-  }
+  if (!code)
+    for (const row of db.prepare(direct).all(...values, query)) {
+      candidate(String(row.item), Number(row.n), 'literal');
+    }
   if (!opts.literal && keys.length) {
     // FTS is a candidate generator. Repeated title words are not evidence about a passage.
     const match = 'text : (' + keys.map((w) => '"' + w.replaceAll('"', '""') + '"').join(' OR ') + ')';
@@ -338,6 +359,7 @@ export function search(db: DatabaseSync, raw: string, opts: Filters = {}, getEnc
         }
       | undefined;
     if (!row) continue;
+    if (code && !code(row.text) && (opts.requireSignal || !hit.via.includes('bge'))) continue;
     const citations = opts.claim
       ? draft(db, hit.item).content.claims.filter((c) => c.part === hit.n && c.kind === opts.claim)
       : undefined;

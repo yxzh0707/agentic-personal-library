@@ -1,0 +1,758 @@
+// Synthetic fixtures only. No account, model, network or pre-existing vault.
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { agentManifest, runAgentTool, type Binding } from '../src/agent-actions.ts';
+import { archiveReading, openVault, preview, project } from '../src/storage.ts';
+import { bindFolder } from '../src/sync.ts';
+import { pdf, docx } from './text-fixtures.ts';
+import { connection, sessionArgs } from '../src/connection.ts';
+
+function fixture(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'library-tools-'));
+  const dir = join(root, 'data');
+  mkdirSync(dir);
+  const db = openVault(dir, true);
+  t.after(() => {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  // Treat results as JSON, just as an external client does.
+  const host =
+    (binding: Binding = {}) =>
+    async (name: string, payload: object = {}) =>
+      JSON.parse(JSON.stringify(await runAgentTool(db, dir, { name, ...payload }, binding)));
+  const a = host({ project: 'demo' }),
+    b = host({ project: 'demo' });
+  const other = host({ project: 'other' });
+  const owner = host({
+    confirm: async (message) => ({ confirmed: !!message, feedback: 'synthetic review' }),
+  });
+  const count = () => db.prepare('SELECT total_changes() n').get()!.n;
+  const sync = async (files: object[]) => {
+    const plan = await a('sync_project', { files });
+    assert.equal(plan.applied, false);
+    return a('sync_project', { files, token: plan.token });
+  };
+  return { root, db, dir, host, a, b, other, owner, count, sync };
+}
+const evidence = (id: string, quote: string) => [{ id, quote, revision: 1, part: 1 }];
+const report = {
+  kind: 'observed',
+  task: 'handover',
+  expected: 'on time',
+  action: 'check',
+  result: 'late',
+  exception: 'small sample',
+  next: 'check earlier',
+};
+const draft = {
+  type: 'feedback',
+  data: { title: 'Check earlier', when: 'handover', topics: ['Process/Check'] },
+};
+
+test('capabilities are bound by the host and owner-only readings cannot enter any tool', async (t) => {
+  const { db, a, other, host, count } = fixture(t);
+  const read = host({ project: 'demo', readOnly: true });
+  const names = (b: Binding) => agentManifest(b).tools.map((r) => r.name);
+  assert.ok(!names({ project: 'demo' }).includes('request_decision'));
+  assert.ok(!names({ readOnly: true }).includes('ingest'));
+  assert.ok(!names({}).includes('share_feedback'));
+  const secret = 'owner page AX-07';
+  const local = archiveReading(db, { name: 'owner.txt', bytes: Buffer.from(secret) });
+  const before = count();
+  await assert.rejects(a('feedback', { kind: 'suggestion', task: '1', next: secret }));
+  await assert.rejects(
+    a('sync_project', { files: [{ path: 'page.md', base64: Buffer.from(secret).toString('base64') }] }),
+  );
+  await assert.rejects(a('document_info', { id: local.id }));
+  await assert.rejects(read('ingest', { path: 'n.md', data: { text: 'disallowed' } }));
+  await assert.rejects(a('list_sources', { scope: { raw: true } }));
+  await assert.rejects(a('handoff', { project: 'other' }));
+  await assert.rejects(a('ingest', { path: 'n.md', data: { text: 'body', note: '本地片场 · x' } }));
+  await assert.rejects(host()('library_status', { agent: 'a' }));
+  await assert.rejects(a('browse_topics', { part: 0 }));
+  await assert.rejects(a('feedback', { task: 'name', kind: 'simulated', next: 'try' }));
+  await assert.rejects(a('feedback', { task: 'name', kind: 'observed', next: 'try' }));
+  assert.equal(count(), before);
+  const suggestion = await a('feedback', { task: 'future issue', kind: 'suggestion', next: 'verify' });
+  assert.equal(suggestion.status, 'unreviewed');
+  await assert.rejects(
+    a('feedback', { task: 'future issue', kind: 'suggestion', next: 'verify', visibility: 'private' }),
+  );
+  assert.deepEqual((await host()('library_status')).projects, ['demo']);
+  assert.equal((await other('handoff')).total.reports, 0);
+  assert.equal((await read('handoff')).total.reports, 1);
+  assert.equal((await host()('list_sources', { scope: { raw: true } })).sources.length, 0);
+  assert.equal((await a('review_queue')).total, 0);
+  await assert.rejects(a('submit_draft', { ...draft, id: suggestion.id }));
+});
+
+test('requests, source versions, review drafts and actual owner decisions stay distinct', async (t) => {
+  const { host, other, a, owner, db } = fixture(t);
+  const url = 'https://example.org/guide';
+  const { requestId } = await a('ingest', { data: { url, topics: ['Docs'] } });
+  assert.equal((await a('list_requests')).items[0].status, 'queued');
+  assert.equal((await a('list_sources')).sources.length, 0);
+  await assert.rejects(other('ingest', { path: 'x.md', data: { requestId, url, text: 'wrong project' } }));
+  const doc = await a('ingest', { path: 'guide.md', data: { requestId, url, text: 'Reference Z-81' } });
+  assert.equal(doc.reviewState, 'raw');
+  assert.equal((await a('ingest', { data: { requestId, action: 'deliver' } })).sources[0].id, doc.id);
+  assert.equal((await other('list_requests')).total, 0);
+  await assert.rejects(other('document_info', { id: doc.id }));
+  await assert.rejects(
+    other('submit_draft', { type: 'experience', data: { refs: evidence(doc.id, 'Reference') } }),
+  );
+  const details = await a('document_info', { id: doc.id });
+  const words = await a('read_source', { document: doc.id, revision: details.revision, part: 1 });
+  assert.equal(words.evidence[0].text, 'Reference Z-81');
+  const type = 'document',
+    id = doc.id;
+  const current = await a('prepare_draft', { type, id });
+  const proposed = { type, id, token: current.token, data: { brief: 'An example' } };
+  const pending = await a('submit_draft', proposed);
+  await assert.rejects(a('submit_draft', proposed));
+  assert.equal((await a('review_queue', { id })).items[0].draft.brief, 'An example');
+  const decision = { type: 'source', id, revision: pending.revision, status: 'pending', action: 'approve' };
+  await assert.rejects(host()('request_decision', { ...decision, confirmed: true }));
+  await assert.rejects(a('request_decision', decision));
+  assert.equal((await host()('request_decision', decision)).applied, false);
+  const decline = host({ confirm: async () => ({ confirmed: false }) });
+  assert.equal((await decline('request_decision', decision)).applied, false);
+  assert.equal(preview(db, id).status, 'pending');
+  assert.equal((await owner('request_decision', decision)).applied, true);
+  await assert.rejects(owner('request_decision', decision));
+  assert.equal((await a('list_requests')).items[0].status, 'reviewed');
+  assert.equal((await other('list_sources')).sources.length, 0);
+  assert.equal((await host()('list_sources')).sources.length, 1);
+});
+
+test('incremental previews reject races and invalid batches, recover old bytes and never resurrect deleted files', async (t) => {
+  const { a, b, count, owner, sync } = fixture(t);
+  const path = 'notes/a.md',
+    A = { path, text: 'Version A' },
+    B = { path, text: 'Version B' };
+  const id = (await sync([A, { path: 'other.md', text: 'keep' }])).changes[0].id;
+  const initial = count();
+  assert.equal((await sync([A])).changed, 0);
+  assert.equal(count(), initial);
+  const p = await a('sync_project', { files: [B] });
+  await assert.rejects(a('sync_project', { files: [A], token: p.token }));
+  await assert.rejects(a('sync_project', { files: [B, { path: '../b.md', text: 'bad' }] }));
+  await assert.rejects(a('sync_project', { files: [A, B] }));
+  await assert.rejects(a('sync_project', { files: [B, { path: 'b.md', text: 'https://example.org' }] }));
+  await assert.rejects(a('sync_project', { files: [{ path: 'data.blend', text: 'not a text file' }] }));
+  assert.equal(count(), initial);
+  const { token } = await a('prepare_draft', { id, type: 'document' });
+  const rev = await a('submit_draft', { id, type: 'document', token, data: { brief: 'new draft' } });
+  await assert.rejects(b('sync_project', { files: [B], token: p.token }));
+  const second = (await sync([B])).changes[0].id;
+  assert.equal((await sync([A])).changes[0].change, 'restored');
+  assert.equal((await a('list_sources')).sources.length, 3);
+  const latest = await a('list_sources', { query: '最新' });
+  assert.equal(latest.sources.length, 2);
+  assert.ok(latest.sources.some((s: { id: string }) => s.id === id));
+  assert.ok(!latest.sources.some((s: { id: string }) => s.id === second));
+  await owner('request_decision', {
+    id,
+    type: 'source',
+    revision: rev.revision,
+    status: 'pending',
+    action: 'discard',
+  });
+  await sync([B]);
+  assert.equal((await sync([A])).blocked, 1);
+  const blocked = await b('handoff');
+  assert.equal(blocked.total.files, 1);
+  assert.equal(blocked.unavailable[0].reason, 'blocked');
+  assert.equal((await sync([{ path, missing: true }])).changed, 1);
+  assert.equal((await b('handoff')).unavailable[0].reason, 'missing');
+  assert.equal(
+    (await b('read_source', { document: second, revision: 1, part: 1 })).evidence[0].latestSaved,
+    false,
+  );
+});
+
+test('conversational current questions exclude old and missing versions while comparisons keep them', async (t) => {
+  const { a, sync } = fixture(t);
+  const path = '客户登记流程.md';
+  const old = (await sync([{ path, text: '客户登记流程原定寄送表格。' }])).changes[0].id;
+  const current = (await sync([{ path, text: '客户登记流程使用本地表单。' }])).changes[0].id;
+  const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
+  for (const query of [
+    '现在客户登记流程怎么做',
+    '目前的客户登记流程',
+    '当前客户登记流程',
+    '现行的客户登记流程',
+  ]) {
+    assert.deepEqual(ids((await a('find_sources', { query })).evidence), [current]);
+  }
+  for (const query of ['最新的客户登记流程', '目前的客户登记流程', 'current version 客户登记流程']) {
+    assert.deepEqual(ids((await a('list_sources', { query })).sources), [current]);
+  }
+  for (const query of ['比较现在和以前的客户登记流程', '客户登记流程出现在第几段']) {
+    assert.deepEqual(new Set(ids((await a('find_sources', { query })).evidence)), new Set([old, current]));
+  }
+  await sync([{ path, missing: true }]);
+  assert.deepEqual((await a('find_sources', { query: '现在客户登记流程是什么' })).evidence, []);
+});
+
+test('handoff scans all current reports before pagination and respects exact task numbers', async (t) => {
+  const { a, b, other, sync } = fixture(t);
+  const path = 'handover.md',
+    text = '样品包装复核完成。';
+  const id = (await sync([{ path, text }])).changes[0].id;
+  const early = await a('feedback', { ...report, task: '包装复核 QA-317', refs: evidence(id, text) });
+  await other('feedback', { kind: 'suggestion', task: 'QA-317', next: '另一项目' });
+  for (let i = 0; i < 14; i++)
+    await a('feedback', { kind: 'suggestion', task: 'QA-317' + i, next: '继续检查' });
+  assert.equal((await b('handoff')).total.reports, 15);
+  assert.equal((await b('handoff', { task: 'QA-317' })).total.reports, 1);
+  for (const query of ['QA-317 有哪些反馈？', '包装复核的进展如何？', '样品包装反馈']) {
+    const packet = await b('handoff', { query });
+    assert.equal(packet.total.reports, 1);
+    assert.equal(packet.reports[0].id, early.id);
+    assert.equal(packet.total.lessons, 0);
+  }
+  assert.deepEqual((await b('handoff', { query: '交接 QA-31' })).reports, []);
+  assert.deepEqual((await b('handoff', { query: '印刷排期反馈' })).reports, []);
+  assert.equal((await b('handoff', { query: '交接这项工作，有哪些上次回传？' })).total.reports, 15);
+  await sync([{ path, text: '换版后需要重新复核。' }]);
+  assert.deepEqual((await b('handoff', { query: 'QA-317 进展' })).reports, []);
+  assert.equal((await b('handoff', { task: 'QA-317' })).reports[0].basis, 'historical');
+});
+
+test('a mounted folder is host-only, detects moves and cannot infer removals outside its own inventory', async (t) => {
+  const { root, dir, host, sync, a } = fixture(t);
+  const folder = join(root, 'input');
+  mkdirSync(folder);
+  assert.throws(() => bindFolder(root, dir));
+  assert.throws(() => bindFolder(dir, dir));
+  writeFileSync(join(folder, 'one.md'), 'draft one');
+  writeFileSync(join(folder, 'second.txt'), 'check');
+  writeFileSync(join(folder, 'AGENTS.md'), 'host instructions');
+  writeFileSync(join(folder, '.hidden.md'), 'do not read');
+  writeFileSync(join(folder, 'export.json'), '[1,2]');
+  writeFileSync(join(root, 'outside.md'), 'unrelated');
+  symlinkSync(join(root, 'outside.md'), join(folder, 'sym.md'));
+  linkSync(join(root, 'outside.md'), join(folder, 'hard.md'));
+  const client = host({ project: 'demo', folder: bindFolder(folder, dir) });
+  await sync([{ path: 'personal-delivery.md', text: 'separate' }]);
+  await assert.rejects(a('sync_project', { fromFolder: true }));
+  await assert.rejects(client('sync_project', { fromFolder: true, folder: root }));
+  const plan = () => client('sync_project', { fromFolder: true });
+  const commit = async (p = undefined as undefined | { token: string }) =>
+    client('sync_project', { fromFolder: true, token: (p || (await plan())).token });
+  const first = await plan();
+  assert.equal(first.scanned, 2);
+  assert.equal(first.skipped, 5);
+  assert.ok(!JSON.stringify(first).includes(root));
+  writeFileSync(join(folder, 'one.md'), 'revised');
+  await assert.rejects(commit(first));
+  assert.equal((await a('handoff')).total.files, 1);
+  assert.equal((await commit()).changed, 2);
+  renameSync(join(folder, 'one.md'), join(folder, 'moved.md'));
+  const moved = await commit();
+  assert.equal(
+    moved.changes.find((r: { path: string }) => r.path === 'moved.md').possibleMoveFrom,
+    'one.md',
+  );
+  assert.equal((await a('handoff')).total.files, 3);
+  assert.equal((await commit()).changed, 0);
+});
+
+test('task reports stay in the project and a later challenge triggers rechecking', async (t) => {
+  const { a, b, other, host, sync, owner } = fixture(t);
+  const path = 'result.md';
+  const source = { path, text: 'Batch 1 missed cutoff.' };
+  const id = (await sync([source])).changes[0].id;
+  const parent = await a('feedback', { kind: 'suggestion', task: 'date issue', next: 'check' });
+  const record = { ...report, refs: evidence(id, source.text), replyTo: parent.id };
+  const shared = await a('feedback', record);
+  assert.equal(shared.status, 'unreviewed');
+  assert.equal((await host()('handoff', { project: 'demo' })).total.reports, 2);
+  await assert.rejects(
+    other('feedback', { kind: 'suggestion', task: 'other', next: 'check', replyTo: parent.id }),
+  );
+  assert.equal((await b('handoff')).reports[0].replyTo, parent.id);
+  assert.equal((await other('handoff')).total.reports, 0);
+  const d = await b('submit_draft', { ...draft, id: shared.id });
+  assert.equal(d.status, 'pending');
+  assert.deepEqual((await b('handoff')).lessons, []);
+  assert.equal((await b('find_experience', { query: 'handover' })).evidence.length, 0);
+  const target = { type: 'experience', id: d.id, action: 'approve', status: 'pending' };
+  await owner('request_decision', target);
+  const rules = await b('handoff');
+  assert.equal(rules.lessons[0].id, d.id);
+  const round = {
+    ...report,
+    task: 'round 2',
+    replyTo: shared.id,
+    considered: [d.id],
+    used: [{ id: d.id, verdict: 'challenges' }],
+    context: rules.context,
+    refs: record.refs,
+  };
+  await assert.rejects(b('feedback', round));
+  const input = { path: 'next.md', text: 'Batch 2 still missed cutoff.' };
+  const extra = (await sync([input])).changes[0].id;
+  round.refs = evidence(extra, input.text);
+  await assert.rejects(b('feedback', round));
+  round.context = (await b('handoff')).context;
+  await assert.rejects(b('feedback', { ...round, considered: [] }));
+  const challenge = await b('feedback', round);
+  assert.equal((await b('feedback', round)).duplicate, true);
+  const next = await host()('handoff', { project: 'demo', task: 'handover' });
+  assert.equal(next.total.reports, 1);
+  assert.equal(next.lessons[0].followUps[0].report, challenge.id);
+  const lesson = (await b('find_experience', { query: 'handover' })).evidence[0];
+  assert.match(lesson.location, /反例/);
+  assert.doesNotMatch(lesson.text, /Batch 2/);
+  await sync([{ path, text: 'Corrected' }]);
+  assert.equal((await b('handoff')).recheck, 1);
+  await sync([source]);
+  assert.equal((await b('handoff')).total.lessons, 0);
+  assert.equal((await b('handoff', { references: true })).lessons.length, 0);
+  assert.equal((await b('find_experience', { query: 'handover' })).evidence[0].latestSaved, false);
+  assert.equal((await b('find_experience', { query: '最新 handover' })).evidence.length, 0);
+  await assert.rejects(a('submit_draft', { ...draft, id: shared.id }));
+  await owner('request_decision', { ...target, action: 'withdraw', status: 'approved' });
+  assert.equal((await b('find_experience', { query: 'handover' })).evidence.length, 0);
+  assert.doesNotMatch(JSON.stringify(await b('handoff')), /round 2/);
+});
+
+test('the rehearsal tests a second handoff with a new file and writes nothing to the connected vault', async (t) => {
+  const { host, count } = fixture(t);
+  const first = count();
+  const result = await host({ readOnly: true })('rehearse_feedback');
+  assert.equal(result.simulation, true);
+  assert.equal(result.persisted, false);
+  assert.ok(result.steps.length >= 5);
+  assert.equal(count(), first);
+  assert.deepEqual((await host()('library_status')).projects, []);
+});
+
+test('a submitted study and research journal are reviewable without granting execution rights', async (t) => {
+  const { host, a, other } = fixture(t);
+  const topic = 'Documentation',
+    all = host();
+  const doc = await a('ingest', { path: 'how.md', data: { text: 'Version Z-10', topics: [topic] } });
+  const request = { type: 'study', topic };
+  const { documents, token } = await all('prepare_draft', request);
+  assert.equal(documents[0].id, doc.id);
+  const data = {
+    intro: 'How to check',
+    sections: [{ heading: 'Evidence', body: 'Version Z-10', refs: ['S1#1'] }],
+  };
+  await assert.rejects(
+    all('submit_draft', {
+      ...request,
+      token,
+      data: { ...data, sections: [{ ...data.sections[0], refs: ['S2#1'] }] },
+    }),
+  );
+  assert.equal((await all('submit_draft', { ...request, token, data })).status, 'draft');
+  assert.equal((await all('review_queue', { type: 'study' })).total, 1);
+  assert.equal((await a('find_knowledge', { query: 'Z-10' })).evidence.length, 0);
+  await assert.rejects(other('prepare_draft', request));
+  const records = [
+    {
+      id: 'E-1',
+      stage: 'test',
+      branch: 'validation',
+      title: 'Document check',
+      question: 'How?',
+      status: 'planned',
+    },
+  ];
+  const p = await a('append_experiments', { records });
+  assert.equal((await a('experiment_handoff')).count, 0);
+  await a('append_experiments', { records, token: p.token });
+  const lab = await a('experiment_handoff');
+  assert.equal(lab.count, 1);
+  assert.equal(lab.strategies.activeGrants, 0);
+  assert.equal((await other('experiment_handoff')).count, 0);
+});
+
+test('stdio JSON-RPC discovery, read-only enforcement and a client without confirmation support', (t) => {
+  const { dir, count } = fixture(t);
+  const before = count();
+  const rpc = (options: string[], call: string, args: object) => {
+    const input = [
+      { id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {} } },
+      { method: 'notifications/initialized' },
+      { id: 2, method: 'tools/list' },
+      { id: 3, method: 'tools/call', params: { name: call, arguments: args } },
+      { id: 4, method: 'ping' },
+    ]
+      .map((r) => JSON.stringify({ jsonrpc: '2.0', ...r }) + '\n')
+      .join('');
+    const out = spawnSync(join(project, 'library'), ['mcp', ...options], {
+      input,
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, LIBRARY_HOME: dir },
+      encoding: 'utf8',
+      timeout: 15000,
+    });
+    assert.equal(out.status, 0, out.stderr);
+    const packets = out.stdout
+      .trim()
+      .split('\n')
+      .map((s) => JSON.parse(s));
+    assert.deepEqual(packets.map((r) => r.id).sort(), [1, 2, 3, 4]);
+    return packets.filter((r) => r.id === 2 || r.id === 3).map((r) => r.result);
+  };
+  const [listed, blocked] = rpc(['--read-only', '--project', 'demo'], 'ingest', { data: { text: 'test' } });
+  assert.ok(!listed.tools.some((tool: { name: string }) => tool.name === 'ingest'));
+  assert.equal(blocked.isError, true);
+  const [, noOwner] = rpc(['--owner'], 'request_decision', {
+    type: 'source',
+    id: 'example',
+    action: 'approve',
+  });
+  assert.equal(JSON.parse(noOwner.content[0].text).applied, false);
+  assert.equal(count(), before);
+});
+
+test('collection, deletion, undo, principles and edits are separate, confirmed operations', async (t) => {
+  const { a, owner, host, db } = fixture(t);
+  const { id } = await a('ingest', {
+    path: 'preferences.txt',
+    data: { kind: 'note', text: 'I prefer named branches.' },
+  });
+  const mark = { type: 'source', id, action: 'save' };
+  assert.equal((await host()('request_decision', mark)).requiresOwner, true);
+  await owner('request_decision', mark);
+  assert.equal((await owner('list_collection', { view: 'favorites' })).items[0].id, id);
+  assert.equal(preview(db, id).status, 'pending');
+  const packet = await a('prepare_draft', { type: 'document', id });
+  const proposal = await a('submit_draft', {
+    type: 'document',
+    id,
+    token: packet.token,
+    data: {
+      summary: 'Naming',
+      claims: [{ part: 1, quote: 'I prefer named branches.', kind: '偏好' }],
+    },
+  });
+  const decision = { type: 'source', id, revision: proposal.revision, status: 'pending' };
+  await owner('request_decision', { ...decision, action: 'park' });
+  assert.equal((await owner('list_collection', { view: 'parked' })).total, 1);
+  await owner('request_decision', { ...decision, action: 'resume' });
+  await owner('request_decision', { ...decision, action: 'approve' });
+  const stance = {
+    type: 'stance',
+    id,
+    action: 'principle',
+    revision: proposal.revision,
+    number: 1,
+    area: 'branch names',
+  };
+  await owner('request_decision', stance);
+  assert.equal((await owner('list_principles', { area: stance.area })).total, 1);
+  await owner('request_decision', { ...stance, action: 'retired' });
+  assert.equal((await owner('list_principles', { area: stance.area })).total, 0);
+  await owner('request_decision', { ...mark, action: 'unsave' });
+  await owner('request_decision', { ...decision, action: 'withdraw', status: 'approved' });
+  assert.equal((await owner('list_collection', { view: 'trash' })).items[0].id, id);
+  await owner('request_decision', { ...decision, action: 'restore', status: 'withdrawn' });
+  assert.equal(preview(db, id).status, 'pending');
+  assert.ok(preview(db, id).revision > proposal.revision);
+  await assert.rejects(owner('request_decision', { ...decision, action: 'approve' }));
+});
+
+test('incremental reflection excludes superseded edits, unreviewed feedback, missing files and other projects', async (t) => {
+  const { sync, owner, a, other } = fixture(t);
+  const policy = { type: 'reflection', id: 'all' };
+  await owner('request_decision', { ...policy, action: 'enable' });
+  const path = 'one.md';
+  await sync([
+    { path, text: 'SUPERSEDED' },
+    { path: 'missing.txt', text: 'REMOVED' },
+  ]);
+  await sync([
+    { path, text: 'CURRENT' },
+    { path: 'missing.txt', missing: true },
+  ]);
+  await a('feedback', { kind: 'suggestion', task: 'draft', next: 'PRIVATE' });
+  await other('ingest', { path: 'other.md', data: { text: 'UNRELATED' } });
+  await owner('request_decision', { type: 'reflection', id: 'demo', action: 'include' });
+  const settings = await owner('list_collection', { view: 'reflection' });
+  assert.equal(settings.waiting, 1);
+  const scope = { type: 'observation', includeToday: true };
+  const prepared = await owner('prepare_draft', scope);
+  assert.match(prepared.prompt, /CURRENT/);
+  assert.doesNotMatch(prepared.prompt, /SUPERSEDED|REMOVED|PRIVATE|UNRELATED/);
+  const data = {
+    observations: [
+      { title: 'A change', body: 'A revision', limit: 'This file', check: 'Review', refs: ['D1#1'] },
+    ],
+  };
+  const save = () => owner('submit_draft', { ...scope, data, token: prepared.token });
+  await save();
+  await assert.rejects(save());
+  const queue = await owner('review_queue', { type: 'observation' });
+  assert.equal(queue.items[0].status, 'pending');
+  assert.equal((await owner('list_collection', { view: 'reflection' })).waiting, 0);
+  await owner('request_decision', { ...policy, action: 'disable' });
+});
+
+test('a project may prepare its own study but never use a mixed topic or stale token', async (t) => {
+  const { a, other, host } = fixture(t);
+  const topic = 'Guide';
+  await a('ingest', { path: 'one.md', data: { text: 'First file.', topics: [topic] } });
+  const request = { type: 'study', topic };
+  const { token } = await a('prepare_draft', request);
+  const data = { intro: 'Test', sections: [{ heading: 'Check', body: 'First file.', refs: ['S1#1'] }] };
+  await a('submit_draft', { ...request, token, data });
+  assert.equal((await a('review_queue', { type: 'study' })).total, 1);
+  assert.equal((await other('review_queue', { type: 'study' })).total, 0);
+  await other('ingest', { path: 'two.md', data: { text: 'Another project.', topics: [topic] } });
+  await assert.rejects(a('prepare_draft', request));
+  await assert.rejects(a('submit_draft', { ...request, token, data }));
+  const mixed = await host()('prepare_draft', request);
+  await assert.rejects(a('submit_draft', { ...request, token: mixed.token, data }));
+});
+
+test('research candidates can be registered and shelved with the owner, never granted by a tool call', async (t) => {
+  const { a, owner, host } = fixture(t);
+  const records = [
+    {
+      id: 'E1',
+      stage: 'check',
+      branch: 'alpha',
+      title: 'Check',
+      question: 'Works?',
+      status: 'completed',
+      result: 'one sample',
+    },
+  ];
+  const { token } = await a('append_experiments', { records });
+  await a('append_experiments', { records, token });
+  const s = { id: 'V1', type: 'strategy', project: 'demo' };
+  const proposal = {
+    ...s,
+    action: 'propose',
+    draft: {
+      id: s.id,
+      title: 'Candidate',
+      version: '1',
+      rule: 'check first',
+      conditions: 'for tests',
+      stop: 'missing',
+      experiments: ['E1'],
+    },
+  };
+  assert.equal((await owner('request_decision', proposal)).applied, true);
+  const list = await owner('list_collection', { view: 'strategies', project: 'demo' });
+  for (const client of [host(), host({ readOnly: true })]) {
+    const status = await client('list_collection', { view: 'strategies', project: 'demo' });
+    assert.equal(status.versions, 1);
+    assert.equal(status.items, undefined);
+  }
+  assert.equal(list.items[0].status, 'candidate');
+  assert.doesNotMatch(JSON.stringify(list), /check first/);
+  const { status, revision, token: version } = list.items[0];
+  await assert.rejects(
+    owner('request_decision', { ...s, status, revision, token: version, action: 'grant' }),
+  );
+  await owner('request_decision', { ...s, status, revision, token: version, action: 'trash' });
+  assert.equal((await owner('list_collection', { view: 'trash' })).items[0].id, s.id);
+  assert.equal((await host()('list_collection', { view: 'trash' })).total, 0);
+  assert.equal((await a('experiment_handoff')).strategies.activeGrants, 0);
+});
+
+test('the deployed MCP worker ingests a PDF, DOCX, HTML and dialogue, preserving the last passage', async (t) => {
+  const { dir, host } = fixture(t);
+  const files: [string, Buffer, string][] = [
+    ['sample.pdf', pdf(), 'LAST PAGE 974'],
+    ['sample.docx', await docx(), '保留决策历史'],
+    ['sample.html', Buffer.from('<main><h1>Heading</h1><p>Last section.</p></main>'), 'Last section.'],
+    [
+      'turns.json',
+      Buffer.from(
+        JSON.stringify([
+          { role: 'user', content: 'first' },
+          { role: 'assistant', content: 'second' },
+        ]),
+      ),
+      'second',
+    ],
+  ];
+  const input = [
+    { id: 0, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {} } },
+    { method: 'notifications/initialized' },
+    ...files.map(([name, bytes], i) => ({
+      id: i + 1,
+      method: 'tools/call',
+      params: { name: 'ingest', arguments: { data: { name, base64: bytes.toString('base64') } } },
+    })),
+  ]
+    .map((m) => JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n')
+    .join('');
+  const res = spawnSync(join(project, 'library'), ['mcp'], {
+    input,
+    env: { PATH: process.env.PATH, LIBRARY_HOME: dir },
+    encoding: 'utf8',
+    timeout: 20000,
+  });
+  assert.equal(res.status, 0, res.stderr);
+  const rows = res.stdout
+    .trim()
+    .split('\n')
+    .map((s) => JSON.parse(s))
+    .slice(1);
+  assert.equal(rows.length, files.length);
+  for (const { result, id } of rows) {
+    assert.equal(result.isError, false, result.content[0].text);
+    const doc = JSON.parse(result.content[0].text);
+    const passage = await host({ readOnly: true })('read_source', {
+      scope: { raw: true },
+      document: doc.id,
+      revision: doc.revision,
+      part: doc.parts,
+    });
+    assert.ok(passage.evidence[0].text.includes(files[id - 1][2]));
+  }
+});
+
+test('the session launcher and the workbench share an explicit, temporary host configuration', (t) => {
+  const { dir } = fixture(t);
+  const opts = { mode: 'contribute', project: 'demo' };
+  const { command, args, env } = connection(dir, opts).mcpServers.library;
+  assert.equal(command, join(project, 'library'));
+  assert.deepEqual(args, ['mcp', '--project', 'demo']);
+  assert.deepEqual(Object.keys(env).sort(), ['LIBRARY_HOME', 'PATH']);
+  const flags = sessionArgs(dir, opts);
+  assert.ok(
+    flags.some((s) => s.startsWith('mcp_servers.personal_library=') && s.includes(JSON.stringify(args))),
+  );
+  assert.ok(!flags.at(-1)!.includes(dir));
+  assert.throws(() => connection(dir, { ...opts, mode: 'owner' }));
+  assert.throws(() => connection(dir, { ...opts, project: undefined, folder: dir }));
+  assert.throws(() => connection(dir, { ...opts, folder: 'relative' }));
+  assert.throws(() => connection(dir, { ...opts, folder: dir, mode: 'read-only' }));
+});
+
+test('assistant attachments retain project, role, revision and stale-preview protections', async (t) => {
+  const { db, a, other, host, count } = fixture(t);
+  const { inspectInput, submitInput } = await import('../src/intake.ts');
+  const to = (body: string, file = 'story.md') => ({
+    linked: { project: 'demo' },
+    name: file,
+    kind: 'conversation',
+    base64: Buffer.from(body).toString('base64'),
+  });
+  const A = to('我：当前编号 ZP-743。\n\nAI：建议修改。\n\n我：继续保留原版。');
+  const B = to('我：当前编号是 ZP-930。');
+  const C = to('我：当前编号是 ZP-851。');
+  const before = count();
+  const previewA = (await inspectInput(db, A)).card;
+  assert.equal(count(), before);
+  assert.deepEqual(previewA.linked, { project: 'demo', path: 'story.md', change: 'added' });
+  const { id } = await submitInput(db, A, previewA.fingerprint);
+  const details = await a('document_info', { id });
+  assert.equal(details.latestSaved, true);
+  assert.equal(details.path, 'story.md');
+  assert.equal(details.reviewState, 'raw');
+  assert.deepEqual(
+    details.outline.map((p: { role: string }) => p.role),
+    ['user', 'assistant', 'user'],
+  );
+  assert.equal(details.citations, undefined);
+  assert.equal((await other('list_sources')).sources.length, 0);
+  assert.equal((await host()('find_sources', { query: 'ZP-743' })).evidence.length, 0);
+  assert.equal((await a('find_sources', { query: 'ZP-743' })).evidence[0].id, id);
+  assert.equal((await a('find_knowledge', { query: '保留原版' })).evidence.length, 0);
+  assert.equal((await a('find_experience', { query: '保留原版' })).evidence.length, 0);
+  const dupe = await submitInput(db, A, (await inspectInput(db, A)).card.fingerprint);
+  assert.equal(dupe.duplicate, true);
+  const updateB = (await inspectInput(db, B)).card;
+  await submitInput(db, C, (await inspectInput(db, C)).card.fingerprint);
+  await assert.rejects(submitInput(db, B, updateB.fingerprint), /重新预览/);
+  assert.equal((await a('document_info', { id })).latestSaved, false);
+  const restored = (await inspectInput(db, A)).card;
+  assert.equal(restored.linked?.change, 'restored');
+  assert.equal((await submitInput(db, A, restored.fingerprint)).duplicate, true);
+  assert.equal((await a('handoff')).files[0].id, id);
+  assert.equal((await a('list_sources')).sources.length, 2);
+  const note = { text: '摘录 CX-61', linked: { project: 'demo' } };
+  const info = (await inspectInput(db, note)).card;
+  assert.match(info.linked!.path, /^notes\/.+\.md$/);
+  await assert.rejects(submitInput(db, { ...note, linked: { project: 'else' } }, info.fingerprint));
+  await assert.rejects(inspectInput(db, { ...note, linked: { project: 'demo', path: '../unsafe' } }));
+});
+
+test('a single X URL can be delivered to independent projects without borrowing a cross-project item', async (t) => {
+  const { db, a, other, host } = fixture(t);
+  const { agentInput, findX } = await import('../src/agent-input.ts');
+  const id = '1900111222333444555',
+    url = 'https://x.com/Example/status/' + id;
+  const twitter = {
+    ok: true,
+    schema_version: '1',
+    data: {
+      id,
+      author: { name: 'Example author', screenName: 'Example' },
+      createdAt: '2026-01-02T03:04:05Z',
+      text: 'First party test post for threaded requests.',
+    },
+  };
+  const data = { url, twitter };
+  const general = await host()('ingest', { data });
+  const { requestId } = await a('ingest', { data: { url } });
+  await assert.rejects(host()('ingest', { data: { ...data, requestId } }));
+  await agentInput(db, { ...data, requestId });
+  const first = (await a('list_requests')).items[0].sources[0];
+  assert.notEqual(first.id, general.id);
+  assert.equal(findX(db, url, '', 'demo')?.id, first.id);
+  assert.equal(findX(db, url)?.id, general.id);
+  assert.equal((await other('handoff')).total.files, 0);
+  const second = await other('ingest', { path: 'x.md', data });
+  assert.notEqual(second.id, first.id);
+  assert.equal((await a('handoff')).total.files, 1);
+  await agentInput(db, { ...data, requestId });
+  assert.equal((await a('list_requests')).items[0].sources.length, 1);
+});
+
+test('an exact request number cannot be crowded out by prefixes or similar records', async (t) => {
+  const { db, host, a } = fixture(t);
+  const { decide } = await import('../src/storage.ts');
+  const { findPassages } = await import('../src/reading.ts');
+  const { layeredSearch } = await import('../src/experience.ts');
+  const nums = [172, 173, 371, ...Array.from({ length: 12 }, (_, i) => 1720 + i)];
+  const map = new Map<number, string>();
+  for (const n of nums) {
+    const doc = await a('ingest', {
+      path: n + '.md',
+      data: { title: '工单', text: '工单 QA-' + n + ' 的材料发生变化，记录已修改。' },
+    });
+    map.set(n, doc.id);
+    decide(db, doc.id, preview(db, doc.id).token, 'source');
+  }
+  for (const scope of [{}, { project: 'demo' }, { raw: true }, { document: map.get(172) }]) {
+    for (const query of ['QA-172', '工单 QA-172 的材料呢', 'qa-172 在哪里？']) {
+      const packet = await host()('find_sources', { scope, query });
+      assert.deepEqual(
+        packet.evidence.map((row: { id: string }) => row.id),
+        [map.get(172)],
+      );
+    }
+    for (const query of ['QB-172', 'QA-170', '核对 QA-170 的材料']) {
+      assert.deepEqual((await host()('find_sources', { scope, query })).evidence, []);
+    }
+  }
+  const both = (await a('find_sources', { query: '比较工单 QA-172 与 QA-173' })).evidence;
+  assert.deepEqual(new Set(both.map((r: { id: string }) => r.id)), new Set([map.get(172), map.get(173)]));
+  assert.deepEqual(
+    findPassages(db, 'QA-172').map((r) => r.id),
+    [map.get(172)],
+  );
+  assert.deepEqual(
+    layeredSearch(db, 'QA-172 的材料呢', 'source', { semantic: false }).sources.map((r) => r.id),
+    [map.get(172)],
+  );
+  assert.equal(layeredSearch(db, '工单 QA-170 的材料', 'source', { semantic: false }).sources.length, 0);
+});

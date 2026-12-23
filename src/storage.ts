@@ -24,7 +24,7 @@ import {
   type Entry,
 } from './knowledge.ts';
 import { groupPlans } from './semantic.ts';
-import { legacyNote, legacyProject, projectLink, projectRows } from './projects.ts';
+import { legacyNote, legacyProject, projectLink, projectRows, projectState } from './projects.ts';
 import { parseVideo } from './video.ts';
 import { parseClipping } from './clipping.ts';
 
@@ -520,10 +520,23 @@ export function saveInput(
     return result;
   });
 }
-function insertPrepared(db: DatabaseSync, prepared: Awaited<ReturnType<typeof prepareInput>>) {
+// Used by normal intake and by atomic multi-file sync. Never called outside a write transaction.
+export function insertPrepared(db: DatabaseSync, prepared: Awaited<ReturnType<typeof prepareInput>>) {
+  ensure(db.isTransaction, '请在原件事务内写入');
   const { id, name, note, url, sha, title, parsed, x, input } = prepared;
   guardReading(db, input.bytes);
   if (db.prepare('SELECT id FROM items WHERE id=?').get(id)) {
+    const link =
+      prepared.linked ??
+      (note.startsWith(legacyNote)
+        ? { project: legacyProject, path: note.slice(legacyNote.length) }
+        : undefined);
+    if (link) {
+      const { project, path } = link;
+      const head = projectState(db, project).heads.get(path);
+      if (head?.id !== id && !['withdrawn', 'rejected'].includes(getItem(db, id).status))
+        writeEvent(db, id, 'project-current', link);
+    }
     if (input.capture && getItem(db, id).status === 'pending' && attach(db, id, input.capture.files)) {
       const d = draft(db, id);
       save(db, id, d.revision + 1, d.content);
@@ -547,6 +560,8 @@ function insertPrepared(db: DatabaseSync, prepared: Awaited<ReturnType<typeof pr
   for (const p of parsed.parts) ins.run(id, p.n, p.role, p.at, p.time ?? null, p.text);
   save(db, id, 1, initial, undefined, input.topics?.length ? initial.topics : undefined);
   if (prepared.linked) writeEvent(db, id, 'project-link', prepared.linked);
+  else if (note.startsWith(legacyNote))
+    writeEvent(db, id, 'project-current', { project: legacyProject, path: note.slice(legacyNote.length) });
   if (x) writeEvent(db, id, 'download', x.info);
   if (prepared.video) writeEvent(db, id, 'video', prepared.video.info);
   if (prepared.clip) writeEvent(db, id, 'clipping', prepared.clip.info);

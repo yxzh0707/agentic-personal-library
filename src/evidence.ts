@@ -1,7 +1,7 @@
 // A passage is always attached to its source. Display names, metadata and
 // directory positions help find it but are never independent evidence.
 import type { DatabaseSync } from 'node:sqlite';
-import { fold, searchable, words } from './knowledge.ts';
+import { codeFilter, recordCodes, fold, searchable, words } from './knowledge.ts';
 import type { Card } from './wiki.ts';
 
 export type Pin = { id: string; revision: number; part: number; label: string };
@@ -12,7 +12,7 @@ export type Evidence = {
   location: string;
   text: string;
   status: string;
-  kind: 'source' | 'experience' | 'project' | 'web' | 'study' | 'observation' | 'annotation';
+  kind: 'source' | 'experience' | 'project' | 'web' | 'study' | 'observation' | 'annotation' | 'feedback';
   document?: number;
   latestSaved?: boolean;
   via?: 'summary' | 'wiki';
@@ -49,7 +49,12 @@ function metrics(text: string) {
 export function retrievalQuery(question: string) {
   if (question.length <= 350) return question;
   const keys = [...new Set(words(question).reverse())];
-  const unique = new Set([...metrics(question).reverse(), ...names(question).reverse(), ...keys]);
+  const unique = new Set([
+    ...recordCodes(question).reverse(),
+    ...metrics(question).reverse(),
+    ...names(question).reverse(),
+    ...keys,
+  ]);
   // Do not split a name, a percentage or the last UTF-16 pair at the boundary.
   let query = '';
   for (const word of unique) {
@@ -119,6 +124,7 @@ type Read = (doc: Card, part: number, count: number) => Evidence[];
 // record and retain only its best hits. Never index a draft summary.
 function scan(db: DatabaseSync, docs: Card[], query: string, single: boolean) {
   const q = key(query);
+  const code = codeFilter(q);
   const figures = new Set(metrics(q));
   const keys = [...new Set(searchable(query))]
     .filter((k) => !figures.size || !/^[-+.\d]+$/.test(k))
@@ -135,10 +141,19 @@ function scan(db: DatabaseSync, docs: Card[], query: string, single: boolean) {
   const stmt = db.prepare('SELECT n,text FROM parts WHERE item=? ORDER BY n');
   const ranked: (Hit & { weight: number })[] = [];
   for (const d of docs) {
-    const title = score([d.label, d.title, d.author].join(' '));
+    const heading = [d.label, d.title, d.author].join(' ');
+    const title = score(heading);
+    const namedRecord = code?.(heading);
     const top: typeof ranked = [];
+    let matched = false;
     for (const p of stmt.iterate(d.id)) {
-      const weight = score(String(p.text)) + (p.n === 1 ? Math.min(title, 2) : 0);
+      const text = String(p.text);
+      const here = code?.(text);
+      if (here) matched = true;
+      // Never use another line item's differing number as support. A named
+      // record or a selected conversation can still supply the surrounding turns.
+      if (code && !here && ((!namedRecord && !single) || recordCodes(text).length)) continue;
+      const weight = (here ? 500 : 0) + score(text) + (p.n === 1 ? Math.min(title, 2) : 0);
       if (!weight) continue;
       const limit = single ? cap : 3;
       if (top.length === limit && top[limit - 1].weight >= weight) continue;
@@ -146,7 +161,7 @@ function scan(db: DatabaseSync, docs: Card[], query: string, single: boolean) {
       top.sort((a, b) => b.weight - a.weight);
       if (top.length > limit) top.pop();
     }
-    ranked.push(...top);
+    if (!code || namedRecord || matched) ranked.push(...top);
   }
   return ranked.sort((a, b) => b.weight - a.weight);
 }
@@ -163,7 +178,8 @@ export function passages(
 ) {
   if (!docs.length) return [];
   const q = key(query);
-  const targets = docs.filter((d) => named(d, q));
+  const code = codeFilter(q);
+  const targets = code ? [] : docs.filter((d) => named(d, q));
   const focused =
     targets.length > 0 &&
     targets.length <= cap &&
@@ -172,10 +188,10 @@ export function passages(
   const byId = new Map(pool.map((d) => [d.id, d]));
   // A scoped learning path can navigate by chapter without sending the
   // draft's wording to a model or taking a lead paragraph from every source.
-  const guided = readingOrder.length && !targets.length && overviewRequested(query);
+  const guided = !code && readingOrder.length && !targets.length && overviewRequested(query);
   const hits = guided
     ? readingOrder
-    : approved
+    : approved && !code
       ? approved().filter((h) => byId.has(h.id))
       : scan(db, pool, query, single);
   // When a title is the only match, the first passage anchors the source.

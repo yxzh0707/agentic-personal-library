@@ -228,7 +228,10 @@ async function run() {
     for (const [n, url] of inputs.entries()) {
       try {
         const target = link(url);
-        const existing = local<Item | null>(['match-x', url], v.note || '');
+        const existing = local<Item | null>(
+          ['match-x', url, ...(v.for ? ['--for', v.for] : [])],
+          v.note || '',
+        );
         if (existing) {
           if (v.for) local(['intake', '-'], { requestId: v.for, sourceId: existing.id });
           items.push(existing);

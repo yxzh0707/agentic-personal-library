@@ -68,7 +68,7 @@ function guard(db: DatabaseSync, value: unknown) {
   const checked = new Set<string>();
   function check(v: unknown) {
     if (typeof v === 'string' && v && !checked.has(v)) {
-      ensure(!keys.has(v) && !keys.has(readingKey(v)), '特殊标记的个人阅读材料不能用于实验');
+      ensure(!keys.has(v) && !keys.has(readingKey(v)), '特殊标记的个人阅读材料不能用于实验或 Agent 处理');
       checked.add(v);
     } else if (v && typeof v === 'object') {
       for (const [key, entry] of Object.entries(v)) {

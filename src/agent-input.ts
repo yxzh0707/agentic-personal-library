@@ -8,8 +8,9 @@ import { fields, textInput } from './intake.ts';
 import { ensure, validText } from './parse.ts';
 import { preview, prepareInput, saveInput, tx, getItem, writeEvent, type Input } from './storage.ts';
 import { guardReading } from './personal.ts';
+import { projectRows } from './projects.ts';
 
-type Request = { requestId: string; ask: string; url?: string; topics: string[] };
+type Request = { requestId: string; ask: string; url?: string; topics: string[]; project?: string };
 const idOf = (v: unknown) => {
   ensure(typeof v === 'string' && /^[0-9a-f]{20}$/.test(v), '编号格式有误');
   return v;
@@ -78,7 +79,7 @@ export function requests(db: DatabaseSync, key?: string) {
               : 'reviewed',
     }));
 }
-export function queueRequest(db: DatabaseSync, input: unknown) {
+export function queueRequest(db: DatabaseSync, input: unknown, project?: string) {
   const data = fields(input, ['ask', 'url', 'topics']);
   let url: string | undefined;
   if (data.url !== undefined) {
@@ -107,14 +108,24 @@ export function queueRequest(db: DatabaseSync, input: unknown) {
         : '查阅该网页并整理有出处的原文资料'
       : validText(data.ask, 3000, '采集要求');
   const topics = topicLabels(data.topics ?? []);
-  const requestId = digest('intake-request\n' + JSON.stringify([ask, url, topics])).slice(0, 20);
+  const requestId = digest(
+    'intake-request\n' + JSON.stringify([ask, url, topics, ...(project ? [project] : [])]),
+  ).slice(0, 20);
   return tx(db, () => {
     guardReading(db, Buffer.from(ask));
     const prior = requests(db).find((r) => r.requestId === requestId);
-    if (!prior) writeEvent(db, null, 'intake-request', { requestId, ask, url, topics });
+    if (!prior) writeEvent(db, null, 'intake-request', { requestId, ask, url, topics, project });
     return {
       type: 'request',
-      ...(prior ?? { requestId, ask, url, topics, status: 'queued', sources: [] }),
+      ...(prior ?? {
+        requestId,
+        ask,
+        url,
+        topics,
+        ...(project ? { project } : {}),
+        status: 'queued',
+        sources: [],
+      }),
       duplicate: !!prior,
       next: '由 Agent 查找并核对原始来源，逐份提交正文或选摘并附上 requestId。只登记要求，不会自动联网。',
     };
@@ -123,20 +134,26 @@ export function queueRequest(db: DatabaseSync, input: unknown) {
 function link(db: DatabaseSync, requestId: string, id: string) {
   const task = requests(db, requestId)[0];
   const source = getItem(db, id);
+  if (task.project)
+    ensure(
+      db.prepare(`SELECT 1 FROM (${projectRows}) WHERE project=? AND item=?`).get(task.project, id),
+      '请交付该项目内的原文',
+    );
   ensure(['approved', 'source', 'pending'].includes(source.status), '资料当前已放弃或撤回');
   if (task.sources.some((r) => r.id === id)) return false;
   writeEvent(db, id, 'intake-link', { requestId });
   return true;
 }
-export function findX(db: DatabaseSync, url: string, note = '') {
+export function findX(db: DatabaseSync, url: string, note = '', project?: string) {
   const target = xLink(url);
   const row = db
     .prepare(
-      `SELECT i.id FROM events e JOIN items i ON i.id=e.item
+      `SELECT i.id FROM events e JOIN items i ON i.id=e.item LEFT JOIN (${projectRows}) p ON p.item=i.id
     WHERE e.action='download' AND json_extract(e.data,'$.statusId')=? AND (?='' OR i.note=?)
+    AND p.project IS ?
     ORDER BY i.note='' DESC,e.seq DESC LIMIT 1`,
     )
-    .get(target.id, note.trim(), note.trim());
+    .get(target.id, note.trim(), note.trim(), project ?? null);
   if (!row) return null;
   const item = preview(db, String(row.id));
   ensure(
@@ -148,6 +165,14 @@ export function findX(db: DatabaseSync, url: string, note = '') {
 
 export async function captureSource(db: DatabaseSync, input: Input, requestId?: unknown) {
   const task = requestId === undefined ? undefined : requestDetails(db, requestId);
+  // CLI file and X deliveries inherit the exact project of their collection
+  // request. The display filename alone must not overwrite a different request.
+  if (task?.project && !input.linked)
+    input = {
+      ...input,
+      linked: { project: task.project, path: 'imports/' + task.requestId + '/' + input.name },
+    };
+  if (task) ensure(task.project === input.linked?.project, '资料与采集要求的项目不一致');
   if (!input.topics?.length && task) input = { ...input, topics: task.topics };
   const prepared = await prepareInput(input);
   ensure(
@@ -162,7 +187,10 @@ export async function captureSource(db: DatabaseSync, input: Input, requestId?: 
 export async function agentSource(db: DatabaseSync, input: Input, key?: unknown) {
   const task = key === undefined ? undefined : requestDetails(db, key);
   if (!input.topics?.length && task) input = { ...input, topics: task.topics };
-  const old = input.url && input.name.endsWith('.xtext.json') ? findX(db, input.url, input.note) : null;
+  const old =
+    !input.linked && input.url && input.name.endsWith('.xtext.json')
+      ? findX(db, input.url, input.note, task?.project)
+      : null;
   if (old) {
     if (task) tx(db, () => link(db, task.requestId, old.id));
     return {
@@ -195,7 +223,7 @@ export async function agentSource(db: DatabaseSync, input: Input, key?: unknown)
       : {}),
   };
 }
-export async function agentInput(db: DatabaseSync, input: unknown) {
+export async function agentInput(db: DatabaseSync, input: unknown, linked?: Input['linked']) {
   const v = fields(input, [
     'ask',
     'url',
@@ -222,6 +250,7 @@ export async function agentInput(db: DatabaseSync, input: unknown) {
         name: raw.id + '.xtext.json',
         bytes: Buffer.from(JSON.stringify(raw)),
         kind: 'web',
+        linked,
         url: 'https://x.com/' + raw.handle + '/status/' + raw.id,
         topics: topicLabels(v.topics ?? []),
         note: v.note === undefined ? undefined : validText(v.note, 3000, '说明'),
@@ -257,5 +286,5 @@ export async function agentInput(db: DatabaseSync, input: unknown) {
     data.kind = 'web';
     data.base64 = Buffer.from(JSON.stringify(clip)).toString('base64');
   }
-  return agentSource(db, textInput(data), requestId);
+  return agentSource(db, { ...textInput(data), linked }, requestId);
 }
