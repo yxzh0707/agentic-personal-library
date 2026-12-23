@@ -32,7 +32,7 @@ printf '%s\n' '交接前核对来源版本。' '本次记录的编号是 QA-172�
 
 ## 选一个顺手的入口
 
-- **自己查阅**。打开[知识助手](http://127.0.0.1:4178/?assistant=ask)，用「本机查找」定位原文并查看引用。离线时会列出依据，不会生成回答。刚入库的原文尚未获准正式引用，选择对应主题、单篇或「全部原文」即可研读。
+- **自己查阅**。打开[知识助手](http://127.0.0.1:4178/?assistant=ask)，用「本机查找」定位原文并查看引用。离线时会列出依据，不会生成回答。默认可查全部普通原文。可以限定主题、项目或单篇，也可以主动切换到「仅已审」。
 - **继续用当前 Agent 对话**。只要它能访问本机项目，就可以直接用下面的 CLI，无需启动网页或第二个 Agent。在工作台也可以选好范围、输入问题，点「外部 Agent」预览并复制只读任务，粘贴到现有会话。任务只携带问题、范围和查阅步骤，不自动附上原文或历史对话。对方执行查询时会读到选定范围的资料。
 - **直接在工作台对话**。配置文末的可选在线助手后，使用「问助手」连续追问、打开引用、准备待审草稿。浏览别的资料不会自动改变提问范围。
 
@@ -64,7 +64,7 @@ flowchart TB
   class I,R check
 ```
 
-原件入库后即可阅读。`pending` 表示尚未正式采纳，可用 `reviewState` 区分只有原件的 `raw` 和已有整理稿的 `pending`。只收录原文时，`source` 允许正式查询原段。专题、观察和经验有各自的审核与撤回记录。收藏、相似度、导入次数和引用关系都不能代替审核。
+普通原件入库即可检索、引用、对照和总结。`status=pending` 不影响原文可读性。`reviewState=raw` 表示只有原件，`reviewState=pending` 表示另有整理稿待审。本人选择「仅核对原文」后，`source` 会进入「仅已审」的来源范围，整理稿仍未采纳。仅供本人查阅的材料不进入助手上下文。专题、观察和经验有各自的审核与撤回记录。收藏、相似度、导入次数和引用关系都不能代替审核。
 
 ### 在原文中查看 Mermaid 图
 
@@ -85,11 +85,28 @@ printf '%s' '{"name":"find_sources","scope":{},"query":"QA-172"}' |
 ./library inspect study '项目/交接' --updates --json
 ```
 
-在刚初始化的库中，第一条查询应返回带有 `id`、`revision`、`part` 和 `text` 的原文依据。第二条查询只看正式来源，此时 `evidence` 为空。主题、项目、文档 ID 和 `{"raw":true}` 是互斥的研读范围。`read_source` 可凭 ID、版本和段号继续读。
+在刚初始化的库中，第一条查询应返回带有 `id`、`revision`、`part` 和 `text` 的原文依据。第二条显式传 `scope: {}`，只看已核对来源，此时 `evidence` 为空。省略 `scope` 默认查普通原文。主题、项目、文档 ID 和 `{"raw":true}` 是互斥的研读范围。`read_source` 可凭 ID、版本和段号继续读。
 
-- `find_knowledge` 查询已审知识，`find_experience` 单独查询已审经验。`./library inspect search '交接' --layer both --json` 并列返回两层结果。`./library inspect grep 'QA-172' --json` 只精确匹配正式原文。
+- `find_knowledge` 查询已审知识，`find_experience` 单独查询已审经验。`./library inspect search '交接' --layer both --json` 并列返回两层结果。`./library inspect grep 'QA-172' --json` 精确匹配普通原文。两条命令都可以加 `--approved` 限定已核对来源。
 - `./library intake --ask '查找公开的交接检查清单' --json` 只登记采集要求。`./library inspect requests --json` 查看进度。Agent 可用 `./library intake 文件 --for 采集编号 --json` 交付原件，或用 `intake -` 传入 JSON。
 - `./library review` 在本人终端审阅。也可以在工作台逐项处理。只读工具没有批准动作。修改后需用新版本重新核对。运行 `./library --help` 查看其余命令。
+
+## 从一个问题开始调研
+
+打开「知识助手 → 领域调研」，写下希望解决的具体问题。归类可留空。试着问“交接时两份记录说法不同，该查哪份、该请谁复核？”
+
+1. 先点「仅查看库内依据」。原文、已审判断与已审经验分开返回，可以直接核对段落。这一步不调用生成模型或公开搜索。其他 Agent 也可以读取同一份材料清单。
+
+   ```sh
+   printf '%s' '{"name":"research_brief","scope":{"topic":"项目/交接"},"goal":"交接时如何核对 QA-172 的版本？"}' |
+     ./library inspect tool --json
+   ```
+
+2. 开启按需助手后，点「生成调研计划」。主模型会收到目标和有限的库内片段，提出 1 到 5 个分析问题、查清条件和已有出处。可以修改、增删问题，关闭单项联网，或选「只用库内资料」。资料、审核或范围变化后需重新拟定。
+3. 核对即将公开的检索题，移除内部名称和隐私。确认后，联网步骤只收到公开问题、查证方向、渠道和先前公开发现。每轮围绕一个问题，可以多次检索，最多选 3 个来源。上限默认 3 轮，可设为 1 到 5 轮。查库与综合不占轮次。前两个独立问题可选择并行，各占一轮。剩余轮次只追查具体缺口。
+4. 先读整体解释，再核对每项结论、应用条件、反例和练习。界面标出本次取用的原文和段数。大主题通常只抽读部分内容。只有已打开、带署名且原话匹配的网页选摘能作为回答依据。原话匹配仍需结合上下文判断。若综合失败，可只重新整理已有依据。
+
+调研报告是临时讨论稿。网页全文不会随调研自动保存。「核对并保存选摘」会把所确认的原话和出处单独收作原件。需要长期使用时，再从原件整理专题草稿并交给本人审核。项目主题和调研优先使用最近一次保存的原件。要查看历史快照，请从项目版本记录打开。
 
 ## 让 Agent 接手一项工作
 
@@ -115,7 +132,7 @@ printf '%s' '{"name":"rehearse_feedback"}' | ./library inspect tool --json
 | 了解现状 | `library_status` 查看范围，`handoff` 列出当前文件、缺失项、已审经验和未审回传，`document_info` 查看版本和段号 |
 | 查证与整理 | `browse_topics` 找主题，`find_sources` 和 `read_source` 核对原文，`find_knowledge`、`find_experience` 分别查判断和经验。`prepare_draft`、`submit_draft` 生成待审项 |
 | 查阅与管理 | `list_requests`、`review_queue`、`list_collection` 和 `list_principles` 查看任务、草稿、收藏与原则。`request_decision` 交给本人确认 |
-| 研究与复核 | `find_experiments`、`experiment_handoff` 和 `append_experiments` 分别查找、交接和追加实验。研究结果不授予执行权限 |
+| 研究与复核 | `research_brief` 取库内依据与主题变动。`find_experiments`、`experiment_handoff` 和 `append_experiments` 分别查找、交接和追加实验。研究结果不授予执行权限 |
 
 ### 增量更新与回传
 
@@ -160,7 +177,7 @@ uv pip install --python .local/bge/bin/python -r scripts/requirements.txt
 
 只想在终端使用独立的 Codex 只读会话时，配置 `LIBRARY_MAIN_MODEL` 后运行 `./library codex` 即可。已有 Agent 可以直接调用 `inspect`。
 
-在线问答和整理可能会将所选资料片段交给模型服务。公开检索使用单独确认的检索题。`./library x` 可选用已配置的 twitter-cli 或公开来源，受登录状态与原文可见性影响。请先核对授权和发送范围。
+在线问答和整理可能会将所选资料片段交给模型服务。公开检索使用单独确认的检索题。选摘核对可能会再次请求检索工具已打开的公开网页，不携带登录凭证。`./library x` 可选用已配置的 twitter-cli 或公开来源，受登录状态与原文可见性影响。请先核对授权和发送范围。
 
 ## 本地数据与验证
 

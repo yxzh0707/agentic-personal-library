@@ -14,7 +14,7 @@ import { connection, sessionArgs } from '../src/connection.ts';
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'library-tools-'));
   const dir = join(root, 'data');
-  mkdirSync(dir);
+  mkdirSync(dir, { mode: 0o700 });
   const db = openVault(dir, true);
   t.after(() => {
     db.close();
@@ -663,7 +663,8 @@ test('assistant attachments retain project, role, revision and stale-preview pro
   );
   assert.equal(details.citations, undefined);
   assert.equal((await other('list_sources')).sources.length, 0);
-  assert.equal((await host()('find_sources', { query: 'ZP-743' })).evidence.length, 0);
+  assert.equal((await host()('find_sources', { query: 'ZP-743' })).evidence[0].id, id);
+  assert.equal((await host()('find_sources', { scope: {}, query: 'ZP-743' })).evidence.length, 0);
   assert.equal((await a('find_sources', { query: 'ZP-743' })).evidence[0].id, id);
   assert.equal((await a('find_knowledge', { query: '保留原版' })).evidence.length, 0);
   assert.equal((await a('find_experience', { query: '保留原版' })).evidence.length, 0);

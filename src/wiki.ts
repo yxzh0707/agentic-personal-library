@@ -32,6 +32,8 @@ export type Guide = {
 
 export type Sheet = {
   sources: Record<string, [string, number]>;
+  // A path can return to the very same file after a removal or rollback.
+  bindings?: Record<string, number>;
   pages: Record<
     string,
     {
@@ -215,7 +217,7 @@ export function compile(db: DatabaseSync, sheet: Sheet | undefined, path: string
         return;
       const [id, revision] = ref,
         doc = docs.get(id);
-      if (!doc || doc.revision !== revision || part > doc.parts) return;
+      if (!doc || doc.revision !== revision || part > doc.parts || changedBinding(sheet, doc)) return;
       const row = evidence.get(id, part);
       if (!row) return;
       refs.push({
@@ -270,6 +272,10 @@ function repository(db: DatabaseSync, dir: string, approvedOnly = false) {
     };
   };
 }
+function changedBinding(sheet: Sheet | undefined, d: Card) {
+  const saved = sheet?.bindings?.[d.id];
+  return saved !== undefined && saved !== d.projectVersion;
+}
 function topicInfo(
   db: DatabaseSync,
   record: ReturnType<ReturnType<typeof repository>>,
@@ -291,13 +297,14 @@ function topicInfo(
       }
     }
   const material = [...docs.values()];
+  const revised = (d: Card) => old.has(d.id) && (old.get(d.id) !== d.revision || changedBinding(sheet, d));
   const pending = material.filter((d) => d.status === 'pending').length;
   const approved = !!draft && state === 'approved';
   const changes =
     page && !draft && active
       ? {
           added: material.filter((d) => !old.has(d.id)).length,
-          revised: material.filter((d) => old.has(d.id) && old.get(d.id) !== d.revision).length,
+          revised: material.filter(revised).length,
           removed: [...old.keys()].filter((id) => !docs.has(id)).length,
         }
       : undefined;
@@ -305,6 +312,7 @@ function topicInfo(
     path,
     revision,
     sourceCount: docs.size,
+    pendingDrafts: material.filter((d) => d.reviewState === 'pending').length,
     pending,
     reviewOnly: !approved,
     status: !active ? 'withdrawn' : !page ? 'missing' : !draft ? 'stale' : approved ? 'approved' : 'draft',
@@ -314,7 +322,7 @@ function topicInfo(
     updates: changes
       ? {
           added: material.filter((d) => !old.has(d.id)).map((d) => d.id),
-          revised: material.filter((d) => old.has(d.id) && old.get(d.id) !== d.revision).map((d) => d.id),
+          revised: material.filter(revised).map((d) => d.id),
         }
       : undefined,
     coverage,
@@ -328,7 +336,7 @@ function topicInfo(
       state,
       page,
       [...old],
-      material.map((d) => [d.id, d.revision, d.status]).sort(),
+      material.map((d) => [d.id, d.revision, d.status, d.projectVersion]).sort(),
     ]),
   );
   return { info, token, draft, sheet };
@@ -528,6 +536,7 @@ export function reviewTopic(
 function topicTree(all: Card[]) {
   const tree = new Map<string, Map<string, Card>>();
   for (const doc of all) {
+    if (doc.superseded) continue;
     for (const topic of doc.topics) {
       const segments = topic.split('/');
       for (let i = 1; i <= segments.length; i++) {
@@ -545,7 +554,7 @@ function topicTree(all: Card[]) {
 function atlasRevision(db: DatabaseSync) {
   const row = db
     .prepare(
-      "SELECT seq FROM events WHERE action IN ('experiment-record','experiment-review','project-link') OR action LIKE 'study-%' ORDER BY seq DESC LIMIT 1",
+      "SELECT seq FROM events WHERE action IN ('experiment-record','experiment-review','project-link','project-current') OR action LIKE 'study-%' ORDER BY seq DESC LIMIT 1",
     )
     .get();
   return Number(row?.seq || 0);
@@ -562,7 +571,7 @@ export function shelfStudies(db: DatabaseSync, dir: string, all: Card[]) {
       ...projectAtlas(
         db,
         dir,
-        all,
+        all.filter((d) => !d.superseded),
         index.tree,
         new Set(entries.filter((s) => s.draft).map((s) => s.info.path)),
       ),
@@ -592,7 +601,7 @@ function illustration(f?: Figure) {
 }
 
 function pageSet(db: DatabaseSync, dir: string, figures?: Record<string, Figure>) {
-  const all = catalogue(db, displayNames(dir));
+  const all = catalogue(db, displayNames(dir)).filter((d) => !d.superseded);
   const index = studyIndex(db, dir, all);
   const { tree } = index;
   const pages = [...tree.entries()].map(([path, items]) => {

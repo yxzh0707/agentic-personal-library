@@ -137,7 +137,8 @@ export function workbench(dir: string, db: DatabaseSync) {
     if (path === 'experiment-preview') return previewExperiments(db, input);
     if (path === 'preview') return (await inspectInput(db, input)).card;
     if (path === 'search') {
-      const { query, layer, topic, limit, budget } = fields(input, [
+      const { query, layer, topic, limit, budget, approved } = fields(input, [
+        'approved',
         'query',
         'layer',
         'topic',
@@ -146,6 +147,7 @@ export function workbench(dir: string, db: DatabaseSync) {
       ]);
 
       ensure(layer === 'source' || layer === 'experience' || layer === 'both', '检索层无效');
+      ensure(approved === undefined || typeof approved === 'boolean', '请核对来源范围');
       ensure(
         typeof query === 'string' &&
           (topic === undefined || (typeof topic === 'string' && topic.length <= 180)),
@@ -161,7 +163,7 @@ export function workbench(dir: string, db: DatabaseSync) {
         db,
         query,
         layer,
-        { directory: dir, semantic: !!vector, topic, limit, budget },
+        { directory: dir, originals: !approved, semantic: !!vector, topic, limit, budget },
         vector ? () => queryEncoder(query.trim(), vector) : undefined,
       );
     }

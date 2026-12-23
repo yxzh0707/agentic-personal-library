@@ -109,7 +109,7 @@ function intro(d, docs, guides) {
   <details class="properties"><summary>来源信息</summary><dl>
   <dt>类型</dt><dd>${d.video ? 'B 站视频摘录' : d.clipping ? '网页选摘' : esc(labels[d.kind])}</dd><dt>文件</dt><dd>${esc(d.filename)}</dd>
   ${d.clipping ? '<dt>原题</dt><dd>' + esc(d.title) + '</dd><dt>查阅日期</dt><dd>' + esc(d.clipping.accessed) + '</dd>' : ''}
-  ${d.linked ? `<dt>项目快照</dt><dd>${esc(d.linked.project)} · ${esc(d.linked.path)}</dd>` : ''}
+  ${d.linked ? `<dt>${d.superseded ? '历史快照' : '项目快照'}</dt><dd>${esc(d.linked.project)} · ${esc(d.linked.path)}</dd>` : ''}
   <dt>添加时间</dt><dd>${date(d.created)}</dd><dt>整理版本</dt><dd>V${d.revision}</dd>
   ${d.href ? `<dt>原始链接</dt><dd><a href="${esc(d.href)}" rel="noopener noreferrer">来源链接 ${icon('link', 13)}</a></dd>` : ''}</dl>
   ${d.warnings.map((m) => `<p class="tip">${esc(m)}</p>`).join('')}
@@ -205,7 +205,7 @@ export function preview(current, { detail, docs, guides, query, part }) {
    d.status === 'personal'
      ? ''
      : `<div class="panel-actions">
-  ${d.status === 'pending' ? `<span class="muted">${icon('clock', 15)} ${journal ? '经验待审' : '原文已存'}</span>` : `<span class="muted">${icon('checkCircle', 15)} 可正式检索</span>`}
+  ${d.status === 'pending' ? `<span class="muted">${icon('clock', 15)} ${journal ? '经验待审' : '原文可查'}</span>` : `<span class="muted">${icon('checkCircle', 15)} 已核对</span>`}
   <div class="spacer"></div>
   ${reviewButtons(d, journal ? 'experience' : 'source', true)}
   ${!journal ? `<button class="quiet" data-do="reflect">${icon('idea', 16)}提炼经验</button>` : ''}

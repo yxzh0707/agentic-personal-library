@@ -125,6 +125,9 @@ function dot(bytes: Uint8Array, query: Float32Array) {
   return score;
 }
 export type Filters = {
+  // The CLI and workbench include ordinary originals. Internal formal-only
+  // readers must opt in so a saved approval filter never silently widens.
+  originals?: boolean;
   directory?: string;
   role?: string;
   claim?: string;
@@ -148,7 +151,9 @@ export function search(db: DatabaseSync, raw: string, opts: Filters = {}, getEnc
   ensure(Number.isSafeInteger(budget) && budget >= 420 && budget <= 21000, '原文预算为 420 到 21000 字符');
   ensure(Number.isSafeInteger(limit) && limit >= 1 && limit <= 50, 'limit 需为 1 到 50');
   ensure(!(opts.literal && opts.semantic), '精确字面检索不可与语义检索同时使用');
-  const filters = ["i.status IN ('source','approved')"];
+  const filters = [
+    opts.originals ? "i.status IN ('pending','source','approved')" : "i.status IN ('source','approved')",
+  ];
   const values: string[] = [];
   if (opts.id) {
     filters.push('p.item=?');
@@ -173,10 +178,17 @@ export function search(db: DatabaseSync, raw: string, opts: Filters = {}, getEnc
     values.push(opts.claim);
   }
   if (opts.topic) {
-    filters.push(
-      "EXISTS (SELECT 1 FROM topics t WHERE t.item=p.item AND (t.path=? OR instr(t.path,?||'/')=1))",
-    );
+    const filed =
+      "EXISTS (SELECT 1 FROM topics t WHERE t.item=p.item AND (t.path=? OR instr(t.path,?||'/')=1))";
+    // Use the same directory as the shelf. Never return unapproved draft text.
+    const intake =
+      "i.status='source' AND EXISTS (SELECT 1 FROM json_each((SELECT data FROM drafts WHERE item=i.id AND revision=1),'$.topics') WHERE value=? OR instr(value,?||'/')=1)";
+    const proposed =
+      "i.status='pending' AND EXISTS (SELECT 1 FROM json_each((SELECT data FROM drafts WHERE item=i.id ORDER BY revision DESC LIMIT 1),'$.topics') WHERE value=? OR instr(value,?||'/')=1)";
+    filters.push('(' + [filed, intake, ...(opts.originals ? [proposed] : [])].join(' OR ') + ')');
     values.push(opts.topic, opts.topic);
+    values.push(opts.topic, opts.topic);
+    if (opts.originals) values.push(opts.topic, opts.topic);
   }
   if (opts.tag) {
     filters.push(
@@ -247,6 +259,34 @@ export function search(db: DatabaseSync, raw: string, opts: Filters = {}, getEnc
       hit.bm25 = -Number(row.score);
       const terms = new Set(String(row.terms).split(' '));
       hit.coverage = keys.filter((k) => terms.has(k)).length / keys.length;
+    }
+    // Older vaults indexed text only on approval. Support them on a read-only
+    // connection too, without requiring an approval or migration.
+    if (opts.originals && !code) {
+      const missing = db.prepare(
+        'SELECT p.item,p.n,p.text' +
+          base +
+          'WHERE ' +
+          where +
+          " AND i.status='pending' AND p.item NOT IN (SELECT item FROM idx WHERE n=1)",
+      );
+      // Bound candidate memory just like the FTS query. Compare every
+      // unindexed passage so a late exact match still wins.
+      const best: { item: string; n: number; coverage: number }[] = [];
+      for (const row of missing.iterate(...values)) {
+        const terms = new Set(searchable(String(row.text)));
+        const coverage = keys.filter((k) => terms.has(k)).length / keys.length;
+        if (!coverage || (best.length === 160 && best[159].coverage >= coverage)) continue;
+        best.push({ item: String(row.item), n: Number(row.n), coverage });
+        if (best.length >= 160) {
+          best.sort((a, b) => b.coverage - a.coverage);
+          best.length = 160;
+        }
+      }
+      for (const { item, n, coverage } of best) {
+        const hit = candidate(item, n, 'lexical');
+        hit.coverage = hit.bm25 = coverage;
+      }
     }
   }
   let semantic: string | undefined;
@@ -333,7 +373,7 @@ export function search(db: DatabaseSync, raw: string, opts: Filters = {}, getEnc
     (mode === 'hybrid' ? 0.8 * (hit.similarity ?? 0) + 0.2 * hit.coverage : 0);
   const ranked = [...hits.values()].sort((a, b) => score(b) - score(a) || b.bm25 - a.bm25);
   const get = db.prepare(
-    'SELECT i.title,i.sha,i.kind,i.url,p.role,p.text,p.location,p.time' +
+    'SELECT i.title,i.sha,i.kind,i.url,i.status,p.role,p.text,p.location,p.time' +
       base +
       'WHERE ' +
       where +
@@ -349,6 +389,7 @@ export function search(db: DatabaseSync, raw: string, opts: Filters = {}, getEnc
     const row = get.get(...values, hit.item, hit.n) as
       | {
           title: string;
+          status: string;
           sha: string;
           kind: string;
           url: string;

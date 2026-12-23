@@ -177,7 +177,8 @@ function nav() {
   $('.atlas-crumb').hidden = !inAtlas;
   if (inAtlas) markArea(null);
   const paths = new Map();
-  for (const d of [...docs, ...lessons]) {
+  for (const d of sources) {
+    if (d.superseded) continue;
     for (const t of new Set(d.topics.map((p) => p.split('/')[0]))) {
       if (d.status !== 'personal' && !d.refs && !directory.visible.has(t)) continue;
       paths.set(t, (paths.get(t) || 0) + 1);
@@ -262,7 +263,8 @@ function visible() {
   return list
     .filter((d) => {
       if (projectId && (d.status === 'personal' || d.linked?.project !== projectId)) return false;
-      if (topic && !d.topics.some((t) => t === topic || t.startsWith(topic + '/'))) return false;
+      if (topic && (d.superseded || !d.topics.some((t) => t === topic || t.startsWith(topic + '/'))))
+        return false;
       if (
         (filter === 'approved' && !['approved', 'source'].includes(d.status)) ||
         (filter === 'personal' && d.status !== 'personal') ||
@@ -330,7 +332,7 @@ function pageList() {
       : [
           ['all', '全部'],
           ['pending', '待审阅'],
-          ['approved', '正式来源'],
+          ['approved', '已核对来源'],
         ];
   if (page === 'library' && !topic && !projectId && docs.some((d) => d.status === 'personal'))
     tabs.push(['personal', '特殊标记']);
@@ -559,7 +561,7 @@ function draw() {
     return atlas(
       main,
       topic,
-      sources,
+      sources.filter((d) => !d.superseded),
       look.value.trim(),
       new Map([...found].filter(([, hit]) => hit.status !== 'personal')),
       {
@@ -835,12 +837,17 @@ async function refresh(focusId = '', initial = false, afterReview = false) {
     sources = docs.filter((d) => d.status !== 'personal');
     sourceTopics = [
       ...new Set(
-        sources.flatMap((d) =>
-          d.topics.flatMap((p) => p.split('/').map((_, i, a) => a.slice(0, i + 1).join('/'))),
-        ),
+        sources
+          .filter((d) => !d.superseded)
+          .flatMap((d) =>
+            d.topics.flatMap((p) => p.split('/').map((_, i, a) => a.slice(0, i + 1).join('/'))),
+          ),
       ),
     ];
-    directory = atlasDirectory(docs, data.atlas);
+    directory = atlasDirectory(
+      sources.filter((d) => !d.superseded),
+      data.atlas,
+    );
     guides = data.guides;
     pendingStudies = data.pendingStudies || 0;
     pendingObservations = info.agent.observations.filter(needsReview).length;

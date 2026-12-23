@@ -1577,3 +1577,94 @@ details.task-fields summary {
   margin-top: 12px;
   justify-content: flex-start;
 }
+.research-outcome,
+.research-task,
+#assistant [data-brief-result] .research-gap {
+  padding: 14px;
+  border: 1px solid var(--edge);
+  background: var(--chosen);
+  border-radius: 12px;
+}
+.research-outcome strong,
+.research-tasks .task-kind {
+  font-size: 13px;
+  font-weight: 620;
+}
+.research-tasks {
+  display: grid;
+  gap: 12px;
+}
+.research-task {
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+}
+.research-task label {
+  display: block;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.research-task textarea {
+  field-sizing: content;
+  min-height: 3em;
+  max-height: 14em;
+}
+.research-task .research-line {
+  justify-content: space-between;
+}
+#assistant .research-form [hidden] {
+  display: none !important;
+}
+.research-line .task-kind {
+  color: var(--ink);
+}
+.research-task .public-search {
+  border-top: 1px solid var(--edge);
+  padding-top: 10px;
+}
+.research-progress {
+  list-style: none;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.research-progress li {
+  display: flex;
+  gap: 10px;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--edge);
+}
+.research-progress small {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+#assistant .agent-coverage-line,
+.research-gap > small {
+  display: block;
+  line-height: 1.6;
+  font-size: 12px;
+  color: var(--muted);
+  margin-block: 5px;
+}
+#assistant .agent-response h4 {
+  font-size: 15px;
+  line-height: 1.6;
+  margin: 22px 0 5px;
+  text-wrap: pretty;
+}
+#assistant .agent-response h4 small {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  font-weight: 450;
+  margin-inline-start: 8px;
+}
+.research-form .research-options .research-depth p {
+  font-size: 13px;
+}
+#assistant [data-brief-result]:empty {
+  display: none;
+}

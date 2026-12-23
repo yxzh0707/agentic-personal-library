@@ -1,3 +1,4 @@
+import { coverageLine, readDraft, researchView, updatePlan, defaults, depths } from './research.js';
 import { diagramText } from './diagrams.js';
 import { $, $$, api, post, icon, esc, button, spin, toast, copy } from './ui.js';
 import { reviewButtons } from './decisions.js';
@@ -32,7 +33,7 @@ function evidenceCard(e, i, open = false) {
   const meta =
     e.kind === 'source'
       ? e.status === 'pending'
-        ? '原文 · 仅研读'
+        ? '原文 · 来源观点'
         : e.status === 'source'
           ? '仅原文'
           : '原文 · 整理已审'
@@ -57,14 +58,14 @@ function evidenceCard(e, i, open = false) {
    ${(overview ? pins.slice(0, 3) : pins).map((p) => cite(p.id, p.part, p.label + ' · ' + p.part, p.revision)).join('')}</details>`;
 }
 function roundView(job, r, i) {
-  return `<details class="agent-round"><summary>第 ${r.step} 轮 · ${esc(r.purpose)}<small>打开 ${r.opened} 页</small></summary>
+  return `<details class="agent-round"><summary>第 ${r.step} 轮 · ${esc(r.purpose)}<small>打开 ${r.opened} 页 · 核对 ${r.leads.filter((l) => l.matched && l.author).length} 份${r.duplicates ? ' · 去重 ' + r.duplicates + ' 份' : ''}</small></summary>
    ${r.queries.map((q) => `<small>${icon('search', 12)} ${esc(q)}</small>`).join('')}
    <p>${esc(r.finding)}</p>${r.gap ? `<p class="agent-gap">待查证 · ${esc(r.gap)}</p>` : ''}
    ${r.leads
      .map(
        (l, n) => `<article class="agent-lead">
       <a href="${esc(l.url)}">${esc(l.label)} ${icon('link', 13)}</a>
-      <small>${esc(l.author || new URL(l.url).hostname)} · ${l.matched && l.author ? '命中原页片段 · 待核对' : l.opened ? '仅作线索 · 未进入回答依据' : '只见搜索结果'}</small>
+      <small>${esc(l.author || new URL(l.url).hostname)} · ${l.matched && l.author ? (l.verified === 'page' ? '原页逐字匹配' : '片段匹配') : l.opened ? '仅作线索 · 未进入回答依据' : '只见搜索结果'}</small>
       <p>${esc(l.contribution)}</p>
       ${l.quote ? `<blockquote>${esc(l.quote)}</blockquote>` : ''}
       ${l.saved ? cite(l.saved, 1, '原文已入库 · ' + l.label) : l.quote && l.author && job.status !== 'running' ? `<button class="quiet" data-candidate="${i}-${n}">${icon('plus', 14)}核对并保存选摘</button>` : ''}
@@ -91,14 +92,25 @@ function message(job, info) {
    ${job.mode !== 'reflect' ? `<div class="agent-question">${esc(job.question)}</div>` : ''}
    <div class="agent-byline">${icon('spark', 15)} ${engine} ${job.scopeLabel ? `<small>${esc(job.scopeLabel)}</small>` : ''}</div>
    ${job.trace?.length ? `<details class="agent-trace"><summary>${busy ? spin() : icon('list', 14)}<span>${busy ? esc(job.trace.at(-1)) : '处理记录 · ' + job.trace.length}</span></summary>${job.trace.map((t) => `<small>${esc(t)}</small>`).join('')}</details>` : ''}
+   ${
+     busy && job.plan?.tasks
+       ? `<ol class="research-progress">${job.plan.tasks
+           .map((t, i) => {
+             const w = job.rounds?.find((r) => r.task === i + 1);
+             return `<li><small>${!t.search ? '库内' : w ? (w.problem ? '未完成' : w.leads.some((l) => l.matched && l.author) ? '已核对' : '缺依据') : '待核对'}</small>${esc(t.question)}</li>`;
+           })
+           .join('')}</ol>`
+       : ''
+   }
    ${busy ? `<div class="agent-busy">${job.trace?.length ? '' : spin()}正在处理，可以继续浏览资料。<button class="quiet" data-stop>停止</button></div>` : ''}
    ${job.error ? `<p class="agent-warn" role="alert">${esc(job.error)}</p>` : ''}
    ${job.canRetry ? `<div class="agent-retry"><button class="secondary" data-resynthesize>${icon('refresh', 15)}仅重新整理已有证据</button><small>沿用本次查证，不再搜索。仍会调用主模型。</small></div>` : ''}
    ${
      result
        ? `<div class="agent-response">
+     ${coverageLine(result.coverage)}
      ${result.warning ? `<small class="agent-warn">${esc(result.warning)}</small>` : ''}
-     ${result.paragraphs.map((p) => `<p>${diagramText(p.text)}${p.refs.map((i) => `<button type="button" class="ref-n" data-ref="${Number(i)}" aria-label="查看依据 ${Number(i)}">${Number(i)}</button>`).join('')}</p>`).join('')}
+     ${result.paragraphs.map((p) => `${p.heading ? `<h4>${esc(p.heading)}${p.status ? `<small>${{ gap: '缺少依据', partial: '依据有限', supported: '有出处' }[p.status] || ''}</small>` : ''}</h4>` : ''}<p>${diagramText(p.text)}${p.refs.map((i) => `<button type="button" class="ref-n" data-ref="${Number(i)}" aria-label="查看依据 ${Number(i)}">${Number(i)}</button>`).join('')}</p>`).join('')}
      ${result.sources.map((d) => cite(d.id, 0, d.title + ' · ' + (d.path ? d.path + (d.latestSaved ? ' · 本库最近保存 · ' : ' · 历史快照 · ') + new Date(d.captured).toLocaleString('zh-CN') : d.parts + ' 段'), d.revision)).join('')}
      ${result.next && result.tool === 'list_sources' ? `<button class="quiet" data-next-sources="${result.next}" data-query="${esc(job.query || '')}">查看下一批原文 ${icon('next', 14)}</button>` : ''}
      ${job.rawAvailable && result.tool === 'find_sources' && !result.evidence.length ? '<button class="secondary" data-use-raw>切换到全部原文</button>' : ''}
@@ -108,6 +120,7 @@ function message(job, info) {
        ${result.evidence.map((e, i) => (!used.size || used.has(i + 1) ? evidenceCard(e, i, !online && i === 0) : '')).join('')}</details>`
          : ''
      }
+     ${job.mode === 'research' && job.plan?.tasks && !job.rounds?.length ? `<div class="agent-next"><button type="button" class="quiet" data-compose-topic>用原文整理专题草稿</button></div>` : ''}
      ${result.action !== 'none' ? `<button class="secondary" data-assist-next="${result.action}">${esc(actions[result.action])} ${icon('next', 14)}</button>` : ''}
      ${job.canSave ? `<button class="primary" data-save-proposal>保存为待审稿</button>` : ''}
      ${job.saved ? `<p class="agent-status">已保存待审稿，尚未批准。</p>` : ''}
@@ -199,7 +212,7 @@ export function installAssistant(host) {
 
   let info,
     tab = 'ask',
-    scope = {},
+    scope = { raw: true },
     mode = 'ask',
     active = null,
     pending = false,
@@ -228,14 +241,14 @@ export function installAssistant(host) {
     s.project
       ? '项目 · ' + s.project
       : s.raw
-        ? '全部原文'
+        ? '全部原文与已审知识'
         : s.topic
           ? context.topicLabel(s.topic)
           : s.document
             ? context?.documentLabel(s.document) ||
               context?.docs.find((d) => d.id === s.document)?.label ||
               '单篇研读'
-            : '已审知识';
+            : '仅已审';
   const busy = () => !!active || pending;
   const prior = () =>
     threads().findLast((t) => t.id && t.status === 'done' && ['ask', 'research'].includes(t.mode));
@@ -244,17 +257,7 @@ export function installAssistant(host) {
     if (prompt) compose = prompt.value;
     const form = $('#research-form', win);
     if (form) {
-      const data = new FormData(form);
-      researchDraft = {
-        goal: researchDraft?.goal || '',
-        ...Object.fromEntries(data),
-        channels: data.getAll('channels'),
-        editing: true,
-        advanced: !!$('.research-options', form)?.open,
-        ready: !!researchDraft?.ready,
-        outline: researchDraft?.outline,
-        previousTopic: researchDraft?.previousTopic,
-      };
+      researchDraft = readDraft(form, researchDraft);
     }
   }
   // Unsent text stays in memory with its own scope. Browsing another item
@@ -343,9 +346,9 @@ export function installAssistant(host) {
       if (next === 'ask' && tab === 'daily') tab = 'ask';
       if (!resume) {
         tab = next;
-        if (next !== 'daily') switchScope(explicit || nearby() || {});
+        if (next !== 'daily') switchScope(explicit || nearby() || { raw: true });
       }
-      if (scope.document && !context.docs.some((d) => d.id === scope.document)) switchScope({});
+      if (scope.document && !context.docs.some((d) => d.id === scope.document)) switchScope({ raw: true });
     } else {
       tab = next === 'daily' ? 'daily' : researchMode(active) ? 'research' : 'ask';
     }
@@ -388,7 +391,7 @@ export function installAssistant(host) {
   let choicesFor;
   function options() {
     choicesFor = context;
-    const values = [{}, { raw: true }];
+    const values = [{ raw: true }, {}];
     if (context.doc) values.push({ document: context.doc.id });
     for (const key of new Set([...sessions.keys(), ...drafts.keys()])) {
       const old = JSON.parse(key);
@@ -441,13 +444,14 @@ export function installAssistant(host) {
             : scope.project
               ? '核对项目记录'
               : scope.raw
-                ? '查阅全部原文'
+                ? '想了解什么？'
                 : info.online
                   ? '想了解什么？'
                   : '查找库内资料';
     const count = scope.topic
-      ? context.docs.filter((d) =>
-          d.topics.some((t) => t === scope.topic || t.startsWith(scope.topic + '/')),
+      ? context.docs.filter(
+          (d) =>
+            !d.superseded && d.topics.some((t) => t === scope.topic || t.startsWith(scope.topic + '/')),
         ).length
       : 0;
     const pendingDoc =
@@ -455,12 +459,12 @@ export function installAssistant(host) {
     return `<section class="agent-intro">
       <div class="agent-emblem" aria-hidden="true">${icon('spark', 25)}</div>
       <h3>${esc(title)}</h3>
-      <p>${formal && unfiled && context.docs.length === unfiled ? '当前范围只查已审资料。先选择原文、项目或主题，就可以查阅尚未审核的内容。' : scope.project ? '按保存时间查看项目快照。最新进度请回原项目核对。' : scope.topic ? `在这个主题的 ${count} 份原文中查找依据。点开引用可对照原文。` : selected || scope.raw ? '点开引用即可对照原文。待审内容仅供研读。' : '正式问答使用已审内容。也可以选择项目、主题或单篇原文。'}</p>
+      <p>${formal && unfiled && context.docs.length === unfiled ? '当前筛选只查已审内容。切回全部原文，即可直接阅读、对照和总结。' : scope.project ? '按保存时间查看项目快照。最新进度请回原项目核对。' : scope.topic ? `在这个主题的 ${count} 份原文中查找依据。点开引用可对照原文。` : scope.raw ? `可直接查阅 ${context.docs.length} 份普通原文。知识和经验只引用已采纳的版本。` : selected ? '可直接总结原文，点开引用可核对出处。' : '只查已审来源、知识和经验。'}</p>
       ${
         formal && unfiled
           ? `<div class="agent-coverage">
-        <strong>正式来源 ${context.docs.length - unfiled} 份</strong>
-        <span>${unfiled} 份未审原文可供研读</span>
+        <strong>已核对来源 ${context.docs.length - unfiled} 份</strong>
+        <span>${unfiled} 份其他原文可直接查阅</span>
         <button type="button" class="secondary" data-use-raw>${icon('library', 15)}切换到全部原文</button></div>`
           : ''
       }
@@ -473,78 +477,15 @@ export function installAssistant(host) {
         <button data-assist-next="request">${icon('tray', 16)}登记采集</button>
       </div></section>`;
   }
-  const depths = [
-    ['快速查证', '核对一个重点问题，寻找可能的反例。'],
-    ['了解案例', '先梳理全貌，再用实际案例检查适用边界。'],
-    ['系统学习', '先建立全貌，再追到真实案例，最后检查反例和适用边界。'],
-    ['交叉验证', '完成全貌、案例和反例查证后，最多再用一轮独立来源补证。'],
-    ['深入追查', '完成全貌、案例和反例查证后，最多再用两轮追查关键缺口。'],
-  ];
-  const defaults = () => ({ topic: '', channels: ['official', 'github', 'social', 'video'], rounds: 3 });
   function researchForm() {
-    const r = researchDraft || defaults();
-    const ready = !!r.ready;
-    const suggested = r.outline?.topic || r.previousTopic || '';
-    const [depth, purpose] = depths[r.rounds - 1];
-    const previous = threads().findLast((t) => t.mode === 'research');
-    const gap = r.outline?.paragraphs[0];
-    if (!info.online)
-      return `<form id="research-form" class="research-form">
-      <h3>你想学会什么？</h3>
-      <p>当前为离线模式。先把学习目标登记为采集任务，稍后由 Agent 接手。</p>
-      <label>学习目标<textarea aria-label="学习目标" name="goal" required rows="4" maxlength="2600">${esc(r.goal || '')}</textarea></label>
-      <button class="primary" type="submit">${icon('tray', 16)}准备采集要求</button>
-    </form>`;
-    return `<form id="research-form" class="research-form">
-      ${
-        ready
-          ? `<div class="research-line"><h3>确认调研计划</h3>
-        <button type="button" class="quiet" data-edit-goal>修改目标</button></div>
-        <p class="research-goal">${esc(r.goal)}</p>
-        ${
-          gap
-            ? `<aside class="research-gap"><strong>还需要查什么</strong><p>${esc(gap.text)}</p>
-          ${gap.refs.map((i) => evidenceCard(r.outline.evidence[i - 1], i - 1)).join('')}</aside>`
-            : ''
-        }
-        <label>公开检索题 <small>可修改</small>
-          <textarea aria-label="公开检索题" name="publicQuery" required rows="3" maxlength="600">${esc(r.publicQuery || '')}</textarea>
-        </label>
-        <div class="research-route">${icon('folder', 16)}<span>保存选摘时归入 <strong data-route>${esc(r.topic?.trim() || suggested || '自动归类')}</strong></span></div>`
-          : `<h3>${previous ? '接下来想查清什么？' : '你想学会什么？'}</h3>
-        <p>助手会参考已有资料，自动归类并拟好检索题。</p>
-        <label>学习目标<textarea aria-label="学习目标" name="goal" required rows="4" maxlength="2600">${esc(r.goal || '')}</textarea></label>`
-      }
-      <div class="research-depth">
-        <div class="research-line"><strong data-depth>${esc(depth)} · 最多 ${Number(r.rounds)} 轮</strong>
-          <span>${icon('book', 14)} 参考 · ${esc(label(scope))}</span></div>
-        <p data-purpose>${esc(purpose)}</p>
-        <small>每轮可查多个来源，最多保留 3 条线索。额外轮次只追查证据缺口。</small>
-      </div>
-      <details class="research-options" ${r.advanced ? 'open' : ''}>
-        <summary>调研设置<span>深度、取材范围与归类</span></summary>
-        <div>
-          <label class="research-line">调研深度<select aria-label="调研深度" name="rounds">${depths.map(([title], i) => `<option value="${i + 1}" ${Number(r.rounds) === i + 1 ? 'selected' : ''}>${title} · 最多 ${i + 1} 轮</option>`).join('')}</select></label>
-          <div class="research-line">库内参考${options()}</div>
-          <small>${scopeKey(scope) === '{}' ? '默认只参考已审知识。' : '当前范围可能含未审原文，仅供研读。'}调整范围会重新拟题。</small>
-          <fieldset><legend>查证渠道</legend><div class="channel-grid">${Object.entries(info.channels)
-            .map(
-              ([k, v]) =>
-                `<label><input name="channels" type="checkbox" value="${k}" ${r.channels.includes(k) ? 'checked' : ''}>${esc(v)}</label>`,
-            )
-            .join('')}</div></fieldset>
-          <label class="research-project"><input type="checkbox" name="project" ${r.project ? 'checked' : ''}>对照本项目的设计说明</label>
-          <label>指定归类 <small>可选，留空自动归类</small><input name="topic" maxlength="180" value="${esc(r.topic || '')}" autocomplete="off"></label>
-        </div>
-      </details>
-      ${r.error ? `<p class="agent-warn" role="alert">${esc(r.error)}</p>` : ''}
-      <small>${
-        ready
-          ? '请移除私人信息。公开搜索只使用上面的检索题和后续公开发现。'
-          : '拟题会把目标和必要片段交给 Codex。确认检索题后才会公开搜索。'
-      }</small>
-      <button class="primary" type="submit" ${!ready ? 'data-outline' : ''}>${ready ? icon('magnify', 16) + '确认并开始调研' : icon('spark', 16) + '生成调研计划'}</button>
-    </form>`;
+    return researchView(researchDraft || defaults(), {
+      info,
+      scopeName: label(scope),
+      scopeOptions: options(),
+      formal: scopeKey(scope) === '{}',
+      previous: threads().some((t) => t.mode === 'research'),
+      evidenceCard,
+    });
   }
   function daily() {
     const r = info.reflection;
@@ -634,12 +575,13 @@ export function installAssistant(host) {
             `<button aria-pressed="${tab === k}" data-agent-tab="${k}">${k === 'ask' && !info.online ? '本机查找' : l}</button>`,
         )
         .join('')}</nav></div>
-      ${tab === 'daily' || edit ? '' : `<div class="agent-range">${options()}<span>${scopeKey(scope) === '{}' ? '仅已审' : '含未审原文'}</span>${tab === 'ask' ? `<button type="button" class="task-start" data-project-tools ${busy() || context.restricted ? 'disabled' : ''}>${icon('folder', 15)}项目工具</button>` : ''}</div>`}
+      ${tab === 'daily' || edit ? '' : `<div class="agent-range">${options()}<span>${scopeKey(scope) === '{}' ? '已筛选' : '结论仅用已审'}</span>${tab === 'ask' ? `<button type="button" class="task-start" data-project-tools ${busy() || context.restricted ? 'disabled' : ''}>${icon('folder', 15)}项目工具</button>` : ''}</div>`}
       ${tab === 'ask' ? '<button class="agent-current" type="button" data-current-scope hidden></button>' : ''}
       <div class="agent-body">${tab === 'daily' ? daily() : edit ? researchForm() : rows.length ? rows.map((j) => message(j, info)).join('') : tab === 'ask' ? (bridge ? '' : intro()) : '<p class="agent-none">助手正在处理另一项任务。</p>'}${bridge}</div>
       <div id="agent-notice" role="status" hidden></div>
       ${tab === 'ask' ? chatForm() : tab === 'research' && !edit && !busy() ? `<footer class="agent-follow"><button class="secondary" data-repeat>补充调研</button><button class="primary" data-discuss>讨论这次发现</button></footer>` : ''}`;
     follow();
+    updatePlan($('#research-form', win));
     const body = $('.agent-body', win);
     const latest = scroll && !edit && $('.agent-turn:last-of-type', body);
     // Never scroll the document or adjacent reading pane to reveal an answer.
@@ -674,7 +616,7 @@ export function installAssistant(host) {
         : count
           ? '找到 ' + count + ' 条。' + (result.next ? '可继续翻阅或按标题、作者筛选。' : '')
           : name === 'find_sources' && !result.info.reviewOnly && !result.info.total
-            ? '正式来源为空。你可以选择研读原件，已审判断和经验可用各自的工具查找。'
+            ? '没有符合已审筛选的来源，可切回全部原文。'
             : '这个范围里没有匹配项。';
       rows.push({
         scopeLabel: label(scope),
@@ -711,7 +653,12 @@ export function installAssistant(host) {
     const selection = kind === 'reflect' ? extra.scope || {} : scope;
     const prev =
       kind === 'research'
-        ? rows.findLast((t) => t.mode === 'research' && t.plan?.topic === extra.plan?.topic)
+        ? rows.findLast(
+            (t) =>
+              t.mode === 'research' &&
+              t.plan?.topic === extra.plan?.topic &&
+              (!extra.plan.tasks || t.id === researchDraft?.following),
+          )
         : prior();
     if (isDaily) dailyRunning = true;
     else pending = true;
@@ -762,6 +709,8 @@ export function installAssistant(host) {
           ready: job.status === 'done',
           error: job.error,
           outline: job.result,
+          outlineId: job.id,
+          tasks: job.result?.tasks?.map((t) => ({ ...t, publicText: t.search, enabled: !!t.search })),
           publicQuery: job.result?.instruction || '',
         };
       }
@@ -793,7 +742,11 @@ export function installAssistant(host) {
     if (!researchDraft) return;
     researchDraft.ready = false;
     delete researchDraft.outline;
+    delete researchDraft.outlineId;
+    delete researchDraft.tasks;
+    delete researchDraft.parallel;
     delete researchDraft.previousTopic;
+    delete researchDraft.following;
     delete researchDraft.publicQuery;
     delete researchDraft.error;
   }
@@ -859,7 +812,7 @@ export function installAssistant(host) {
       <h3>在其他 Agent 中继续</h3>
       <p>将下面的任务粘贴到能访问本机项目的 Agent 对话中。仅包含查阅步骤、范围${question ? '和当前问题' : ''}，不附原文和对话历史。</p>
       <div class="agent-task-scope">${esc(label(scope))} · ${total} 份来源</div>
-      ${!total && scopeKey(scope) === '{}' && context.docs.length ? '<p>当前没有正式来源。要讨论未审原文，请先选择研读范围。</p><button type="button" class="secondary" data-use-raw>切换到全部原文</button>' : ''}
+      ${!total && scopeKey(scope) === '{}' && context.docs.length ? '<p>当前没有已审来源，可切回全部原文直接提问。</p><button type="button" class="secondary" data-use-raw>切换到全部原文</button>' : ''}
       <pre tabindex="0">${esc(prompt)}</pre>
       <button class="primary" type="button" data-copy-transfer>${icon('copy', 15)} 复制${question ? '任务' : '接入说明'}</button>
       <details><summary>怎样直接在这里问答？</summary><p>${help} 使用内置问答会把必要片段发给模型服务。</p></details>`;
@@ -1029,6 +982,66 @@ export function installAssistant(host) {
       return;
     }
     if (ds.now !== undefined) return start('reflect', '处理未观察的新增资料', { includeToday: true });
+    if (ds.brief !== undefined) {
+      const form = b.closest('form');
+      const goal = form.elements.goal.value.trim();
+      if (!goal) return form.elements.goal.reportValidity();
+      const slot = $('[data-brief-result]', form);
+      const key = scopeKey(scope);
+      slot.innerHTML = spin();
+      b.disabled = true;
+      try {
+        const packet = await agent({ op: 'brief', question: goal, scope });
+        if (!slot.isConnected || scopeKey(scope) !== key || form.elements.goal.value.trim() !== goal)
+          return;
+        const groups = [
+          ['原文', packet.originals],
+          ['已审知识', packet.knowledge],
+          ['已审经验', packet.experience],
+        ];
+        let i = 0;
+        slot.innerHTML = `<div class="research-gap"><strong>库内依据</strong>
+          ${coverageLine(packet.coverage)}
+          ${groups.map(([label, rows]) => (rows.length ? `<div><small>${label} · ${rows.length}</small>${rows.map((e) => evidenceCard(e, i++)).join('')}</div>` : '')).join('')}
+          <button type="button" class="quiet" data-copy-brief>${icon('copy', 14)}复制给外部 Agent 的任务</button>
+          <small>仅复制问题、限定范围和只读查询指令，不附原文。</small></div>`;
+      } catch (e) {
+        slot.textContent = e.message;
+      } finally {
+        b.disabled = false;
+      }
+      return;
+    }
+    if (ds.copyBrief !== undefined) {
+      const goal = b.closest('form').elements.goal.value.trim();
+      return copy(
+        [
+          '请在 Personal Library 使用只读工具 research_brief，参数如下。',
+          JSON.stringify({ name: 'research_brief', scope, goal }),
+          '先按目标拆解问题。核对库内原文、已审判断与经验，说明缺口和验收方式。提出脱敏的公开问题，等我确认后再查。新归纳仅供讨论。',
+        ].join('\n'),
+      );
+    }
+    if (ds.addTask !== undefined || ds.removeTask !== undefined) {
+      capture();
+      const tasks = researchDraft.tasks;
+      if (ds.addTask !== undefined && tasks?.length < 5) {
+        tasks.push({
+          question: '',
+          check: '',
+          role: 'verify',
+          search: '',
+          enabled: false,
+          independent: false,
+          refs: [],
+        });
+      } else if (ds.removeTask !== undefined && tasks?.length > 1) tasks.splice(Number(ds.removeTask), 1);
+      researchDraft.parallel = false;
+      render();
+      if (ds.addTask !== undefined)
+        $('[data-research-task]:last-child [data-task-field=question]', win)?.focus();
+      return;
+    }
     if (ds.editGoal !== undefined) {
       capture();
       resetPlan();
@@ -1037,7 +1050,18 @@ export function installAssistant(host) {
     if (ds.listRaw !== undefined) return local('', 'list_sources', undefined, true);
     if (ds.repeat !== undefined) {
       const j = job || threads().findLast((t) => t.mode === 'research');
-      if (j?.plan)
+      if (j?.plan?.tasks) {
+        const next = j.result?.instruction || j.rounds?.findLast((r) => r.gap)?.gap || '';
+        researchDraft = {
+          ...defaults(),
+          following: j.id,
+          channels: j.plan.channels,
+          rounds: j.plan.rounds,
+          previousTopic: j.plan.topic,
+          onlyLocal: !j.plan.publicQuery,
+          goal: next ? (j.question + '\n继续查证 ' + next).slice(0, 2600) : j.question,
+        };
+      } else if (j?.plan)
         researchDraft = {
           ...j.plan,
           topic: '',
@@ -1170,6 +1194,14 @@ export function installAssistant(host) {
   win.addEventListener('input', (e) => {
     const field = e.target;
     if (field.form?.id !== 'research-form') return;
+    if (field.name === 'goal' && $('[data-brief-result]', win))
+      $('[data-brief-result]', win).replaceChildren();
+    if (field.dataset.taskField === 'question' || field.dataset.taskField === 'check') {
+      const row = field.closest('[data-research-task]');
+      row.dataset.independent = 'false';
+      $('[data-task-match]', row).textContent = '已修改 · 将重新检索';
+    }
+    updatePlan(field.form);
     if (field.name === 'topic' && $('[data-route]', win))
       $('[data-route]', win).textContent =
         field.value.trim() || researchDraft?.outline?.topic || researchDraft?.previousTopic || '自动归类';
@@ -1220,20 +1252,36 @@ export function installAssistant(host) {
         capture();
         return host.collect(goal, '');
       }
-      if (!r.channels.length) {
+      if (!r.ready)
+        return start('outline', goal, { limit: Number(r.rounds) }).catch((err) => notice(err.message));
+      const tasks = r.tasks?.map((t) => ({
+        question: t.question,
+        check: t.check,
+        role: t.role,
+        independent: t.independent,
+        search: !r.onlyLocal && t.enabled ? t.search.trim() : '',
+      }));
+      if (!tasks && !r.publicQuery?.trim()) return notice('请核对公开检索题。');
+      if ((!tasks || tasks.some((t) => t.search)) && !r.channels.length) {
         $('.research-options', win).open = true;
         return notice('请至少选择一种公开渠道。');
       }
-      if (!r.ready) return start('outline', goal).catch((err) => notice(err.message));
-      if (!r.publicQuery.trim()) return notice('请核对公开检索题。');
+      if (tasks && tasks.filter((t) => t.search).length > Number(r.rounds)) {
+        $('.research-options', win).open = true;
+        return notice('公开问题超出上限，请减少联网问题或调整查证上限。');
+      }
       const plan = {
         topic: r.topic.trim() || r.outline?.topic || r.previousTopic || '',
-        publicQuery: r.publicQuery.trim(),
+        ...(tasks
+          ? { tasks, parallel: !r.onlyLocal && !!r.parallel }
+          : { publicQuery: r.publicQuery.trim() }),
         channels: r.channels,
         rounds: Number(r.rounds),
         project: !!r.project,
       };
-      start('research', goal, { plan }).catch((err) => notice(err.message));
+      start('research', goal, { plan, ...(tasks ? { outlineId: r.outlineId } : {}) }).catch((err) =>
+        notice(err.message),
+      );
     }
   });
   document.addEventListener('click', (e) => {

@@ -83,9 +83,9 @@ const usage = [
   '  ./library show ID | read ID [--part 开始编号] [--limit 段数] | outline ID | history ID',
   '  ./library original ID [--asset 编号] > 副本      导出原件或附件',
   '  ./library propose ID --token 版本 < 提案.json',
-  '  ./library search 问题 [--lexical|--literal] [--topic 路径] [--role user] [--claim 决策] [--tag 标签] [--id ID] [--limit 数量] [--budget 字符数]',
+  '  ./library search 问题 [--approved] [--lexical|--literal] [--topic 路径] [--role user] [--claim 决策] [--tag 标签] [--id ID] [--limit 数量] [--budget 字符数]',
   '  ./library search 问题 --layer source|experience|both    按层查看已收录资料与经验',
-  '  ./library grep 原文             直接查已收录原文，不加载向量模型。可用相同的范围筛选',
+  '  ./library grep 原文 [--approved]  直接查普通原件，不加载向量模型。search 与 grep 都可用 --approved 限定已审来源',
   '  默认混合检索，--lexical 只用全文和字面匹配，--literal 等同 grep',
   '  ./library embed                         增量索引普通资料的短描述、主题与已审经验',
   '  ./library embed --passages              另行索引正式来源的原段',
@@ -189,6 +189,7 @@ async function run(db: DatabaseSync) {
     read: ['part', 'limit'],
     outline: ['part', 'limit'],
     search: [
+      'approved',
       'topic',
       'role',
       'claim',
@@ -201,7 +202,7 @@ async function run(db: DatabaseSync) {
       'id',
       'layer',
     ],
-    grep: ['topic', 'role', 'claim', 'tag', 'limit', 'budget', 'id'],
+    grep: ['topic', 'role', 'claim', 'tag', 'limit', 'budget', 'id', 'approved'],
     principles: ['scope'],
     review: args[0] === 'stance' ? ['scope'] : [],
   };
@@ -309,14 +310,24 @@ async function run(db: DatabaseSync) {
       const raw = unlisted.filter((r) => r.reviewState === 'raw').length;
       const pendingReview = unlisted.length - raw;
       return show(
-        { ...counts, raw, pendingReview, home: home(), vectors, navigation: navigationStatus(db) },
+        {
+          ...counts,
+          originals: unlisted.length + Number(counts.published),
+          raw,
+          pendingReview,
+          home: home(),
+          vectors,
+          navigation: navigationStatus(db),
+        },
         '资料库  ' +
           home() +
           '\n原文已入库（无整理稿） ' +
           raw +
           '   单篇整理待审 ' +
           pendingReview +
-          '   已纳入正式检索 ' +
+          '   可查原文 ' +
+          (unlisted.length + Number(counts.published)) +
+          '   已核对来源 ' +
           counts.published +
           '   原段向量 ' +
           vectors +
@@ -714,6 +725,7 @@ async function run(db: DatabaseSync) {
       ensure((v.topic?.length ?? 0) <= 1, '单次可指定一个主题及其所有子主题');
       const filters = {
         directory: home(),
+        originals: !v.approved,
         topic: v.topic?.[0],
         role: v.role,
         claim: v.claim,

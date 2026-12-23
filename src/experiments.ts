@@ -359,7 +359,6 @@ function graph(db: DatabaseSync, state: Journal) {
     const warnings: string[] = [];
     if (!pinned.length) warnings.push('尚无可核对的库内原件。');
     if (pinned.length < evidence.length) warnings.push('外部证据仅保留位置和指纹，内容未核对。');
-    if (pinned.some((e) => e.status === 'pending')) warnings.push('所引原件尚未纳入正式检索。');
     if (pinned.some((e) => unavailable(e.status))) warnings.push('所引原件已撤回、被拒绝或不可用。');
     if (independentEvidence < evidence.length) warnings.push('同一份材料的不同位置只计一份证据。');
     if (conflicts.length) warnings.push('出现反证，需核对 ' + titles(conflicts) + '。');
@@ -372,7 +371,7 @@ function graph(db: DatabaseSync, state: Journal) {
       !!r.result &&
       ['completed', 'failed', 'inconclusive'].includes(r.status) &&
       !!pinned.length &&
-      pinned.every((e) => e.status === 'approved' || e.status === 'source') &&
+      pinned.every((e) => ['pending', 'approved', 'source'].includes(e.status)) &&
       !upstreamBlocked;
     const effective = review === 'approved' && eligible && history.at(-1)?.stamp === stamp;
     if (review === 'approved' && !effective)

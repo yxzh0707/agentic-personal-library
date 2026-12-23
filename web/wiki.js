@@ -108,7 +108,7 @@ function renderReferences(items, refs) {
   const sourceRows = items
     .map((d) => {
       const refsForDoc = refs.filter((q) => q.id === d.id);
-      const status = d.status === 'pending' ? '待审阅' : '已收录';
+      const status = d.status === 'pending' ? '原文可查' : '已核对';
       return `<div class="wiki-source">
       <a class="relative" data-source href="${original(d.path, d)}" title="${esc(d.title)}">${thumbnail(d)}<span>
       <strong>${esc(d.label)}</strong><small>${esc(author(d))} · ${day(d.published) || '日期未注明'} · ${status}</small></span>${icon('jump', 15)}</a>

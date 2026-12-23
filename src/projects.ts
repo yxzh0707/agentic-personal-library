@@ -87,13 +87,13 @@ export function snapshotOrder(db: DatabaseSync, project: string) {
 // are usable. A comparison can mention the present and still need old rows.
 const present =
   /(?:最新(?:一?版(?:本)?)?|最近保存|最近入库|当前(?:版本)?|现行(?:版)?|目前|(?<![出发体表展实])现在)(?:的)?|\b(?:latest|newest|current)(?:\s+version)?\b/iu;
-export function latestRequested(question: string) {
-  return (
-    present.test(question) &&
-    !/对比|比较|变化|变更|沿革|历史|之前|以前|此前|过往|原先|上一?版|[旧老][稿版]|差异|区别|演变|\b(?:diff|compar\w*|previous|history|changed|older|old version)\b/iu.test(
-      question,
-    )
+export function historyRequested(question: string) {
+  return /对比|比较|变化|变更|沿革|历史|之前|以前|此前|过往|原先|上一?版|[旧老][稿版]|差异|区别|演变|\b(?:diff|compar\w*|previous|history|changed|older|old version)\b/iu.test(
+    question,
   );
+}
+export function latestRequested(question: string) {
+  return present.test(question) && !historyRequested(question);
 }
 
 export function currentKeyword(question: string) {

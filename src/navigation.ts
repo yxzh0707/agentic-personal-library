@@ -19,7 +19,7 @@ function description(key: string, identity: unknown, title: string, body: string
 }
 
 function documentCard(d: Card): Description {
-  const raw = d.status === 'source' || d.reviewState === 'raw' || d.parked || !d.summary;
+  const raw = d.status !== 'approved' || d.parked || !d.summary;
   const base = description('d:' + d.id, [3, d.revision, d.status, d.parked], d.title, raw ? '' : d.summary);
   // Only compute a local extractive outline when the immutable source or
   // version changes. Neither personal notes nor rejected commentary is used.

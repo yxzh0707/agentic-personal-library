@@ -372,7 +372,7 @@ function proofPanel(r, sources) {
 function auditPanel(r) {
   return `<section class="exp-section exp-review"><header><h3>本人审核 ${reviewTag(r)}</h3>${reviewButtons(r, 'experiment')}</header>
     <p class="exp-muted">${r.effective ? '本版研究判断已由本人复核。' : '本版仅供核对，不能作为当前有效判断。'}
-    ${!r.actions.includes('approve') && r.review === 'pending' ? '复核前需有结果、判断和可核对的正式来源。' : ''}
+    ${!r.actions.includes('approve') && r.review === 'pending' ? '复核前需有结果、判断和可核对的原件。' : ''}
     复核实验不授权 Agent 使用策略，策略须在策略库单独审核。
     <a href="#strategies/${encodeURIComponent(r.project)}?evidence=${encodeURIComponent(r.id)}">查看关联策略</a></p>
     ${

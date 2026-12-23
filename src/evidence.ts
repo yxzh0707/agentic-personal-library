@@ -32,7 +32,7 @@ const cap = 8;
 const budget = 5200;
 
 export function overviewRequested(question: string) {
-  return /学习路径|学习顺序|从哪(?:里)?开始读|综述|梳理全貌|整体介绍|概览|有哪些资料|(?:概括|总结|梳理)(?:一下)?(?:这些|本|该|此|这个|现有|当前|所有|这里|库里|已有|所选)|\boverview\b|\blearning path\b/iu.test(
+  return /学习路径|学习顺序|从哪(?:里)?开始读|综述|全貌|整体介绍|概览|有哪些资料|概括|总结|梳理|归纳|\boverview\b|\bsummari[zs]e\b|\blearning path\b/iu.test(
     question,
   );
 }
@@ -120,8 +120,8 @@ export function studyOverview(query: string, path: string, selected?: string, he
 
 type Hit = { id: string; part: number };
 type Read = (doc: Card, part: number, count: number) => Evidence[];
-// Pending records have no FTS index. Reuse one statement for each selected
-// record and retain only its best hits. Never index a draft summary.
+// Scope first, then keep only the best passages of each selected original.
+// Older read-only vaults may lack an FTS index for these records.
 function scan(db: DatabaseSync, docs: Card[], query: string, single: boolean) {
   const q = key(query);
   const code = codeFilter(q);
@@ -188,7 +188,7 @@ export function passages(
   const byId = new Map(pool.map((d) => [d.id, d]));
   // A scoped learning path can navigate by chapter without sending the
   // draft's wording to a model or taking a lead paragraph from every source.
-  const guided = !code && readingOrder.length && !targets.length && overviewRequested(query);
+  const guided = !code && readingOrder.length && (!targets.length || single) && overviewRequested(query);
   const hits = guided
     ? readingOrder
     : approved && !code
@@ -198,10 +198,11 @@ export function passages(
   // Give each named work one position before spending budget on neighbours.
   const leads = targets.slice(0, cap).map((d) => hits.find((h) => h.id === d.id) ?? { id: d.id, part: 1 });
   const rows: Evidence[] = [];
-  let left = budget;
+  const limit = guided ? 24 : cap;
+  let left = guided ? 7800 : budget;
   function add({ id, part }: Hit) {
     const d = byId.get(id);
-    if (!d || rows.length >= cap || rows.some((e) => e.id === id && e.part === part)) return;
+    if (!d || rows.length >= limit || rows.some((e) => e.id === id && e.part === part)) return;
     const [e] = read(d, part, 1);
     if (!e || e.text.length > left) return;
     rows.push(e);
@@ -228,7 +229,7 @@ export function passages(
     }
   }
   for (const hit of hits) {
-    if (rows.length >= cap) break;
+    if (rows.length >= limit) break;
     add(hit);
   }
   return rows;

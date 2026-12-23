@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { ensure } from './parse.ts';
 import { proposalSchema, studySchema, string, integer, array, object as record } from './codex.ts';
 import { tools } from './agent-tools.ts';
+import { roles } from './research.ts';
 
 export const operations = [
   'none',
@@ -21,7 +22,46 @@ export const operations = [
 ] as const;
 export const answerLimits = { calls: 3, paragraphs: 24, chars: 2150 } as const;
 export const schemas = {
-  outline: record({ gap: string, publicQuery: string, topic: string, refs: array(integer) }),
+  outline: record({
+    gap: string,
+    publicQuery: string,
+    topic: string,
+    refs: array(integer),
+    outcome: string,
+    tasks: {
+      ...array(
+        record({
+          role: { type: 'string', enum: Object.keys(roles) },
+          question: string,
+          check: string,
+          search: string,
+          independent: { type: 'boolean' },
+          refs: array(integer),
+        }),
+      ),
+      minItems: 1,
+      maxItems: 5,
+    },
+  }),
+  report: record({
+    overview: record({ text: string, refs: array(integer) }),
+    findings: {
+      ...array(
+        record({
+          task: integer,
+          text: string,
+          refs: array(integer),
+          status: { type: 'string', enum: ['supported', 'partial', 'gap'] },
+        }),
+      ),
+      minItems: 1,
+      maxItems: 5,
+    },
+    application: record({ text: string, refs: array(integer) }),
+    boundary: record({ text: string, refs: array(integer) }),
+    exercise: string,
+    next: string,
+  }),
   answer: record({
     paragraphs: {
       ...array(record({ text: { ...string, maxLength: answerLimits.chars }, refs: array(integer) })),
@@ -66,7 +106,7 @@ export const schemas = {
   organize: proposalSchema,
 };
 export type Step = keyof typeof schemas;
-export type Visit = { url: string; title: string; opened: boolean; snippet: string };
+export type Visit = { url: string; title: string; opened: boolean; snippet: string; verified?: 'page' };
 export type ModelResult = { data: unknown; visits: Visit[]; queries: string[] };
 export type Generate = (
   step: Step,

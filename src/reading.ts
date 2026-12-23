@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { codeFilter } from './knowledge.ts';
 import { localData } from './local.ts';
-import { projectRows } from './projects.ts';
+import { projectRows, projectState, type Head } from './projects.ts';
 import { readingMeta, readingCopy } from './reading-copy.ts';
 import { preview, previews, viewParts } from './storage.ts';
 import type { Part } from './parse.ts';
@@ -115,6 +115,16 @@ function cardData(p: ReturnType<typeof preview>, names: Labels, reading: ReturnT
   };
 }
 export function catalogue(db: DatabaseSync, labels: Labels) {
+  const heads = new Map<string, Map<string, Head>>();
+  function binding(project: string, path: string, id: string) {
+    if (!heads.has(project)) heads.set(project, projectState(db, project).heads);
+    const head = heads.get(project)!.get(path);
+    return {
+      linked: { project, path },
+      projectVersion: head?.seq,
+      ...(head?.id !== id ? { superseded: true as const } : {}),
+    };
+  }
   const list = db
     .prepare(
       `SELECT id,p.project,p.path FROM items LEFT JOIN (${projectRows}) p ON p.item=id WHERE ${live} ORDER BY created DESC,id`,
@@ -133,7 +143,7 @@ export function catalogue(db: DatabaseSync, labels: Labels) {
   return list
     .map((r) => ({
       ...cardData(load(String(r.id)), labels, copies.get(String(r.id))),
-      ...(r.project ? { linked: { project: String(r.project), path: String(r.path) } } : {}),
+      ...(r.project ? binding(String(r.project), String(r.path), String(r.id)) : {}),
     }))
     .sort((a, b) => b.published.localeCompare(a.published));
 }

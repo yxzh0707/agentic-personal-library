@@ -24,6 +24,7 @@
 !/scripts/local.sb
 !/scripts/model.json
 !/scripts/requirements.txt
+!/scripts/verify-quote.ts
 !/scripts/workbench.ts
 !/src/agent-actions.ts
 !/src/agent-input.ts
@@ -79,6 +80,7 @@
 !/test/agent-actions.test.ts
 !/test/diagrams.test.ts
 !/test/framework.test.ts
+!/test/research.test.ts
 !/test/text-fixtures.ts
 !/tsconfig.json
 !/web/app.js
@@ -112,6 +114,7 @@
 !/web/project.js
 !/web/prose.js
 !/web/reader.js
+!/web/research.js
 !/web/shelf.js
 !/web/sources.js
 !/web/strategies.css

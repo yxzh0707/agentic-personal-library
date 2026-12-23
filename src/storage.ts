@@ -172,12 +172,18 @@ function latestDrafts(db: DatabaseSync, ids: string[]) {
     )
     .all(selected, selected);
   const byId = new Map(rows.map((r) => [String(r.item), r]));
-  return (id: string) => {
+  return (id: string, originalOnly = false) => {
     const row = byId.get(id);
     ensure(row, '找不到提案');
     const parked = Number(row.choice) < 0;
     const actual = JSON.parse(String(row.data)) as Draft;
-    const content: Draft = parked ? { ...JSON.parse(String(row.initial)), topics: actual.topics } : actual;
+    // Keeping only the original must not detach it from its intake folder
+    // or publish a later reclassification proposed by a model.
+    const content: Draft = originalOnly
+      ? { brief: '', summary: '', tags: [], claims: [], topics: JSON.parse(String(row.initial)).topics }
+      : parked
+        ? { ...JSON.parse(String(row.initial)), topics: actual.topics }
+        : actual;
     return {
       revision: row.revision as number,
       token: row.choice ? digest(JSON.stringify([row.token, row.choice])).slice(0, 20) : String(row.token),
@@ -287,8 +293,8 @@ export function previews(db: DatabaseSync, ids: string[]) {
     const row = items.get(id);
     ensure(row, '找不到该资料');
     const { warnings, ...item } = row;
-    const current = latest(id);
-    if (!['approved', 'pending'].includes(item.status)) {
+    const current = latest(id, item.status === 'source');
+    if (!['approved', 'pending', 'source'].includes(item.status)) {
       current.content = { brief: '', summary: '', tags: [], topics: [], claims: [] };
     }
     const citations = current.content.claims.map((c, i) => ({
@@ -558,6 +564,7 @@ export function insertPrepared(db: DatabaseSync, prepared: Awaited<ReturnType<ty
   );
   const ins = db.prepare('INSERT INTO parts VALUES(?,?,?,?,?,?)');
   for (const p of parsed.parts) ins.run(id, p.n, p.role, p.at, p.time ?? null, p.text);
+  indexOriginal(db, id, title, parsed.parts);
   save(db, id, 1, initial, undefined, input.topics?.length ? initial.topics : undefined);
   if (prepared.linked) writeEvent(db, id, 'project-link', prepared.linked);
   else if (note.startsWith(legacyNote))
@@ -696,6 +703,13 @@ export function parkDraft(db: DatabaseSync, id: string, token: string, park: boo
     return { id, status: 'pending', reviewState: park ? 'raw' : 'pending' };
   });
 }
+// Only immutable source text belongs in the full-text index. Approval of a
+// separate draft neither adds its wording nor duplicates the original.
+function indexOriginal(db: DatabaseSync, id: string, title: string, parts: { n: number; text: string }[]) {
+  const insert = db.prepare('INSERT INTO idx VALUES(?,?,?,?)');
+  const heading = searchable(title).join(' ');
+  for (const p of parts) insert.run(id, p.n, heading, searchable(p.text).join(' '));
+}
 export function decide(
   db: DatabaseSync,
   id: string,
@@ -707,11 +721,9 @@ export function decide(
     const { item, content, revision, parked } = pending(db, id, token);
     ensure(!parked || status !== 'approved', '请先恢复这版整理再审核。');
     ensure(['approved', 'source', 'rejected'].includes(status), '无效审批动作');
-    if (status !== 'rejected') {
-      const insert = db.prepare('INSERT INTO idx VALUES(?,?,?,?)');
-      const title = searchable(item.title).join(' ');
-      for (const p of viewParts(db, id)) insert.run(id, p.n, title, searchable(p.text).join(' '));
-    }
+    if (status === 'rejected') db.prepare('DELETE FROM idx WHERE item=?').run(id);
+    else if (!db.prepare('SELECT 1 FROM idx WHERE item=? LIMIT 1').get(id))
+      indexOriginal(db, id, item.title, viewParts(db, id));
     if (status === 'approved') {
       const link = db.prepare("INSERT INTO topics VALUES(?,?,'draft')");
       for (const path of content.topics) link.run(id, path);
@@ -747,6 +759,7 @@ export function reopen(db: DatabaseSync, id: string, token: string, feedback?: s
       '仅支持重新审阅搁置或已撤回的资料',
     );
     db.prepare("UPDATE items SET status='pending' WHERE id=?").run(id);
+    indexOriginal(db, id, item.title, viewParts(db, id));
     save(db, id, prior.revision + 1, prior.content);
     writeEvent(db, id, 'reopen', { token, feedback });
     return preview(db, id);

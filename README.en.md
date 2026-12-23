@@ -32,7 +32,7 @@ The intake is text-oriented. Run OCR on scanned pages first. Keep media projects
 
 ## Choose an entry point
 
-- **Read and search locally.** Open the [assistant panel](http://127.0.0.1:4178/?assistant=ask) and use 本机查找 to inspect matching passages. Offline lookup shows evidence without generating an answer. To read new imports before formal review, select a topic, one document or 全部原文 (all originals).
+- **Read and search locally.** Open the [assistant panel](http://127.0.0.1:4178/?assistant=ask) and use 本机查找 to inspect matching passages. Offline lookup shows evidence without generating an answer. Ordinary imports are available by default. Narrow the scope to a topic, project, document or reviewed sources.
 - **Stay in your existing agent conversation.** Any agent with access to the local project can call the CLI below directly, even when the workbench is stopped. From the workbench, choose a scope, enter a question and select 外部 Agent to preview and copy a read-only task into your conversation. It contains the question, scope and lookup instructions. It includes no automatic excerpts or previous turns. Running the lookup gives that agent access to the scoped results.
 - **Chat in the workbench.** Configure the optional online assistant below and select 问助手 to ask follow-ups, open citations or prepare drafts for review. Browsing another document keeps the conversation in its original scope.
 
@@ -64,7 +64,7 @@ flowchart TB
   class I,R check
 ```
 
-You can read a source immediately. A record with `status=pending` may be a raw import (`reviewState=raw`) or have a draft awaiting review (`reviewState=pending`). Accepting the original alone (`source`) makes its passages available in formal search. Topic studies, observations and lessons each have their own review and withdrawal history. Bookmarks, similarity scores, repeated imports and links never grant approval.
+Ordinary imports can be searched, cited, compared and summarized immediately. A record with `status=pending` may be a raw import (`reviewState=raw`) or have a draft awaiting review (`reviewState=pending`). Marking the source as checked (`source`) also includes it in the reviewed-only filter. Its draft remains unapproved. Owner-only reading material stays out of assistant context. Topic studies, observations and lessons each have their own review and withdrawal history. Bookmarks, similarity scores, repeated imports and links never grant approval.
 
 ### View Mermaid diagrams in place
 
@@ -85,11 +85,28 @@ printf '%s' '{"name":"find_sources","scope":{},"query":"QA-172"}' |
 ./library inspect study 'Project/Handoff' --updates --json
 ```
 
-On a fresh vault, the first lookup returns source evidence with `id`, `revision`, `part` and `text`. The second uses the formal scope, so `evidence` is empty. Choose one reading scope per call — topic, project, document ID or `{"raw":true}`. To continue reading, call `read_source` with the document ID, revision and passage number.
+On a fresh vault, the first lookup returns source evidence with `id`, `revision`, `part` and `text`. The second explicitly passes `scope: {}` to request reviewed sources only, so `evidence` is empty. Omitting `scope` includes ordinary originals by default. Choose one reading scope per call — topic, project, document ID or `{"raw":true}`. To continue reading, call `read_source` with the document ID, revision and passage number.
 
-- Use `find_knowledge` for reviewed conclusions and `find_experience` for reviewed lessons. `./library inspect search 'handoff' --layer both --json` returns separate lists. `./library inspect grep 'QA-172' --json` matches exact text in formal sources only.
+- Use `find_knowledge` for reviewed conclusions and `find_experience` for reviewed lessons. `./library inspect search 'handoff' --layer both --json` returns separate lists. `./library inspect grep 'QA-172' --json` matches exact text in ordinary sources. Both commands support `--approved` to restrict the source layer to reviewed records.
 - `./library intake --ask 'Find a published handoff checklist' --json` records a collection request. Check `./library inspect requests --json` for progress. An agent can deliver a source with `./library intake FILE --for REQUEST_ID --json` or use `intake -` for JSON.
 - The owner reviews items in the workbench or interactively with `./library review`. Read-only tools cannot approve. Check the current revision again after an edit. Run `./library --help` to list commands.
+
+## Research a question
+
+Open 知识助手 → 领域调研 and give the assistant a goal. You can leave the topic blank. Try asking how to resolve conflicting handoff records and who should sign off.
+
+1. Choose 仅查看库内依据 to inspect source passages, approved conclusions and reviewed lessons separately. This step uses no generative model or public search. A connected agent can request the same read-only brief.
+
+   ```sh
+   printf '%s' '{"name":"research_brief","scope":{"topic":"Project/Handoff"},"goal":"How do I verify the version of QA-172 at handoff?"}' |
+     ./library inspect tool --json
+   ```
+
+2. With the on-demand assistant enabled, choose 生成调研计划. The primary model sees the goal and a bounded set of excerpts. It proposes one to five questions with verification criteria and references. Edit, add or remove questions, disable individual searches, or choose 只用库内资料 to skip public search. Refresh the plan after source, review or scope changes.
+3. Remove private details from the public queries before confirming them. Search workers receive only these queries, research directions, channel preferences and earlier public findings. A round investigates one public question, may run several searches and selects up to three sources. The default cap is three rounds, adjustable from one to five. Local lookup and synthesis use no rounds. You can run the first two independent questions in parallel. Each consumes one round. Remaining rounds follow specific gaps.
+4. Check the overview, findings, application, limits and exercise. The panel reports how many originals and passages were sampled. Large topics may be only partially covered. Web evidence requires an opened page, attribution and a matching quote. Check context before drawing conclusions. If synthesis fails, retry with the collected evidence alone.
+
+The report stays in the temporary session. Research does not automatically archive full pages. 核对并保存选摘 stores the verified excerpt and its provenance as a separate source. For future reuse, prepare a topic draft from the originals and review it separately. Topics and research use the latest saved project files by default. Open project history to inspect older versions.
 
 ## Working through an agent
 
@@ -115,7 +132,7 @@ printf '%s' '{"name":"rehearse_feedback"}' | ./library inspect tool --json
 | Get oriented | `library_status` shows scope. `handoff` separates current files, missing locations, approved lessons and unreviewed reports. `document_info` shows revisions and passage numbers |
 | Verify and organize | `browse_topics` navigates topics. Check originals with `find_sources` and `read_source`. Query judgments and lessons separately with `find_knowledge` and `find_experience`. Use `prepare_draft` and `submit_draft` for review |
 | Review and manage | `list_requests`, `review_queue`, `list_collection` and `list_principles` expose requests, drafts, bookmarks and principles. `request_decision` asks the owner to decide |
-| Research | `find_experiments`, `experiment_handoff` and `append_experiments` find, hand over and append experiments. Research does not authorize execution |
+| Research | `research_brief` retrieves local evidence and changes. `find_experiments`, `experiment_handoff` and `append_experiments` find, hand over and append experiments. Research does not authorize execution |
 
 ### Incremental updates and task feedback
 
@@ -160,7 +177,7 @@ The workbench stays offline if either model is unset. On-demand mode leaves the 
 
 For a dedicated read-only Codex session in a terminal, set `LIBRARY_MAIN_MODEL` and run `./library codex`. An existing agent can call `inspect` directly.
 
-Online answers and synthesis may send selected excerpts to a model provider. Public research uses a separately confirmed search query. `./library x` can use a configured twitter-cli or public sources, subject to authentication and availability. Check the sharing scope and permissions first.
+Online answers and synthesis may send selected excerpts to a model provider. Public research uses separately confirmed queries. The quote verifier may fetch an opened public page again without login credentials. `./library x` can use a configured twitter-cli or public sources, subject to authentication and availability. Check the sharing scope and permissions first.
 
 ## Local data and checks
 

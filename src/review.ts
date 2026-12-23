@@ -205,8 +205,9 @@ export async function review(db: DatabaseSync, args: string[], scope?: string) {
       ensure(row, '未找到指定的个人阅读文章');
       print(row.title + '\n' + row.id + ' · 特殊标记');
       if (
-        (await ask('升格将解除仅本人阅读限制，允许整理并送审。正式检索仍需另行审核。确认请输入 升格')) ===
-        '升格'
+        (await ask(
+          '升格将解除仅本人阅读限制，允许整理并送审。原文可由助手检索和总结，采纳整理稿仍需另行审核。确认请输入 升格',
+        )) === '升格'
       )
         return promoteReading(db, row.id, row.fingerprint);
       return;
@@ -309,14 +310,14 @@ export async function review(db: DatabaseSync, args: string[], scope?: string) {
     const item = preview(db, id);
     ensure(item.status === 'pending', '该资料不在待审区');
     print(card(item));
-    print('\n原文已经入库。此处决定是否纳入正式检索。认同和升格需另行确认。');
+    print('\n原文已可检索和总结。此处决定是否采纳整理。认同和升格需另行确认。');
     for (;;) {
       const choice = await ask(
         (item.parked
           ? '[r] 恢复整理'
           : item.reviewState === 'raw'
             ? '[a] 发布原文和归类'
-            : '[a] 批准整理  [p] 搁置整理') + '  [s] 仅原文进入正式检索  [v] 查看全部片段  [x] 移出资料',
+            : '[a] 批准整理  [p] 搁置整理') + '  [s] 仅核对原文  [v] 查看全部片段  [x] 移出资料',
       );
       if (choice === 'p' || choice === 'r') return parkDraft(db, id, item.token, choice === 'p');
       if (choice === 'v') {

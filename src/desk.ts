@@ -136,6 +136,7 @@ export function createDesk(dir: string, writable = false) {
       'atlas.js',
       'atlas.css',
       'assistant.js',
+      'research.js',
       'project.js',
       'assistant.css',
       'graph.js',

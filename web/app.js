@@ -735,7 +735,7 @@ function statusDetails(btn) {
     d.status === 'pending'
       ? '原文已入库，可直接检索。整理稿须由你确认才能进入已审区。收藏不代表认同。'
       : d.status === 'source'
-        ? '只有原文参与正式检索，提案未发布。'
+        ? '原文可直接检索，整理稿未采纳。'
         : '原文和已审摘录可以检索。收录不代表认同。';
   popOpen(
     btn,

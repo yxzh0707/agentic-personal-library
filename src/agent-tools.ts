@@ -4,13 +4,13 @@ import type { DatabaseSync } from 'node:sqlite';
 import { fields } from './intake.ts';
 import { codeFilter, digest, fold, searchable } from './knowledge.ts';
 import { ensure, validText } from './parse.ts';
-import { catalogue, displayNames } from './reading.ts';
-import { experienceDetail, experiences, layeredSearch } from './experience.ts';
+import { catalogue, displayNames, readingStart } from './reading.ts';
+import { experienceDetail, experiences, layeredSearch, lastExperienceReview } from './experience.ts';
 import { provenance, viewParts } from './storage.ts';
 import { readingAnchors, studyIndex, type Card } from './wiki.ts';
-import { passages, studyOverview, type Pin, type Evidence } from './evidence.ts';
+import { overviewRequested, passages, studyOverview, type Pin, type Evidence } from './evidence.ts';
 import { observations } from './reflection.ts';
-import { currentKeyword, latestRequested, projectId, projectState } from './projects.ts';
+import { currentKeyword, historyRequested, latestRequested, projectId, projectState } from './projects.ts';
 import { experiments } from './experiments.ts';
 import { guardReading } from './personal.ts';
 import { navigation, route, type Navigation } from './navigation.ts';
@@ -21,7 +21,7 @@ export const tools = {
   list_sources:
     '列出当前范围的原件。可用 query 筛选标题、作者或指定项目内的路径，项目内可用“最新”限定当前版本。part 为起始序号。',
   find_sources:
-    '按 query 查原文。默认只查正式来源。选全部原文、主题、项目或单篇可检索未整理原件。项目内问“最新”时，原文、判断和经验均限定到最近保存的依据。',
+    '按 query 查普通原件，可直接阅读、引用和总结。只代表来源说法。整理稿须本人采纳后才会出现在 find_knowledge。项目内问“最新”时只查最近保存的依据。',
   read_source: '读取本次目录中 document 序号对应的原文，从 part 段起最多三段。序号从 1 开始。',
   find_experience:
     '查已审经验，区分观察结果与下次建议。选中单篇时只看引用本篇的经验。若未命中且 experienceCount 大于零，可用任务对象和动作两个短词补查。',
@@ -39,7 +39,7 @@ const inspectTools = {
 };
 export const toolManifest = {
   scope:
-    '默认 {} 查询已审内容。选 {raw:true} 查全库原件，{project: 项目标识} 查该项目的文字快照，{topic: 主题路径} 或 {document: 资料 ID} 限定研读范围。四者互斥。',
+    '省略 scope 或选 {raw:true} 可查全部普通原件、已审知识和已审经验。显式传 {} 限定为仅已审。{project: 项目标识}、{topic: 主题路径} 或 {document: 资料 ID} 可限定范围，四者互斥。特殊标记资料始终排除。',
   tools: Object.entries(inspectTools).map(([name, description]) => ({
     name,
     description,
@@ -76,7 +76,9 @@ export const toolManifest = {
 export type { Evidence } from './evidence.ts';
 export type Scope = { project?: string; topic?: string; document?: string; raw?: true };
 export function scopeOf(value: unknown): Scope {
-  const raw = fields(value ?? {}, ['topic', 'project', 'document', 'raw']);
+  // Older saved handoffs explicitly use {} for approved-only. Never widen them.
+  if (value === undefined) return { raw: true };
+  const raw = fields(value, ['topic', 'project', 'document', 'raw']);
   ensure(Object.keys(raw).length <= 1, '只能选择一个研读范围');
   if (raw.raw !== undefined) {
     ensure(raw.raw === true, '请核对资料范围');
@@ -100,14 +102,16 @@ export function sourceIdentity(d: Card) {
     status: d.status,
   };
 }
-export function researchTools(db: DatabaseSync, dir: string, selection: unknown) {
+export function researchTools(db: DatabaseSync, dir: string, selection?: unknown, currentOnly = false) {
   // External writers change data_version. Same-connection changes (including
   // reviews in an embedded caller) are covered by total_changes().
   const version = db.prepare('SELECT data_version, total_changes() AS writes FROM pragma_data_version');
   const stamp = () => JSON.stringify(version.get());
   let checked = stamp();
   const scope = scopeOf(selection);
-  const all = catalogue(db, displayNames(dir));
+  const all = catalogue(db, displayNames(dir)).filter(
+    (d) => !currentOnly || !d.superseded || d.id === scope.document,
+  );
   const index = studyIndex(db, dir, all);
   const topic = scope.topic ? index.get(scope.topic) : null;
   const docs = topic
@@ -123,11 +127,11 @@ export function researchTools(db: DatabaseSync, dir: string, selection: unknown)
   const chapters = topic?.draft?.sections ?? [];
   const readingOrder = readingAnchors(topic?.draft);
   const state = scope.project ? projectState(db, scope.project) : undefined;
-  const snapshots = state && new Map(state.rows.map((r) => [r.id, state.active(r)]));
+  const snapshots = new Map(docs.filter((d) => d.linked).map((d) => [d.id, !d.superseded]));
   const captured = (d: Card) =>
     d.linked && snapshots?.get(d.id) ? (state?.heads.get(d.linked.path)?.at ?? d.created) : d.created;
   const ordered = new Set([
-    ...(snapshots?.keys() ?? []),
+    ...(state?.rows.map((r) => r.id) ?? []),
     ...readingOrder.map((r) => r.id),
     ...chapters.flatMap((s) => s.refs.map((r) => r.id)),
     ...docs.map((d) => d.id),
@@ -139,46 +143,73 @@ export function researchTools(db: DatabaseSync, dir: string, selection: unknown)
     id: d.id,
     ...sourceIdentity(d),
     reviewState: d.reviewState,
-    ...(scope.project
-      ? { path: d.linked?.path, captured: captured(d), latestSaved: snapshots?.get(d.id) }
-      : {}),
+    ...(scope.project ? { path: d.linked?.path, captured: captured(d) } : {}),
+    ...(d.linked ? { latestSaved: !d.superseded } : {}),
   }));
   const restricted = scope.topic || scope.document || scope.project;
   const scopedIds = restricted ? new Set(docs.map((d) => d.id)) : undefined;
-  const latestIds = snapshots && new Set(items.filter((d) => d.latestSaved).map((d) => d.id));
+  // An approved lesson may reference a raw original. Apply snapshot freshness
+  // to its references without imposing the original's optional review state.
+  const liveDocs = new Map(all.map((d) => [d.id, d]));
+  const latestIds = new Set(
+    all.filter((d) => !d.superseded && (!scopedIds || scopedIds.has(d.id))).map((d) => d.id),
+  );
+  const freshLessons = new Set<string>();
   const inScope = (r: { id: string }) => !scopedIds || scopedIds.has(r.id);
   const allowedLessons = experiences(db).filter(
     (e) =>
       (!scope.topic || e.topics.some((t) => t === scope.topic || t.startsWith(scope.topic + '/'))) &&
       e.refs.every(inScope),
   );
+  for (const e of allowedLessons) {
+    const since = Math.max(0, ...e.refs.map((r) => liveDocs.get(r.id)?.projectVersion ?? 0));
+    if (e.refs.every((r) => latestIds.has(r.id)) && (!since || lastExperienceReview(db, e.id) >= since))
+      freshLessons.add(e.id);
+  }
   const observed = observations(db).filter((o) => o.refs.every(inScope));
-  const studied = scope.document ? [] : index.list(true, scope.topic);
+  const studied = scope.document
+    ? []
+    : index
+        .list(true, scope.topic)
+        .filter((s) => !scope.project || s.draft?.sections.some((c) => c.refs.every(inScope)));
   const revision = digest(
     JSON.stringify([
       scope,
       topic?.token,
-      docs.map((d) => [d.id, d.revision, d.status, d.reviewState, d.parked, d.topics]),
-      snapshots && items.map((d) => d.latestSaved),
+      docs.map((d) => [
+        d.id,
+        d.revision,
+        d.status,
+        d.reviewState,
+        d.parked,
+        d.topics,
+        d.projectVersion,
+        d.superseded,
+      ]),
       scope.project &&
         db
           .prepare(
             "SELECT max(seq) AS seq FROM events WHERE action IN ('project-current','task-feedback') AND json_extract(data,'$.project')=? AND json_extract(data,'$.visibility') IS NULL",
           )
           .get(scope.project)?.seq,
-      allowedLessons.map((e) => e.id),
+      allowedLessons.map((e) => [e.id, freshLessons.has(e.id)]),
       observed.map((o) => [o.id, o.revision]),
       studied.map((s) => s.token),
     ]),
   );
   const name =
-    scope.project || scope.topic || (scope.document ? docs[0].label : scope.raw ? '全部原文' : '已审知识');
+    scope.project ||
+    scope.topic ||
+    (scope.document ? docs[0].label : scope.raw ? '全部原文与已审知识' : '仅已审');
   const pending = items.filter((d) => d.status === 'pending').length;
   const info = {
     name,
     pending,
     total: items.length,
-    experienceCount: allowedLessons.length,
+    originals: items.length,
+    pendingDrafts: items.filter((d) => d.reviewState === 'pending').length,
+    experienceCount: currentOnly ? freshLessons.size : allowedLessons.length,
+    currentOriginals: items.filter((d) => d.latestSaved !== false).length,
     reviewOnly: !!(restricted || scope.raw),
   };
   type Doc = (typeof docs)[number];
@@ -187,7 +218,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection: unknown)
     const now = stamp();
     if (checked === now) return;
     ensure(
-      revision === researchTools(db, dir, scope).revision,
+      revision === researchTools(db, dir, scope, currentOnly).revision,
       '处理期间资料或审批发生了变化，请改用最新资料重试。',
     );
     checked = now;
@@ -234,6 +265,23 @@ export function researchTools(db: DatabaseSync, dir: string, selection: unknown)
     vectors.set(q, await localVector(db, q));
     assertCurrent();
   }
+  function overviewPool(query: string, pool: Doc[]) {
+    if (codeFilter(query) || !overviewRequested(query)) return;
+    if (scope.document) return pool;
+    const paths = [...index.tree.keys()].filter((p) => studyOverview(query, p));
+    if (!paths.length) return scope.topic || scope.project ? pool : undefined;
+    const ids = new Set(paths.flatMap((p) => [...index.tree.get(p)!.keys()]));
+    return pool.filter((d) => ids.has(d.id));
+  }
+  function overviewSize(question: string, originals: Evidence[]) {
+    const pool = overviewPool(
+      question,
+      docs.filter((d) => !d.superseded || scope.document === d.id || historyRequested(question)),
+    );
+    if (!pool?.length) return;
+    const ids = new Set(pool.map((d) => d.id));
+    if (originals.every((e) => ids.has(e.id))) return pool.length;
+  }
   function find(query: string, current?: ReadonlySet<string>) {
     const approved = info.reviewOnly
       ? undefined
@@ -243,13 +291,40 @@ export function researchTools(db: DatabaseSync, dir: string, selection: unknown)
             limit: 8,
             budget: 5200,
           }).sources;
-    const pool = current ? docs.filter((d) => current.has(d.id)) : docs;
+    let pool = current ? docs.filter((d) => current.has(d.id)) : docs;
+    let anchors: { id: string; part: number }[] = readingOrder;
+    // A named topic is a navigation address. Its documents need not repeat
+    // the label in their text. Reach distinct originals before adding neighbours.
+    const relevant = overviewPool(query, pool);
+    if (relevant?.length) {
+      pool = relevant;
+      const first = readingStart(db);
+      const seen = new Set(readingOrder.map((p) => p.id));
+      const extra = pool.filter((d) => !seen.has(d.id));
+      // Spread a bounded preview across the directory. For a small topic,
+      // also sample endings and middles, after each original has a slot.
+      const sample =
+        extra.length <= 24
+          ? extra
+          : Array.from({ length: 24 }, (_, i) => extra[Math.round((i * (extra.length - 1)) / 23)]);
+      anchors = [...readingOrder];
+      for (const d of sample) {
+        const part = first(d.id);
+        if (part) anchors.push({ id: d.id, part });
+      }
+      if (sample.length <= 8) {
+        for (const fraction of [1, 0.5, 0.25, 0.75]) {
+          for (const d of sample)
+            if (d.parts > 1) anchors.push({ id: d.id, part: Math.round(1 + (d.parts - 1) * fraction) });
+        }
+      }
+    }
     const q = vectors.get(query);
     const related =
       q && pool.length && !scope.document
         ? route((nav ??= navigation(db, dir, all, index)), pool, q, !info.reviewOnly)
         : [];
-    return passages(db, pool, query, read, approved, !!scope.document, readingOrder, related);
+    return passages(db, pool, query, read, approved, !!scope.document, anchors, related);
   }
   function knowledge(query: string, current?: ReadonlySet<string>): Evidence[] {
     const overviews: Evidence[] = [];
@@ -372,7 +447,14 @@ export function researchTools(db: DatabaseSync, dir: string, selection: unknown)
     if (vector && query) vectors.set(query, vector);
     // Restrict the underlying sources before ranking. A shorter follow-up query
     // must not bring back a superseded judgment in place of its original.
-    const current = latestOnly || latestRequested(query) ? latestIds : undefined;
+    const current =
+      !scope.document &&
+      (currentOnly ||
+        latestOnly ||
+        latestRequested(query) ||
+        (!scope.project && tool !== 'list_sources' && !historyRequested(query)))
+        ? latestIds
+        : undefined;
     let evidence: Evidence[] = [];
     let sources: typeof items = [];
     let request: string | undefined;
@@ -438,7 +520,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection: unknown)
       const flags =
         scope.project && result.experiences.length ? lessonWarnings(db, scope.project) : undefined;
       evidence = result.experiences
-        .filter((e) => !flags || !current || flags.current.has(e.id))
+        .filter((e) => !current || freshLessons.has(e.id))
         .map((e) => {
           const { scope, brief, summary } = experienceDetail(e);
           const warning = flags?.warnings.get(e.id);
@@ -484,7 +566,28 @@ export function researchTools(db: DatabaseSync, dir: string, selection: unknown)
       .slice(0, 12)
       .map(([path]) => path);
   }
-  return { call, prepare, info, scope, revision, topicCandidates, assertCurrent, readPin };
+  function updates(paths: string[]) {
+    if (scope.project || scope.document || !info.reviewOnly) return [];
+    return paths
+      .flatMap((path) => {
+        const view = index.view(path);
+        if (!view?.info.changes || ![...view.docs.values()].every(inScope)) return [];
+        return [{ path, ...view.info.changes }];
+      })
+      .slice(0, 5);
+  }
+  return {
+    call,
+    prepare,
+    info,
+    scope,
+    revision,
+    topicCandidates,
+    assertCurrent,
+    readPin,
+    updates,
+    overviewSize,
+  };
 }
 function request(db: DatabaseSync, dir: string, input: unknown) {
   const { scope, ...call } = fields(input, ['scope', 'name', 'query', 'document', 'part', 'revision']);

@@ -7,9 +7,10 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { codexArgs } from '../src/codex.ts';
 import { schemas, type AgentJob, type AgentReply, type Visit } from '../src/agent-model.ts';
+import { checkQuotes } from './verify-quote.ts';
 
 export function agentRunner(reply: (message: AgentReply) => void) {
-  // One daily processor may run alongside one owner-initiated conversation.
+  // Only planned, independent public questions may use the second web slot.
   const active = new Map<string, { id: string; stop: () => void }>();
   function start(job: AgentJob) {
     if (!job || typeof job.id !== 'string' || !/^[a-f0-9]{24}$/.test(job.id)) return;
@@ -26,13 +27,20 @@ export function agentRunner(reply: (message: AgentReply) => void) {
       job.prompt.length > 480000
     )
       return respond({ error: '这次材料超过处理范围，请拆成较小的主题。' });
-    const channel = job.step === 'reflect' ? 'daily' : 'interactive';
-    if (active.has(channel)) return respond({ error: '另一次处理还在收尾，请稍后重试。' });
+    const web = job.step === 'web';
+    const channel =
+      job.step === 'reflect' ? 'daily' : web ? (active.has('web') ? 'web2' : 'web') : 'interactive';
+    if (
+      active.has(channel) ||
+      (web && active.has('interactive')) ||
+      (channel === 'interactive' && (active.has('web') || active.has('web2')))
+    )
+      return respond({ error: '另一次处理还在收尾，请稍后重试。' });
     const dir = mkdtempSync(join(tmpdir(), 'library-assistant-'));
     try {
       const file = join(dir, 'response.json');
       writeFileSync(file, JSON.stringify(schemas[job.step]), { mode: 0o600 });
-      const web = job.step === 'web';
+      const verification = new AbortController();
       const { PATH, HOME, LANG, CODEX_HOME, TMPDIR } = process.env;
       const child = spawn(
         'codex',
@@ -62,6 +70,8 @@ export function agentRunner(reply: (message: AgentReply) => void) {
       function stop() {
         if (stopped) return;
         stopped = true;
+        verification.abort();
+        if (child.exitCode !== null || child.signalCode) return;
         kill('SIGTERM');
         hardStop = setTimeout(() => kill('SIGKILL'), 2500);
       }
@@ -111,28 +121,34 @@ export function agentRunner(reply: (message: AgentReply) => void) {
           const opened =
             /^turn\d+(view|find)\d+$/.test(String(r.ref_id)) || item.action?.type === 'open_page';
           if (!opened && !old && visits.size > 140) continue;
+          const fragment = opened && r.snippet ? String(r.snippet).slice(0, 1200) : '';
           visits.set(key, {
             url: key,
             title: String(r.title || old?.title || u.hostname).slice(0, 220),
             // Never use a search snippet to attest the text of an opened page.
-            snippet: (opened && r.snippet ? String(r.snippet) : old?.snippet || '').slice(0, 1200),
+            snippet: fragment.length > (old?.snippet.length ?? 0) ? fragment : old?.snippet || '',
             opened: opened || !!old?.opened,
           });
         }
       });
-      child.on('close', (code) => {
-        active.delete(channel);
-        clearTimeout(timer);
+      child.on('close', async (code) => {
         clearTimeout(hardStop);
         rmSync(dir, { recursive: true, force: true });
         try {
           if (stopped || code !== 0 || !message || message.length > 128000) throw new Error();
+          const data = JSON.parse(message);
+          const opened = [...visits.values()]
+            .sort((a, b) => Number(b.opened) - Number(a.opened))
+            .slice(0, 180);
+          if (web && opened.some((v) => v.opened)) {
+            respond({ progress: '逐字核对已打开的公开原页' });
+            await checkQuotes(data?.leads, opened, verification.signal);
+            if (stopped) throw new Error();
+          }
           respond({
             value: {
-              data: JSON.parse(message),
-              visits: [...visits.values()]
-                .sort((a, b) => Number(b.opened) - Number(a.opened))
-                .slice(0, 180),
+              data,
+              visits: opened,
               queries: [...queries],
             },
           });
@@ -140,6 +156,9 @@ export function agentRunner(reply: (message: AgentReply) => void) {
           respond({
             error: failure || 'Codex 未返回有效结果，请检查网络、账号和模型额度。没有改用其他模型。',
           });
+        } finally {
+          active.delete(channel);
+          clearTimeout(timer);
         }
       });
       child.stdin.end(job.prompt);

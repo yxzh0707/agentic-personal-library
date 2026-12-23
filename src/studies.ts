@@ -124,6 +124,11 @@ function save(db: DatabaseSync, scope: Scope, sheet: Sheet, coverage: string, st
   const revision = scope.info.revision + 1;
   const path = scope.info.path;
   const now = new Date().toISOString();
+  const bindings = Object.fromEntries(
+    [...scope.docs.values()].flatMap((d) =>
+      d.projectVersion === undefined ? [] : [[d.id, d.projectVersion]],
+    ),
+  );
   db.exec(schema);
   db.prepare('INSERT INTO studies(path,revision,created,state,coverage,body) VALUES(?,?,?,?,?,?)').run(
     path,
@@ -131,7 +136,7 @@ function save(db: DatabaseSync, scope: Scope, sheet: Sheet, coverage: string, st
     now,
     state,
     coverage,
-    JSON.stringify(sheet),
+    JSON.stringify(Object.keys(bindings).length ? { ...sheet, bindings } : sheet),
   );
   return { path, revision, status: state, reviewOnly: state !== 'approved' };
 }

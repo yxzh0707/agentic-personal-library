@@ -243,7 +243,7 @@ function plan(db: DatabaseSync, dir: string, input: unknown) {
             .join('\n\n'),
           scope:
             summary && !claims.length
-              ? '缺少逐字引文。批准后原文可检索，摘要只供阅读，不进入助手的已审判断。'
+              ? '缺少逐字引文。原文已可检索，摘要只供阅读，不进入助手的已审判断。'
               : practice
                 ? '实践建议有原文依据，仍需实际结果才能沉淀为经验。'
                 : undefined,
