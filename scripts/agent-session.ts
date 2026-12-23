@@ -1,9 +1,10 @@
 // Launch one local, tool-based conversation without editing any client config.
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { connection, sessionArgs } from '../src/connection.ts';
+import { connection } from '../src/connection.ts';
 import { home, openVault } from '../src/storage.ts';
 import { bindFolder } from '../src/sync.ts';
+import { agentEnv, executable } from '../src/agent-bridge.ts';
 import { ensure } from '../src/parse.ts';
 
 try {
@@ -24,17 +25,19 @@ try {
       folder: v.folder,
     };
   const config = connection(dir, opts);
+  const session = v.json ? undefined : process.env.LIBRARY_AGENT_SESSION;
+  if (!v.json)
+    ensure(session, '请用 ./library agent --json 生成 MCP 配置，或为本机终端指定 LIBRARY_AGENT_SESSION。');
+  const command = session ? executable(session) : null;
   openVault(dir, false, true).close();
   if (opts.folder) bindFolder(opts.folder, dir);
-  if (v.json) process.stdout.write(JSON.stringify(config, null, 2) + '\n');
+  if (!command) process.stdout.write(JSON.stringify(config, null, 2) + '\n');
   else {
-    const result = spawnSync('codex', sessionArgs(dir, opts, process.env.LIBRARY_MAIN_MODEL), {
+    const result = spawnSync(command, [], {
+      env: { ...agentEnv(), LIBRARY_MCP_CONFIG: JSON.stringify(config) },
       stdio: 'inherit',
     });
-    ensure(
-      !result.error,
-      '无法启动 Codex CLI，请核对安装和登录状态。也可用 ./library agent --json 获取接入配置。',
-    );
+    ensure(!result.error, '无法启动本机会话。可用 ./library agent --json 生成 MCP 配置。');
     process.exitCode = result.status ?? 1;
   }
 } catch (e) {

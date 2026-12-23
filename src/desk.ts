@@ -329,7 +329,7 @@ export function startDesk(writable = false) {
   if (values.help) {
     console.log(
       writable
-        ? '使用 ./library workbench [--port 4178] [--offline] 启动本机文字工作台，按 Ctrl+C 停止。'
+        ? '使用 ./library workbench [--port 4178] [--offline] 启动本机工作台，按 Ctrl+C 停止。\n可选 LIBRARY_AGENT 指向受信任的任务程序绝对路径，协议见 README。未接入时仅本机查阅。'
         : '使用 ./library desk [--port 4178] 启动只读工作台，按 Ctrl+C 停止。',
     );
     process.exit(0);

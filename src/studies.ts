@@ -62,7 +62,7 @@ function packet(db: DatabaseSync, scope: Scope, full: boolean) {
   let chars = 0;
   const documents = sources.map((d, i) => {
     const allowance = shares.get(d.id)!;
-    ensure(!full || allowance >= sizes[i], '全文超出预算，请拆成更小主题或选取原文片段。尚未调用模型。');
+    ensure(!full || allowance >= sizes[i], '全文超出预算，请拆成更小主题或选取原文片段。尚未调用 Agent。');
     const raw = viewParts(db, d.id);
     const ranked = new Set<number>();
     if (sizes[i] > allowance) {

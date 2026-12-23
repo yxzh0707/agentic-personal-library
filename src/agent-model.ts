@@ -1,7 +1,7 @@
 // Browser input never selects executable paths, model names, flags or schemas.
 import { randomBytes } from 'node:crypto';
 import { ensure } from './parse.ts';
-import { proposalSchema, studySchema, string, integer, array, object as record } from './codex.ts';
+import { proposalSchema, studySchema, string, integer, array, object as record } from './agent-tasks.ts';
 import { tools } from './agent-tools.ts';
 import { roles } from './research.ts';
 
@@ -152,7 +152,7 @@ export const generate: Generate = (step, prompt, signal, progress, archive = fal
     function cancel() {
       finish();
       if (process.connected) process.send?.({ kind: 'agent-stop', id } satisfies AgentJob);
-      reject(new Error(signal.aborted ? '已停止本次请求。' : '模型响应超时，请缩小范围重试。'));
+      reject(new Error(signal.aborted ? '已停止本次请求。' : 'Agent 响应超时，请缩小范围重试。'));
     }
     function receive(reply: AgentReply) {
       if (reply?.kind !== 'agent' || reply.id !== id) return;
@@ -162,7 +162,7 @@ export const generate: Generate = (step, prompt, signal, progress, archive = fal
       }
       finish();
       if (reply.value) resolve(reply.value);
-      else reject(new Error(reply.error || '模型没有返回可核对的结果。'));
+      else reject(new Error(reply.error || 'Agent 没有返回可核对的结果。'));
     }
     const timer = setTimeout(cancel, 330000);
     process.on('message', receive);

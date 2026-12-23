@@ -9,7 +9,7 @@ import { agentManifest, runAgentTool, type Binding } from '../src/agent-actions.
 import { archiveReading, openVault, preview, project } from '../src/storage.ts';
 import { bindFolder } from '../src/sync.ts';
 import { pdf, docx } from './text-fixtures.ts';
-import { connection, sessionArgs } from '../src/connection.ts';
+import { connection } from '../src/connection.ts';
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'library-tools-'));
@@ -618,18 +618,15 @@ test('the deployed MCP worker ingests a PDF, DOCX, HTML and dialogue, preserving
   }
 });
 
-test('the session launcher and the workbench share an explicit, temporary host configuration', (t) => {
+test('the workbench offers a client-independent MCP configuration', (t) => {
   const { dir } = fixture(t);
   const opts = { mode: 'contribute', project: 'demo' };
   const { command, args, env } = connection(dir, opts).mcpServers.library;
   assert.equal(command, join(project, 'library'));
   assert.deepEqual(args, ['mcp', '--project', 'demo']);
   assert.deepEqual(Object.keys(env).sort(), ['LIBRARY_HOME', 'PATH']);
-  const flags = sessionArgs(dir, opts);
-  assert.ok(
-    flags.some((s) => s.startsWith('mcp_servers.personal_library=') && s.includes(JSON.stringify(args))),
-  );
-  assert.ok(!flags.at(-1)!.includes(dir));
+  assert.equal(env.LIBRARY_HOME, dir);
+  assert.deepEqual(Object.keys(connection(dir, opts).mcpServers), ['library']);
   assert.throws(() => connection(dir, { ...opts, mode: 'owner' }));
   assert.throws(() => connection(dir, { ...opts, project: undefined, folder: dir }));
   assert.throws(() => connection(dir, { ...opts, folder: 'relative' }));

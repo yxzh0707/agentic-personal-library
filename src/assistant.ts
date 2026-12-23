@@ -7,7 +7,7 @@ import { openVault, preview, proposeBatch, proposedTopics, viewParts } from './s
 import { agentSource } from './agent-input.ts';
 import { type Draft } from './knowledge.ts';
 import { proposeStudy, studyEvidence, studyPacket, validateStudy, type StudyInput } from './studies.ts';
-import { model, primary, organizePrompt, validateProposals, studyPrompt, normalizeStudy } from './codex.ts';
+import { organizePrompt, validateProposals, studyPrompt, normalizeStudy } from './agent-tasks.ts';
 import { archiveResearch, type Batch } from './research-archive.ts';
 import { type Generate, type PageText, generate } from './agent-model.ts';
 import { researchTools, toolManifest, sourceIdentity, type Scope } from './agent-tools.ts';
@@ -127,8 +127,6 @@ export function assistant(
   const overview = () => ({
     online,
     onDemand,
-    primary,
-    model,
     tools: toolManifest,
     channels,
     active: !!(running(true) || running(false)),
@@ -286,11 +284,7 @@ export function assistant(
         result.paragraphs[0].refs = result.evidence.map((_, i) => i + 1);
         result.warning = '单篇整理预览 · 保存会生成新版本，旧引用可能需要重新核对。';
         j.commit = (w) => {
-          const [changed] = proposeBatch(
-            w,
-            [{ id: item.id, token: item.token, changes: draft }],
-            model + ' high',
-          );
+          const [changed] = proposeBatch(w, [{ id: item.id, token: item.token, changes: draft }], 'Agent');
           return { id: changed.id, revision: changed.revision };
         };
       } else {
@@ -350,7 +344,7 @@ export function assistant(
       'limit',
       'outlineId',
     ]);
-    ensure(online, '离线工作台可用本地检索，不能调用模型。');
+    ensure(online, '工作台处于离线模式，可用本地检索。');
     // A goal alone can only prepare a plan. Live search requires a separate public brief.
     const mode = input.mode === 'research' && input.plan === undefined ? 'outline' : (input.mode as Mode);
     ensure(

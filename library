@@ -10,14 +10,23 @@ if [ -d "$VAULT" ]; then VAULT=$(CDPATH= cd -P "$VAULT" && pwd); fi
 export LIBRARY_HOME="$VAULT"
 NODE=$(command -v node)
 unset NODE_OPTIONS NODE_COMPILE_CACHE NODE_V8_COVERAGE
-# A model pair is opt-in. Never execute configuration or inherit a different
-# vault's model choice when switching workspaces.
+# Optional, user-owned bindings. Never load commands from a checkout, a
+# document, a vault or a browser request. Explicit environment wins.
 case "${1:-}" in
-    workbench|codex|agent|intake|x|fetch|organize|synthesize)
-        if [ "$VAULT" = "$ROOT/vault" ] && [ -z "${LIBRARY_MAIN_MODEL+x}${LIBRARY_TEXT_MODEL+x}" ] &&
-           [ -f "$ROOT/.local/models" ] && [ ! -L "$ROOT/.local/models" ]; then
-            read -r LIBRARY_MAIN_MODEL LIBRARY_TEXT_MODEL < "$ROOT/.local/models" || :
-            export LIBRARY_MAIN_MODEL LIBRARY_TEXT_MODEL
+    workbench|agent|intake|x|fetch|organize|synthesize)
+        BINDINGS="${XDG_CONFIG_HOME:-${HOME:-}/.config}/agentic-personal-library/connection"
+        case "$BINDINGS" in /*) ;; *) BINDINGS= ;; esac
+        if [ -n "${HOME:-}" ] && [ "$VAULT" = "$ROOT/vault" ] &&
+           [ -z "${LIBRARY_AGENT+x}${LIBRARY_AGENT_SESSION+x}" ] &&
+           [ -f "$BINDINGS" ] && [ -r "$BINDINGS" ] && [ ! -L "$BINDINGS" ]; then
+            {
+                IFS= read -r TARGET || :
+                IFS= read -r BRIDGE || :
+                IFS= read -r CLIENT || :
+            } < "$BINDINGS"
+            if [ "${TARGET:-}" = "$ROOT" ]; then
+                export LIBRARY_AGENT="${BRIDGE:-}" LIBRARY_AGENT_SESSION="${CLIENT:-}"
+            fi
         fi ;;
 esac
 if [ "${1:-}" = workbench ]; then
@@ -45,10 +54,6 @@ case "${1:-}" in
         fi
         read_only "$ROOT/src/cli.ts" "$@" ;;
 esac
-if [ "${1:-}" = codex ]; then
-    shift
-    exec "$ROOT/scripts/librarian" "$@"
-fi
 if [ "${1:-}" = agent ]; then
     shift
     exec "$NODE" "$ROOT/scripts/agent-session.ts" "$@"

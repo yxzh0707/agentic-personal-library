@@ -19,7 +19,7 @@ const stateName = ({ info }) =>
 const quoteArg = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
 function studyAction(p) {
   if (p.draft || p.info.status === 'withdrawn') return reviewButtons(p, 'study');
-  return `<button class="quiet study-command" data-command="${esc('./library synthesize ' + quoteArg(p.path))}" title="运行时会把所选主题的原文片段发送给 Codex">${icon('copy', 14)}复制整理命令</button>`;
+  return `<button class="quiet study-command" data-command="${esc('./library synthesize ' + quoteArg(p.path))}" title="运行时会把所选主题的原文片段发送给 已接入的 Agent">${icon('copy', 14)}复制整理命令</button>`;
 }
 const placeName = (atlas, path) => atlas.locate(path)?.label || path.split('/').join(' / ');
 function directory(main, pages, atlas) {

@@ -366,7 +366,6 @@ export function saveReflection(db: DatabaseSync, packet: Packet, value: unknown,
       items,
       observations: checked,
       selected,
-      model: process.env.LIBRARY_TEXT_MODEL ? process.env.LIBRARY_TEXT_MODEL + ' high' : undefined,
     });
     return { day: packet.day, items: items.length, observations: checked.length };
   });

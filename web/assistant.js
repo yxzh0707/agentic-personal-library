@@ -73,15 +73,6 @@ function roundView(job, r, i) {
      )
      .join('')}</details>`;
 }
-const engineLabel = (info, text = false) => {
-  const name = text ? info.model : info.primary;
-  if (!name) return text ? '资料模型' : '主模型';
-  const label = name.replace(
-    /^gpt-([0-9.]+)-([a-z]+)$/,
-    (_, v, f) => f[0].toUpperCase() + f.slice(1) + ' ' + v,
-  );
-  return esc(label) + (text ? ' · high' : ' · xhigh');
-};
 function archiveStatus(job) {
   if (job.archiveError) return `<p class="agent-warn" role="alert">${esc(job.archiveError)}</p>`;
   const b = job.batch;
@@ -98,11 +89,11 @@ function archiveStatus(job) {
   return `<section class="agent-archive"><strong>${esc(b.topic)}</strong><small>${counts.join(' · ')}</small>
     <button type="button" class="secondary" data-open-batch="${esc(b.id)}">${icon('book', 15)}${b.items.length ? '阅读本次资料' : '查看调研线索'}</button></section>`;
 }
-function message(job, info) {
+function message(job) {
   const result = job.result,
     busy = job.status === 'running';
   const online = !!job.id;
-  const engine = online ? engineLabel(info, job.mode === 'organize' || job.mode === 'reflect') : '本地工具';
+  const engine = online ? '已接入的 Agent' : '本地工具';
   const used = new Set(result?.paragraphs.flatMap((p) => p.refs));
   return `<article class="agent-turn" data-turn="${esc(job.id || '')}">
    ${job.mode !== 'reflect' ? `<div class="agent-question">${esc(job.question)}</div>` : ''}
@@ -121,7 +112,7 @@ function message(job, info) {
    ${busy ? `<div class="agent-busy">${job.trace?.length ? '' : spin()}正在处理，可以继续浏览资料。<button class="quiet" data-stop>停止</button></div>` : ''}
    ${job.error ? `<p class="agent-warn" role="alert">${esc(job.error)}</p>` : ''}
    ${archiveStatus(job)}
-   ${job.canRetry ? `<div class="agent-retry"><button class="secondary" data-resynthesize>${icon('refresh', 15)}仅重新整理已有证据</button><small>沿用本次查证，不再搜索。仍会调用主模型。</small></div>` : ''}
+   ${job.canRetry ? `<div class="agent-retry"><button class="secondary" data-resynthesize>${icon('refresh', 15)}仅重新整理已有证据</button><small>由接入的 Agent 整理本次证据，不再搜索。</small></div>` : ''}
    ${
      result
        ? `<div class="agent-response">
@@ -444,7 +435,7 @@ export function installAssistant(host) {
        <button class="agent-send" aria-label="发送" type="submit" ${busy() ? 'disabled' : ''}>${icon('up', 18)}</button></div>
       </div>
       <small data-private-hint ${context.restricted ? '' : 'hidden'}>特殊标记资料仅供本人阅读。请先离开当前原文，再添加资料或交给外部 Agent。</small>
-      <small>${local ? (mode === 'prepare_request' ? '你确认后才会登记采集要求。' : '仅在本机查找，点击引用可查看原文。') : '发送后，Codex 会收到问题、必要片段和近期对话。'}</small>
+      <small>${local ? (mode === 'prepare_request' ? '你确认后才会登记采集要求。' : '仅在本机查找，点击引用可查看原文。') : '发送后，Agent 会收到问题、必要片段和近期对话。'}</small>
     </form>`;
   }
   function intro() {
@@ -512,14 +503,10 @@ export function installAssistant(host) {
     const note = !info.online
       ? '当前工作台离线，增量分析已暂停。仍可核对已有观察和原文。'
       : info.onDemand
-        ? '本次按需运行。打开工作台不会自动分析。手动处理时会把新增资料和同主题的必要片段交给 Codex，结果仍需你审核。'
+        ? '本次按需运行。打开工作台不会自动分析。手动处理时会把新增资料和同主题的必要片段交给 Agent，结果仍需你审核。'
         : r.enabled
-          ? '每天首次打开或回到工作台时，' +
-            engineLabel(info, true) +
-            ' 对照新旧原文，整理截至昨天的变化。你采纳后才能用于正式问答。'
-          : '开启后，' +
-            engineLabel(info, true) +
-            ' 会收到新增普通原文选段和少量同主题旧原文。特殊标记和仅原文不参与。';
+          ? '每天首次打开或回到工作台时，Agent 对照新旧原文，整理截至昨天的变化。你采纳后才能用于正式问答。'
+          : '开启后，Agent 会收到新增普通原文选段和少量同主题旧原文。特殊标记和仅原文不参与。';
     const latest = r.recent?.[0];
     const status = !r.enabled
       ? '未启用'
@@ -562,7 +549,7 @@ export function installAssistant(host) {
         ${r.recent.map((x) => `<small>${esc(x.day)}　${x.items} 份资料 · ${x.count} 条观察${x.selected ? ' · ' + x.selected + ' 份仅选段' : ''}</small>`).join('')}</details>
     </section>${threadsDaily
       .slice(-1)
-      .map((j) => message(j, info))
+      .map((j) => message(j))
       .join('')}
     ${ordered.length ? `<div class="agent-next observe-count"><h3>观察记录</h3><small>待审 ${waiting.length} · 共 ${ordered.length} 条</small></div>` + ordered.map(observation).join('') : '<p class="agent-none">暂无观察。没有值得沉淀的变化时会跳过。</p>'}`;
   }
@@ -582,7 +569,7 @@ export function installAssistant(host) {
         : '';
     const edit = tab === 'research' && (!rows.length || researchDraft?.editing) && !busy();
     win.innerHTML = `<div class="agent-top"><header class="agent-head"><h2 id="agent-title">${icon('spark', 21)}<span>知识助手</span></h2>
-      <small class="agent-service">${info.onDemand ? 'Codex · 按需' : info.online ? 'Codex · 已启用' : '离线'}</small>
+      <small class="agent-service">${info.onDemand ? 'Agent · 按需' : info.online ? 'Agent · 已启用' : '离线'}</small>
       <div class="agent-controls">
       ${tab !== 'daily' && rows.length && !busy() ? `<button class="quiet" data-clear-assistant aria-label="${tab === 'research' ? '新调研' : '新对话'}">${icon('plus', 16)}<span>${tab === 'research' ? '新调研' : '新对话'}</span></button>` : ''}
       ${button('minus', '收起助手', 'data-agent-close')}</div></header>
@@ -594,7 +581,7 @@ export function installAssistant(host) {
         .join('')}</nav></div>
       ${tab === 'daily' || edit ? '' : `<div class="agent-range">${options()}<span>${scopeKey(scope) === '{}' ? '已筛选' : '结论仅用已审'}</span>${tab === 'ask' ? `<button type="button" class="task-start" data-project-tools ${busy() || context.restricted ? 'disabled' : ''}>${icon('folder', 15)}项目工具</button>` : ''}</div>`}
       ${tab === 'ask' ? '<button class="agent-current" type="button" data-current-scope hidden></button>' : ''}
-      <div class="agent-body">${tab === 'daily' ? daily() : edit ? researchForm() : rows.length ? rows.map((j) => message(j, info)).join('') : tab === 'ask' ? (bridge ? '' : intro()) : '<p class="agent-none">助手正在处理另一项任务。</p>'}${bridge}</div>
+      <div class="agent-body">${tab === 'daily' ? daily() : edit ? researchForm() : rows.length ? rows.map((j) => message(j)).join('') : tab === 'ask' ? (bridge ? '' : intro()) : '<p class="agent-none">助手正在处理另一项任务。</p>'}${bridge}</div>
       <div id="agent-notice" role="status" hidden></div>
       ${tab === 'ask' ? chatForm() : tab === 'research' && !edit && !busy() ? `<footer class="agent-follow"><button class="secondary" data-repeat>补充调研</button><button class="primary" data-discuss>讨论这次发现</button></footer>` : ''}`;
     follow();
@@ -712,7 +699,7 @@ export function installAssistant(host) {
         Object.assign(job, fresh);
         if (changed && !dock.hidden && job.status === 'running') {
           const node = $('[data-turn="' + job.id + '"]', win);
-          if (node && !$('details[open]', node)) node.outerHTML = message(job, info);
+          if (node && !$('details[open]', node)) node.outerHTML = message(job);
         }
       }
       if (kind === 'reflect') await updateInfo();
@@ -829,10 +816,8 @@ export function installAssistant(host) {
     panel.className = 'agent-body agent-task';
     panel.dataset.transferPanel = '';
     const help = info.online
-      ? '也可以返回对话，选择「问助手」使用已配置的 Codex。'
-      : info.primary && info.model
-        ? '当前工作台以离线模式启动。如需内置问答，请在登录 Codex 后以 ./library workbench --on-demand 启动。'
-        : '内置问答需登录 Codex 并配置 LIBRARY_MAIN_MODEL 和 LIBRARY_TEXT_MODEL，然后运行 ./library workbench --on-demand。';
+      ? '也可以返回对话，选择「问助手」使用工作台已接入的 Agent。'
+      : '已有 Agent 可以直接使用 CLI 或 MCP。要在此对话，请在本机配置 LIBRARY_AGENT 并按需启动工作台。';
     panel.innerHTML = `<button type="button" class="quiet" data-transfer-back>${icon('prev', 16)} 返回编辑</button>
       <h3>在其他 Agent 中继续</h3>
       <p>将下面的任务粘贴到能访问本机项目的 Agent 对话中。仅包含查阅步骤、范围${question ? '和当前问题' : ''}，不附原文和对话历史。</p>
@@ -840,7 +825,7 @@ export function installAssistant(host) {
       ${!total && scopeKey(scope) === '{}' && context.docs.length ? '<p>当前没有已审来源，可切回全部原文直接提问。</p><button type="button" class="secondary" data-use-raw>切换到全部原文</button>' : ''}
       <pre tabindex="0">${esc(prompt)}</pre>
       <button class="primary" type="button" data-copy-transfer>${icon('copy', 15)} 复制${question ? '任务' : '接入说明'}</button>
-      <details><summary>怎样直接在这里问答？</summary><p>${help} 使用内置问答会把必要片段发给模型服务。</p></details>`;
+      <details><summary>怎样直接在这里问答？</summary><p>${help} 提问时会把必要的资料片段交给你接入的 Agent。</p></details>`;
     connectPanel(panel, scope);
     body.hidden = form.hidden = true;
     body.after(panel);

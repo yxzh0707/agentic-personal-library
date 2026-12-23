@@ -7,7 +7,7 @@ import type { preview } from './storage.ts';
 import { ensure, type Part } from './parse.ts';
 import { clean } from './review.ts';
 import { digest, topicLabels } from './knowledge.ts';
-import { identify, discover, organize, synthesize, model, primary, type Reading } from './codex.ts';
+import { identify, discover, organize, synthesize, type Reading } from './agent-tasks.ts';
 import type { StudyPacket } from './studies.ts';
 import { clue, link, fileType, type Candidate, type Clue } from './x.ts';
 import { readTwitter, twitterAuthConfigured, withoutTwitter } from './twitter-runner.ts';
@@ -85,17 +85,17 @@ function read(i: Item): Reading {
     parts,
   };
 }
-function prepare(items: Item[], includeTopics: boolean, fixedTopics: string[] = []) {
+async function prepare(items: Item[], includeTopics: boolean, fixedTopics: string[] = []) {
   const docs = items.map(read);
   const topics = includeTopics ? local<{ path: string }[]>(['topics']).map((t) => t.path) : [];
-  progress('向 ' + model + '（high）提交 ' + items.length + ' 份指定资料的文字，生成待审提案…');
-  const drafts = organize(docs, topics);
+  progress('向已接入的 Agent 提交 ' + items.length + ' 份指定资料的文字，生成待审提案…');
+  const drafts = await organize(docs, topics);
   // Local filing choices survive model-assisted summarization without being sent as evidence.
   if (fixedTopics.length)
     for (const d of drafts)
       d.topics = topicLabels([...new Set([...fixedTopics, ...d.topics])].slice(0, 20));
   return local<Item[]>(['propose', '--batch'], {
-    generator: model + ' high',
+    generator: 'Agent',
     updates: items.map((i, n) => ({ id: i.id, token: i.token, changes: drafts[n] })),
   });
 }
@@ -142,23 +142,20 @@ async function run() {
   if (v.help) {
     if (command === 'x') {
       console.log(
-        '用法  ./library x 原帖链接… [--via auto|twitter|public] [--for 采集编号] [--topic 主题] [--note 说明] [--no-organize] [--json]\\n只读目标作者的 X 长文或普通帖。默认复用原件，有 CLI 登录环境时使用 twitter-cli，否则读公开来源。新资料默认由 Codex 生成待审简报。'.replace(
-          '\\n',
-          '\n',
-        ),
+        '用法  ./library x 原帖链接… [--via auto|twitter|public] [--for 采集编号] [--topic 主题] [--note 说明] [--no-organize] [--json]\n只读目标作者的 X 长文或普通帖。默认复用原件，有 CLI 登录环境时使用 twitter-cli，否则读公开来源。未接入 Agent 时只保存原文。已接入时，默认生成待审简报。',
       );
       return;
     }
     if (command === 'synthesize') {
       console.log(
-        '用法  ./library synthesize 主题路径 [--full] [--replace] [--json]\n把该主题及下级主题的原文片段交给 Codex，最多 3 万字。--full 要求全部已解析片段且不超过 15 万字。已有有效版本时须指定 --replace，结果仍需本人审核。',
+        '用法  ./library synthesize 主题路径 [--full] [--replace] [--json]\n把该主题及下级主题的原文片段交给已接入的 Agent，最多 3 万字。--full 要求全部已解析片段且不超过 15 万字。已有有效版本时须指定 --replace，结果仍需本人审核。',
       );
       return;
     }
     console.log(
       command === 'fetch'
-        ? '用法  ./library fetch 原帖链接… | 截图… [--url 原帖链接] [--media] [--note 说明] [--organize] [--with-topics] [--json]\n截图由 Codex 识别。未给链接时按公开作者和标题搜索。只收能核验正文的 X 长文。'
-        : '用法  ./library organize 待审ID… [--with-topics] [--replace] [--json]\n将选定的待审原文和随附说明交给 Codex。--with-topics 同时提供现有主题名，--replace 允许生成新版提案。',
+        ? '用法  ./library fetch 原帖链接… | 截图… [--url 原帖链接] [--media] [--note 说明] [--organize] [--with-topics] [--json]\n截图由已接入的 Agent 识别。未给链接时按公开作者和标题搜索。只收能核验正文的 X 长文。'
+        : '用法  ./library organize 待审ID… [--with-topics] [--replace] [--json]\n将选定的待审原文和随附说明交给已接入的 Agent。--with-topics 同时提供现有主题名，--replace 允许生成新版提案。',
     );
     return;
   }
@@ -181,9 +178,7 @@ async function run() {
     const skip = ['draft', 'approved'].includes(packet.info.status) && !v.replace;
     if (!skip)
       progress(
-        '仅向 ' +
-          primary +
-          '（xhigh）提交所选主题的 ' +
+        '向已接入的 Agent 提交所选主题的 ' +
           packet.documents.length +
           ' 份资料，共 ' +
           packet.chars +
@@ -194,7 +189,7 @@ async function run() {
       ? { ...packet.info, unchanged: true }
       : local<Record<string, unknown>>(
           ['propose', 'study', path, '--token', packet.token, ...flags],
-          synthesize(packet),
+          await synthesize(packet),
         );
     console.log(
       json
@@ -203,7 +198,7 @@ async function run() {
             path +
               '  ' +
               (skip
-                ? '沿用当前综合，未调用模型。需要重写可用 --replace。'
+                ? '沿用当前综合，未调用 Agent。需要重写可用 --replace。'
                 : result.unchanged
                   ? '与当前版本一致。'
                   : '新综合已存为草稿。请在工作台核对来源并由本人审阅。'),
@@ -287,8 +282,8 @@ async function run() {
           if (!v.media || complete || item.status !== 'pending') cached.set(i, item);
         }
       const fresh = [...images.keys()].filter((i) => !cached.has(i));
-      if (fresh.length) progress('用 Codex 识别 ' + fresh.length + ' 张截图的账号、标题和开头…');
-      const clues = fresh.length ? identify(fresh.map((i) => images[i])) : [];
+      if (fresh.length) progress('用已接入的 Agent 识别 ' + fresh.length + ' 张截图的账号、标题和开头…');
+      const clues = fresh.length ? await identify(fresh.map((i) => images[i])) : [];
       for (const [pos, c] of clues.entries()) {
         const i = fresh[pos];
         try {
@@ -300,7 +295,7 @@ async function run() {
       if (known.length) known.forEach((c, i) => candidates.set(i, [c]));
       else if (expected.size) {
         progress('按公开账号和标题定位原帖…');
-        const results = discover([...expected.values()]);
+        const results = await discover([...expected.values()]);
         [...expected.keys()].forEach((i, n) =>
           candidates.set(
             i,
@@ -338,7 +333,11 @@ async function run() {
       }
     }
   }
-  if (v.organize || command === 'organize' || (command === 'x' && !v['no-organize'])) {
+  if (
+    v.organize ||
+    command === 'organize' ||
+    (command === 'x' && !!process.env.LIBRARY_AGENT && !v['no-organize'])
+  ) {
     const selected = [
       ...new Map(
         items
@@ -354,7 +353,7 @@ async function run() {
     ];
     if (selected.length) {
       try {
-        const changes = prepare(selected, !!v['with-topics'], fixedTopics);
+        const changes = await prepare(selected, !!v['with-topics'], fixedTopics);
         for (const i of items) {
           const result = changes.find((x) => x.id === i.id);
           if (result) Object.assign(i, result);

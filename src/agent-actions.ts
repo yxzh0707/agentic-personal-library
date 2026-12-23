@@ -648,7 +648,7 @@ async function decision(db: DatabaseSync, dir: string, v: Props, confirm: Bindin
     const topic = action === 'pause' || action === 'resume';
     ensure(all || topic || action === 'include' || action === 'exclude', '请选择观察范围');
     if (
-      !(await confirm(operation + '\n仅改变今后增量观察的取材规则。开启后，选中原文可能交给已配置的模型。'))
+      !(await confirm(operation + '\n仅改变今后增量观察的取材规则。开启后，选中原文可能交给你接入的 Agent。'))
         .confirmed
     )
       return { applied: false };

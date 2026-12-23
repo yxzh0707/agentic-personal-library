@@ -462,7 +462,7 @@ export async function respond(db: DatabaseSync, request: Ask): Promise<Reply> {
     ensure(operations.includes(action), '助手提出了未开放的操作。');
     ensure(
       Array.isArray(result.calls) && result.calls.length <= answerLimits.calls,
-      '模型请求了过多工具，请缩小问题再试。',
+      'Agent 请求了过多工具，请缩小问题再试。',
     );
     if (result.calls.length) {
       ensure(toolsOpen, '助手需要继续查证，请缩小问题范围。');
@@ -471,7 +471,7 @@ export async function respond(db: DatabaseSync, request: Ask): Promise<Reply> {
         const op = fields(input, ['name', 'document', 'part', 'query']);
         ensure(
           typeof op.name === 'string' && Object.hasOwn(tools, op.name),
-          '模型提出了未注册的操作，已阻止。',
+          'Agent 提出了未注册的操作，已阻止。',
         );
         const name = op.name as keyof typeof tools;
         try {

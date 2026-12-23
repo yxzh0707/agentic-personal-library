@@ -1,7 +1,8 @@
 // A private pipe keeps child-process privileges out of the HTTP reader.
-// Only fixed model operations and an existing X request may cross this pipe.
+// Only defined tasks, index operations and existing X requests cross this pipe.
 import { encoder, type Encoder } from '../src/retrieval.ts';
 import type { LocalRequest } from '../src/query.ts';
+import { executable } from '../src/agent-bridge.ts';
 import { agentRunner } from './agent-runner.ts';
 import type { AgentJob } from '../src/agent-model.ts';
 import { fork, spawn, type ChildProcess } from 'node:child_process';
@@ -10,13 +11,18 @@ import { resolve, join } from 'node:path';
 const root = resolve(import.meta.dirname, '..');
 const vault = process.env.LIBRARY_HOME!;
 const args = process.argv.slice(2);
-const { LIBRARY_MAIN_MODEL, LIBRARY_TEXT_MODEL } = process.env;
-const offline = args.includes('--offline') || !LIBRARY_MAIN_MODEL || !LIBRARY_TEXT_MODEL;
+let offline = args.includes('--offline') || !process.env.LIBRARY_AGENT;
+if (!offline) {
+  try {
+    executable(process.env.LIBRARY_AGENT);
+  } catch {
+    offline = true;
+    console.error('本机 Agent 不可用，工作台以离线模式启动。');
+  }
+}
 const env: NodeJS.ProcessEnv = {
   LIBRARY_HOME: vault,
   LIBRARY_NAV_PIPE: '1',
-  LIBRARY_MAIN_MODEL,
-  LIBRARY_TEXT_MODEL,
   LIBRARY_X_PIPE: offline ? '' : '1',
   LIBRARY_AGENT_PIPE: offline ? '' : '1',
   LIBRARY_ON_DEMAND: !offline && args.includes('--on-demand') ? '1' : '',

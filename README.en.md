@@ -4,7 +4,7 @@
 
 A local knowledge base for people and agents. Keep the original material, read across topics, and record what happened when you put an idea to work. When you return to a project, you can ask three separate questions. **What did the source say? Which conclusions did we accept? What happened in practice?** Follow each citation back to a version and a passage.
 
-The workbench, CLI and agent tools share a SQLite store and the same review rules. Core features run locally after installing the Node.js dependencies. Models, online accounts and vector indexing are optional. The interface is primarily in Chinese.
+Your agent can use the library through the command line or MCP over standard input and output. You choose the agent, model and reasoning settings on the client side. The library supplies no defaults for them. The library handles storage, retrieval, evidence and owner review. The local workbench uses the same SQLite store and works on its own after installation. Its interface is primarily in Chinese.
 
 ## Start with one document
 
@@ -49,7 +49,7 @@ The [reading feed](http://127.0.0.1:4178/#feed) opens on recent additions. Filte
 
 - **Read and search locally.** Open the [assistant panel](http://127.0.0.1:4178/?assistant=ask) and use 本机查找 to inspect matching passages. Offline lookup shows evidence without generating an answer. Ordinary imports are available by default. Narrow the scope to a topic, project, document or reviewed sources.
 - **Stay in your existing agent conversation.** Any agent with access to the local project can call the CLI below directly, even when the workbench is stopped. From the workbench, choose a scope, enter a question and select 外部 Agent to preview and copy a read-only task into your conversation. It contains the question, scope and lookup instructions. It includes no automatic excerpts or previous turns. Running the lookup gives that agent access to the scoped results.
-- **Chat in the workbench.** Configure the optional online assistant below and select 问助手 to ask follow-ups, open citations or prepare drafts for review. Browsing another document keeps the conversation in its original scope.
+- **Chat in the workbench.** Connect your own agent as described below and select 问助手 to ask follow-ups, open citations or prepare drafts for review. Browsing another document keeps the conversation in its original scope.
 
 ## How a source becomes evidence
 
@@ -57,7 +57,8 @@ The [reading feed](http://127.0.0.1:4178/#feed) opens on recent additions. Filte
 flowchart TB
   H("Person · workbench") --> I["Intake, scope and revision checks"]
   A("External agent · MCP / CLI") --> I
-  B("In-app assistant · optional") --> I
+  H -.->|Optional task| B("Agent of your choice")
+  B -->|Structured result| I
   I --> S[("SQLite · originals, versions and drafts")]
   S --> D["Reading feed and research collections"]
   S --> F["Full-text search"]
@@ -118,7 +119,7 @@ Open 知识助手 → 领域调研 and give the assistant a goal. You can leave 
      ./library inspect tool --json
    ```
 
-2. With the on-demand assistant enabled, choose 生成调研计划. The primary model sees the goal and a bounded set of excerpts. It proposes one to five questions with verification criteria and references. Edit, add or remove questions, disable individual searches, or choose 只用库内资料 to skip public search. Refresh the plan after source, review or scope changes.
+2. With the on-demand assistant enabled, choose 生成调研计划. Your agent receives the goal and a bounded set of excerpts. It proposes one to five questions with verification criteria and references. Edit, add or remove questions, disable individual searches, or choose 只用库内资料 to skip public search. Refresh the plan after source, review or scope changes.
 3. Remove private details from the public queries before confirming them. Search workers receive only these queries, research directions, channel preferences and earlier public findings. A round investigates one public question, may run several searches and selects up to three sources. The default cap is three rounds, adjustable from one to five. Local lookup and synthesis use no rounds. You can run the first two independent questions in parallel. Each consumes one round. Remaining rounds follow specific gaps.
 4. Check the overview, findings, application, limits and exercise. The panel reports how many originals and passages were sampled. Large topics may be only partially covered. Web evidence requires an opened page, attribution and a matching quote. Check context before drawing conclusions. If synthesis fails, retry with the collected evidence alone.
 
@@ -139,20 +140,20 @@ The report stays in the temporary session. Prepare a draft from the originals fo
 
 **In the workbench**, use the plus button next to the assistant composer or drop a document into the conversation. You can write your question first. Check the source, speaker and preview, then save it. The assistant selects the new source and keeps your question unsent. Open a citation to jump to the passage. Offline mode supports lookup. Enable on-demand mode below for follow-up questions and drafting.
 
-**In a local client**, initialize the vault first. With Codex CLI installed and signed in, the first command opens a project conversation. The remaining commands show other entry points. The connection uses standard input and output, with no additional port or global configuration change.
+**From an existing agent**, call `./library inspect tool --json` for read-only queries or `./library tool --json` for authorized work. For an MCP client that supports local standard input and output, generate a configuration below and use it in that client. Generating JSON starts no agent, opens no port and leaves global settings untouched.
 
 ```sh
-./library agent --project demo
-./library agent --read-only
-./library agent --owner
+./library agent --read-only --json
 ./library agent --project demo --json
+./library agent --owner --json
 ./library tools --json
 printf '%s' '{"name":"rehearse_feedback"}' | ./library inspect tool --json
 ```
 
 - A regular client can read, deliver documents, sync and propose drafts. `--project demo` limits this connection to a project and hides library-wide management. Read-only mode has no writes. Reserve `--owner` for your own interactive client. Approvals, withdrawals, restores and settings changes require an individual confirmation in a supported client. A decline, timeout or unsupported client leaves the vault unchanged. The workbench remains available for review. Keep strategy credentials out of model inputs.
-- For another local MCP client, generate a configuration with `--json` or copy it from 外部 Agent in the assistant. The client starts `./library mcp`. Configuration contains local paths. Paste it only into trusted client settings. A project selection limits tool calls on this connection. It cannot restrict the host's own file access. The library does not collect other agents' private sessions or memories.
+- You can also copy the configuration from 外部 Agent in the assistant. The client starts `./library mcp`. Keep the generated machine paths private. Project scope limits library tools for that connection. The host process retains its own system permissions.
 - `./library tools --json` lists actions and arguments. `./library tool --json` accepts one request containing `name` on stdin. For read-only access use `./library inspect tools --json` and `./library inspect tool --json`. An `ingest` call with a URL alone queues a request. Deliver the source when you have its text. You can explicitly start configured X collection in the workbench or with `./library x`.
+- Optionally set `LIBRARY_AGENT_SESSION` to the absolute path of your interactive launcher. Running `./library agent --read-only` without `--json` starts that program with an inherited terminal and the local connection in `LIBRARY_MCP_CONFIG`. This is independent of the optional workbench adapter.
 
 | Task | Actions and results |
 | --- | --- |
@@ -163,7 +164,7 @@ printf '%s' '{"name":"rehearse_feedback"}' | ./library inspect tool --json
 
 ### Incremental updates and task feedback
 
-Choose 项目工具 → 同步资料 to compare selected documents. For a dedicated directory, run `./library agent --project demo --folder /absolute/path/to/docs` and ask the assistant to show changes since the previous sync. `sync_project` previews either selected `files` or the bound folder with `fromFolder: true`. After checking the changes, repeat the same parameters with the preview `token`. If the file set changes, preview again. Partial lists affect only supplied paths. Missing files retain history without falling back to old versions. The library does not watch or modify the source folder. The browser accepts 18 MiB per batch. A directory sync accepts up to 500 files and 48 MiB combined, with 12 MiB per file.
+Choose 项目工具 → 同步资料 to compare selected documents. For a dedicated directory, run `./library agent --project demo --folder /absolute/path/to/docs --json`, import the resulting configuration, and ask the assistant to show changes since the previous sync. `sync_project` previews either selected `files` or the bound folder with `fromFolder: true`. After checking the changes, repeat the same parameters with the preview `token`. If the file set changes, preview again. Partial lists affect only supplied paths. Missing files retain history without falling back to old versions. The library does not watch or modify the source folder. The browser accepts 18 MiB per batch. A directory sync accepts up to 500 files and 48 MiB combined, with 12 MiB per file.
 
 1. Check the objective, current versions and approved lessons. Within a project, ask “What is the current registration process?” or “Compare the current version with the previous one.” For “What feedback is there for QA-317?”, the assistant searches current reports before choosing excerpts. Use `handoff` with `query` to search outcomes and quotations, or `task` to filter by task name including historical reports.
 2. Record only the results you explicitly want to keep. Use `feedback` with `suggestion` for a proposed next step. An `observed` report includes expectations, action, outcome, limitations, next step and versioned quotations. Separate lessons `considered` from those `used`. Supporting or challenging a lesson requires new source evidence.
@@ -190,21 +191,51 @@ uv pip install --python .local/bge/bin/python -r scripts/requirements.txt
 
 Run `./library embed --passages` explicitly to also index individual passages from formal sources. Use `--lexical` to skip semantic ranking for one query. Full-text and exact search work without a model.
 
-### Online assistant and collection
+### Connect an agent to the workbench (optional)
 
-If needed, install and authenticate the Codex CLI. Set `LIBRARY_MAIN_MODEL` to a model supporting `xhigh` and `LIBRARY_TEXT_MODEL` to one supporting `high`. Stop the current workbench before switching modes on the same port. Drafts still require owner review.
+Skip this section when using the CLI or MCP from your existing agent. To ask questions in the browser, point the workbench to a **trusted local executable**. Its job is to call your chosen agent and return structured results. A conversational CLI usually needs a small adapter to translate requests and replies.
 
-| Command | When a model is used |
+```sh
+# Replace the path with your adapter. Stop any previous server on this port first.
+LIBRARY_AGENT="/absolute/path/to/adapter" ./library workbench --on-demand
+```
+
+To switch agents, restart the workbench with a different compatible executable. Configure the model and reasoning settings in that program or let it use its own defaults. The code and vault stay the same.
+
+| Startup | When the workbench calls the agent |
 | --- | --- |
-| `./library workbench --offline` | Local reading, search, review and optional local encoding only |
-| `./library workbench --on-demand` | Only when you submit a question, request a draft, start research or explicitly run an incremental review. Opening the page never processes a backlog |
-| `./library workbench` | In addition to interactive requests, opening or returning to the workbench can process material through yesterday if the owner enabled daily observations |
+| No task executable, or `--offline` | Local reading, search, review and optional local encoding only |
+| Configured, with `--on-demand` | Only when you request an answer, research, processing or an observation |
+| Configured, with `./library workbench` | Also runs opted-in daily observations through yesterday when you open or return to the workbench |
 
-The workbench stays offline if either model is unset. On-demand mode leaves the saved daily observation setting intact.
+<details>
+<summary>Adapter protocol for developers</summary>
 
-For a dedicated read-only Codex session in a terminal, set `LIBRARY_MAIN_MODEL` and run `./library codex`. An existing agent can call `inspect` directly.
+Optionally store a private binding outside the checkout in `$XDG_CONFIG_HOME/agentic-personal-library/connection` (default `~/.config/agentic-personal-library/connection`). Use one absolute path per line in this order — checkout root (from `pwd -P`), task adapter, optional terminal launcher. Leave unused program lines blank. Keep the file readable and writable only by you. It applies only to that checkout and its default `vault/` when neither environment variable is set. Set `LIBRARY_AGENT=` to bypass the file for one command.
 
-Online answers and synthesis may send selected excerpts to a model provider. Public research uses separately confirmed queries. The quote verifier may fetch an opened public page again without login credentials. `./library x` can use a configured twitter-cli or public sources, subject to authentication and availability. Check the sharing scope and permissions first.
+Each task starts a fresh process in a temporary directory. The executable path must be absolute. Read one UTF-8 JSON line from standard input.
+
+| Field | Meaning |
+| --- | --- |
+| `version` | Protocol version, currently `1` |
+| `task` | `answer`, `organize`, `reflect`, `study`, `outline`, `web`, `report`, `identify` for screenshots or `discover` for public post lookup |
+| `prompt`, `schema` | Instructions and selected material, plus the JSON Schema for the result |
+| `web` | Only `web` and `discover` permit public searches. The adapter must enforce this restriction |
+| `images` | Temporary image paths for `identify`, otherwise an empty array |
+
+Write one JSON event per line to standard output. End with `{"type":"result","data":{...}}` where `data` satisfies the supplied schema, then exit with status 0. Send logs to standard error. For example, an answer can refer to evidence number 1 if the request provided that reference.
+
+```json
+{"type":"result","data":{"paragraphs":[{"text":"Check the source revision before handoff.","refs":[1]}],"calls":[],"action":"none","instruction":""}}
+```
+
+Public searches can first emit `{"type":"search","query":"...","results":[{"url":"...","title":"...","opened":true,"snippet":"..."}]}`. Derive these records from tool events. Set `opened` only after actually opening a page. Search hits alone remain leads. See the [task definitions](src/agent-model.ts), [bridge](src/agent-bridge.ts) and [standalone tests](test/agent-bridge.test.ts).
+
+The CLI uses this interface for `organize`, `synthesize` and image tasks. The adapter manages authentication, execution and any runtime settings. The workbench passes a minimal process environment and the current request. A temporary directory does not restrict system permissions. Use only trusted programs and constrain their file and network access.
+
+</details>
+
+Agent tasks may include the question, recent turns and selected passages. Public research uses separately confirmed search queries. The verifier may fetch an opened page again without login credentials. `./library x` can use a configured twitter-cli or public sources. Keep client configuration, credentials and material out of Git.
 
 ## Local data and checks
 

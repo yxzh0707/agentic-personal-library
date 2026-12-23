@@ -132,7 +132,7 @@ export function updatePlan(form) {
       ? '已选 ' + n + ' 个公开问题，超过 ' + limit + ' 轮上限。请减少联网问题或调整上限。'
       : n
         ? '将联网查证 ' + n + ' 个问题，最多 ' + limit + ' 轮。只发送勾选的公开检索题和后续公开发现。'
-        : '本次不公开搜索。主模型只用当前范围的片段和已审知识整理讨论稿。';
+        : '本次不公开搜索。接入的 Agent 只用当前范围的片段和已审知识整理讨论稿。';
   $('[data-plan-cost]', form).classList.toggle('agent-warn', n > limit);
   const add = $('[data-add-task]', form);
   if (add) add.hidden = rows.length >= 5;
@@ -200,7 +200,7 @@ export function researchView(r, { info, scopeName, scopeOptions, formal, previou
     ${r.error ? `<p class="agent-warn" role="alert">${esc(r.error)}</p>` : ''}
     ${
       info.online
-        ? `<small data-plan-cost aria-live="polite">${ready ? '请检查检索题中是否有私人信息。' : '拟定计划时，Codex 会收到目标和必要的库内片段。'}</small>
+        ? `<small data-plan-cost aria-live="polite">${ready ? '请检查检索题中是否有私人信息。' : '拟定计划时，Agent 会收到目标和必要的库内片段。'}</small>
       <button class="primary" type="submit" ${!ready ? 'data-outline' : ''}>${icon(ready ? 'magnify' : 'spark', 16)}<span data-submit-label>${ready ? '确认并开始调研' : '生成调研计划'}</span></button>`
         : ''
     }

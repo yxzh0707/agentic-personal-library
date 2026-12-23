@@ -370,8 +370,8 @@ function xIntake(refresh, onTask, source = '', task = null, context = {}) {
     <label>X 或 Twitter 原帖链接<input name="url" type="url" required maxlength="2048" autocomplete="off" ${task ? 'readonly' : ''}></label>
     ${task ? '' : topicInput(context.topics)}
     ${!task && context.note ? '<label>采集说明 <small>仅保存在本机任务中</small><textarea name="note" maxlength="3000" rows="2"></textarea></label>' : ''}
-    <label class="x-check"><input name="summarize" type="checkbox" checked>交给 Codex 生成简报、摘录与主题建议</label>
-    <p class="tip">仅请求这一条原帖。优先使用已配置的 twitter-cli，否则使用公开的 FxTwitter 服务。勾选整理后会把这篇文字发给 Codex，原文直接入库，整理稿待审。</p>
+    <label class="x-check"><input name="summarize" type="checkbox" checked>交给 已接入的 Agent 生成简报、摘录与主题建议</label>
+    <p class="tip">仅请求这一条原帖。优先使用已配置的 twitter-cli，否则使用公开的 FxTwitter 服务。勾选整理后会把这篇文字发给 已接入的 Agent，原文直接入库，整理稿待审。</p>
     <p class="tip x-state" role="status" hidden></p></div>
     ${footer('读取并暂存')}</form>`,
     'intake-dialog',
