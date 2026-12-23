@@ -49,11 +49,11 @@ let token = '',
 export const setToken = (t) => {
   token = t;
 };
-export async function api(path, data, reading = data?.type === 'personal') {
+export async function api(path, data, reading = data === undefined || data?.type === 'personal') {
   const res = await fetch(
     '/api/' + path,
     data === undefined
-      ? { cache: 'no-store', headers: { 'X-Library-View': 'personal' } }
+      ? { cache: 'no-store', headers: reading ? { 'X-Library-View': 'personal' } : {} }
       : {
           method: 'POST',
           headers: {

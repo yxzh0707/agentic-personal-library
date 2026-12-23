@@ -30,6 +30,14 @@ Open the [local workbench](http://127.0.0.1:4178/), search for `QA-172` and open
 
 The intake is text-oriented. Run OCR on scanned pages first. Keep media projects and spreadsheets in their source system. `--project` and `--path` record a text snapshot and its relative path. The library does not monitor that directory.
 
+## Read originals in one stream
+
+The [reading feed](http://127.0.0.1:4178/#feed) opens on recent additions. Filter by topic (主题), browse a research collection (调研), or open the reading queue (稍后读). The directory and side-by-side reader remain under 资料库. On desktop, press `J` or `K` for the next or previous item.
+
+- **Read.** Short posts appear in full. Expand long documents inline or select a title for focused reading. Going back restores your place. Conversations retain their speakers. The reading panel shows section links, related sources and accepted material. On narrow screens use 随文研读.
+- **Ask.** Choose 问这篇 to scope the assistant to the source. Select text and use 问选段 to prepare an editable question with a passage reference. Sending is a separate action. Offline mode uses local lookup. Scrolling does not run a model.
+- **Keep a place.** Use the clock to read later, the bookmark to save a favorite, and the pen to keep one editable local note per source. Notes stay out of search, agent context and review. Removal requires confirmation and items can be restored from the trash. Owner-only documents stay outside the feed.
+
 ## Choose an entry point
 
 - **Read and search locally.** Open the [assistant panel](http://127.0.0.1:4178/?assistant=ask) and use 本机查找 to inspect matching passages. Offline lookup shows evidence without generating an answer. Ordinary imports are available by default. Narrow the scope to a topic, project, document or reviewed sources.
@@ -44,6 +52,7 @@ flowchart TB
   A("External agent · MCP / CLI") --> I
   B("In-app assistant · optional") --> I
   I --> S[("SQLite · originals, versions and drafts")]
+  S --> D["Reading feed and research collections"]
   S --> F["Full-text search"]
   S --> N["Wiki · optional vectors"]
   S --> R{"Owner review"}
@@ -60,7 +69,7 @@ flowchart TB
   classDef record fill:#f4f5f7,stroke:#89929e,color:#1a2028
   classDef check fill:#364152,stroke:#98a6b8,color:#ffffff
   class H,A,B,Q surface
-  class S,F,N,E,K,L,T record
+  class S,D,F,N,E,K,L,T record
   class I,R check
 ```
 
@@ -106,7 +115,18 @@ Open 知识助手 → 领域调研 and give the assistant a goal. You can leave 
 3. Remove private details from the public queries before confirming them. Search workers receive only these queries, research directions, channel preferences and earlier public findings. A round investigates one public question, may run several searches and selects up to three sources. The default cap is three rounds, adjustable from one to five. Local lookup and synthesis use no rounds. You can run the first two independent questions in parallel. Each consumes one round. Remaining rounds follow specific gaps.
 4. Check the overview, findings, application, limits and exercise. The panel reports how many originals and passages were sampled. Large topics may be only partially covered. Web evidence requires an opened page, attribution and a matching quote. Check context before drawing conclusions. If synthesis fails, retry with the collected evidence alone.
 
-The report stays in the temporary session. Research does not automatically archive full pages. 核对并保存选摘 stores the verified excerpt and its provenance as a separate source. For future reuse, prepare a topic draft from the originals and review it separately. Topics and research use the latest saved project files by default. Open project history to inspect older versions.
+### Where the sources go
+
+When you confirm a workbench plan, 收录原文并生成阅读合集 is checked by default. Use 阅读本次资料 in the report or visit [research collections](http://127.0.0.1:4178/#feed?tab=research). Related originals are ordered by foundations, cases, comparisons, counterexamples and checks. A local-only study links to existing originals. Uncheck the option for a one-off investigation. Preparing a plan or calling the read-only `research_brief` tool never saves sources.
+
+| What the verifier obtained | Result |
+| --- | --- |
+| Public article text containing the quotation | The extracted text, source and access date become searchable. Images, dynamic sections and attachments may be absent |
+| An attributed, matching quote from an opened page | A clearly marked web excerpt. You can also confirm individual excerpts manually |
+| A search hit, retention restriction or unverified source | Eligible links remain leads, excluded from the source count |
+| A known or changed source | Matching content at the same source within the same scope reuses the original. Changes retain prior versions. Older collections point to the version read at the time |
+
+The report stays in the temporary session. Prepare a draft from the originals for the owner to review before reusing conclusions. If synthesis fails after verification, captured originals can still be read and synthesis can be retried without a new search. Stopping an unfinished investigation skips capture. Past investigations are never fetched retroactively.
 
 ## Working through an agent
 

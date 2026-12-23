@@ -18,7 +18,8 @@ import {
   openModal,
   closeButton,
 } from './ui.js';
-import { author, timeLink, clipNote } from './reader.js';
+import { readingFeed } from './feed.js';
+import { author, timeLink, clipNote, assetURL } from './reader.js';
 import { visits, wikiAddress, parseWiki } from './navigation.js';
 import { atlas, atlasState, startAtlas, snapshotAtlas } from './atlas.js';
 import { atlasDirectory, projectURL } from './graph.js';
@@ -58,7 +59,9 @@ function hint() {
   meaningButton();
 }
 compact.addEventListener('change', hint);
+let stream, feedPlace;
 const pathNames = {
+  feed: '阅读流',
   library: '资料库',
   favorites: '我的收藏',
   trash: '回收站',
@@ -93,7 +96,7 @@ let docs = [],
   sort = 'added',
   searchOrder = 'match',
   detail = 'text',
-  page = 'library',
+  page = 'feed',
   current = null;
 let tasks = [],
   projects = [],
@@ -193,7 +196,7 @@ function nav() {
        <button data-do="nav-tools" title="前往工作台导航">工作台 ${icon('down', 13)}</button></div>
       ${directory.roots.map(areaLink).join('')}</div>`
       : '') +
-    `<div class="nav-group">${row('library', 'library', docs.length)}${row('favorites', 'bookmark')}${row('wiki', 'network')}${row('pending', 'inbox', reviewCount())}${row('experience', 'idea', lessons.length)}
+    `<div class="nav-group">${row('feed', 'book')}${row('library', 'library', docs.length)}${row('favorites', 'bookmark')}${row('wiki', 'network')}${row('pending', 'inbox', reviewCount())}${row('experience', 'idea', lessons.length)}
  ${row('requests', 'tray', tasks.filter((t) => ['queued', 'collecting'].includes(t.status)).length || undefined)}${row('trash', 'trash')}</div>
  <div class="nav-group"><div class="eyebrow">学习与调研</div>
  <button class="nav-row" data-agent="research">${icon('magnify', 19)}<span>领域调研</span></button>
@@ -502,6 +505,10 @@ function drawPanel(part = 0) {
   }
 }
 function draw() {
+  const scroll = feedPlace ?? stream?.where();
+  feedPlace = null;
+  stream?.destroy();
+  stream = null;
   main.dataset.ready = '1';
   closeResearch?.();
   closeResearch = null;
@@ -509,6 +516,40 @@ function draw() {
   mapView = null;
   nav();
   helper.changed();
+  if (page === 'feed') {
+    generation++;
+    current = null;
+    stream = readingFeed(
+      main,
+      {
+        sources,
+        lessons,
+        guides,
+        found,
+        query: look.value,
+        match,
+        changed: helper.changed,
+        read: inlineRead,
+        ask: helper.askSource,
+        switch: (suffix, path) => go('feed', '', suffix, { feedPath: path }),
+        experience: async (id) => {
+          await go('experience');
+          if (page === 'experience') await showItem(id, true);
+        },
+        image: (d, n) => {
+          const a = d.assets.find((v) => v.n === n);
+          if (!a) return;
+          openModal(
+            `<div class="modal-h"><h2 id="modal-title">${esc(d.title)}</h2>${closeButton()}</div>
+        ${a.kind === 'video' ? `<video controls src="${assetURL(d, n)}"></video>` : `<img src="${assetURL(d, n)}" alt="${esc(d.title)}">`}`,
+            'feed-picture',
+          );
+        },
+      },
+      scroll,
+    );
+    return stream.ready;
+  }
   if (page === 'favorites' || page === 'trash') {
     const ticket = ++generation;
     current = null;
@@ -706,7 +747,7 @@ function readingTarget() {
 }
 function moveInline(fragment) {
   if (
-    !/^(?:(?:wiki|library)\?project=|(?:library|favorites|trash|requests|pending|experience|wiki|study|study\?pending|experiments|strategies)$|(?:topic|study|wiki|experiments|strategies)\/)/.test(
+    !/^(?:(?:wiki|library)\?project=|(?:feed|library|favorites|trash|requests|pending|experience|wiki|study|study\?pending|experiments|strategies)$|(?:topic|study|wiki|experiments|strategies)\/)/.test(
       fragment,
     )
   )
@@ -733,6 +774,7 @@ const trail = visits(main, () => ({
   detail,
   query: ['study', 'requests', 'experiments', 'strategies'].includes(page) ? '' : look.value,
   atlas: page === 'wiki' ? snapshotAtlas(main) : null,
+  feed: page === 'feed' ? stream?.where() : null,
 }));
 async function go(key, area = '', suffix = '', wiki = {}) {
   dismissReader();
@@ -752,9 +794,15 @@ async function go(key, area = '', suffix = '', wiki = {}) {
     else history.replaceState(null, '', hash);
   }
   const visit = trail.arrive();
-  const saved = visit?.page === key && visit.topic === area ? visit : null;
+  const saved = !wiki.added && visit?.page === key && visit.topic === area ? visit : null;
   look.removeAttribute('aria-busy');
   page = key;
+  if (key === 'feed')
+    feedPlace = wiki.added
+      ? { added: wiki.added }
+      : wiki.feedPath
+        ? { topic: wiki.feedPath }
+        : saved?.feed || {};
   projectId = key === 'library' ? new URLSearchParams(suffix).get('project') || '' : '';
   topic = area;
   filter = saved?.filter ?? 'all';
@@ -791,6 +839,20 @@ function fromURL() {
     if (location.hash === originHash && parentView?.isConnected) return;
   }
   const hash = location.hash.slice(1);
+  if (hash.startsWith('feed?')) {
+    const search = new URLSearchParams(hash.slice(5));
+    const id = search.get('batch'),
+      tab = search.get('tab');
+    return go(
+      'feed',
+      '',
+      /^[a-f0-9]{20}$/.test(id)
+        ? '?batch=' + id
+        : ['later', 'topics', 'research'].includes(tab)
+          ? '?tab=' + tab
+          : '',
+    );
+  }
   if (hash.startsWith('library?project=')) {
     const id = new URLSearchParams(hash.slice(8)).get('project');
     return go('library', '', id ? '?project=' + encodeURIComponent(id) : '');
@@ -822,7 +884,7 @@ function fromURL() {
     } catch {}
   }
   if (hash === 'compare') history.replaceState(null, '', '#library');
-  return go(Object.hasOwn(pathNames, hash) ? hash : 'library');
+  return go(Object.hasOwn(pathNames, hash) ? hash : hash ? 'library' : 'feed');
 }
 async function refresh(focusId = '', initial = false, afterReview = false) {
   const run = ++loadSeq;
@@ -863,6 +925,15 @@ async function refresh(focusId = '', initial = false, afterReview = false) {
     $('#signal').textContent = '本机资料库';
     await helper.configure(info.agent, initial ? fromURL() : undefined);
     if (run !== loadSeq) return;
+    if (
+      focusId &&
+      page === 'feed' &&
+      panel.hidden &&
+      sources.some((d) => d.id === focusId && !d.superseded)
+    ) {
+      await go('feed', '', '', { added: focusId });
+      return;
+    }
     if (focusId) {
       trail.remember();
       const entry = [...docs, ...lessons].find((d) => d.id === focusId);
@@ -939,7 +1010,9 @@ async function searchHere(byMeaning = false) {
   look.setAttribute('aria-busy', 'true');
   try {
     const hits =
-      q && page !== 'favorites' && page !== 'trash' ? await api('find?q=' + encodeURIComponent(q)) : [];
+      q && page !== 'favorites' && page !== 'trash'
+        ? await api('find?q=' + encodeURIComponent(q), undefined, page !== 'feed')
+        : [];
     if (key !== querySeq) return;
     if (byMeaning === true && q && !$('#by-meaning').hidden) {
       const project = projectId || (page === 'wiki' && topic.startsWith('/') ? topic.slice(1) : '');
@@ -1051,6 +1124,7 @@ window.addEventListener('keydown', async (e) => {
     const node = $(
       '#main [data-graph]:not([hidden]) :is([data-node],[data-center])[aria-pressed=true],#main [data-index]:not([hidden]) .tree-row[aria-pressed=true],#main [data-documents]:not([hidden]) .branch-fork:not([hidden]) [data-article]',
     );
+    if (page === 'feed') return $('.feed-post', main)?.focus({ preventScroll: true });
     if (page === 'wiki') return node?.focus({ preventScroll: true });
     if (selected && main.classList.contains('shelf')) {
       if (mobile.matches) openPreview();
@@ -1187,6 +1261,7 @@ document.addEventListener('click', async (e) => {
     });
   if (action === 'task-open') return inlineRead(id);
   const doneTask = async (id) => {
+    if (page === 'feed' && typeof id === 'string') return refresh(id);
     await refresh('', false, true);
     if (typeof id === 'string' && docs.some((d) => d.id === id && d.status !== 'personal')) {
       go(needsReview(docs.find((d) => d.id === id)) ? 'pending' : 'library');
@@ -1219,12 +1294,14 @@ const helper = installAssistant({
     const path = activePath.startsWith('/') ? '' : activePath;
     const id = !panel.hidden
       ? readingTarget()?.id
-      : page === 'wiki'
-        ? atlasState.source
-        : ['library', 'pending'].includes(page) &&
-            (!mobile.matches || main.classList.contains('detail-open'))
-          ? selected
-          : '';
+      : page === 'feed'
+        ? stream?.current()
+        : page === 'wiki'
+          ? atlasState.source
+          : ['library', 'pending'].includes(page) &&
+              (!mobile.matches || main.classList.contains('detail-open'))
+            ? selected
+            : '';
     const doc = id && docs.find((d) => d.id === id);
     return {
       path,

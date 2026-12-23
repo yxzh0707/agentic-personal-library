@@ -68,7 +68,7 @@ function roundView(job, r, i) {
       <small>${esc(l.author || new URL(l.url).hostname)} · ${l.matched && l.author ? (l.verified === 'page' ? '原页逐字匹配' : '片段匹配') : l.opened ? '仅作线索 · 未进入回答依据' : '只见搜索结果'}</small>
       <p>${esc(l.contribution)}</p>
       ${l.quote ? `<blockquote>${esc(l.quote)}</blockquote>` : ''}
-      ${l.saved ? cite(l.saved, 1, '原文已入库 · ' + l.label) : l.quote && l.author && job.status !== 'running' ? `<button class="quiet" data-candidate="${i}-${n}">${icon('plus', 14)}核对并保存选摘</button>` : ''}
+      ${l.saved ? cite(l.saved, 1, '原文已入库 · ' + l.label) : l.restricted ? '网页限制留存' : l.quote && l.author && job.status !== 'running' ? `<button class="quiet" data-candidate="${i}-${n}">${icon('plus', 14)}核对并保存选摘</button>` : ''}
       </article>`,
      )
      .join('')}</details>`;
@@ -82,6 +82,22 @@ const engineLabel = (info, text = false) => {
   );
   return esc(label) + (text ? ' · high' : ' · xhigh');
 };
+function archiveStatus(job) {
+  if (job.archiveError) return `<p class="agent-warn" role="alert">${esc(job.archiveError)}</p>`;
+  const b = job.batch;
+  if (!b) return '';
+  const fresh = b.items.filter((i) => i.state !== 'existing');
+  const n = fresh.filter((i) => i.kind === 'page').length;
+  const counts = [
+    n && n + ' 篇网页正文',
+    fresh.length - n && fresh.length - n + ' 份选摘',
+    b.items.length - fresh.length && b.items.length - fresh.length + ' 份已有原件',
+    b.links.length && b.links.length + ' 条线索',
+  ].filter(Boolean);
+  if (!counts.length) return '<small class="agent-status">本次没有可收录的原件或公开链接。</small>';
+  return `<section class="agent-archive"><strong>${esc(b.topic)}</strong><small>${counts.join(' · ')}</small>
+    <button type="button" class="secondary" data-open-batch="${esc(b.id)}">${icon('book', 15)}${b.items.length ? '阅读本次资料' : '查看调研线索'}</button></section>`;
+}
 function message(job, info) {
   const result = job.result,
     busy = job.status === 'running';
@@ -104,6 +120,7 @@ function message(job, info) {
    }
    ${busy ? `<div class="agent-busy">${job.trace?.length ? '' : spin()}正在处理，可以继续浏览资料。<button class="quiet" data-stop>停止</button></div>` : ''}
    ${job.error ? `<p class="agent-warn" role="alert">${esc(job.error)}</p>` : ''}
+   ${archiveStatus(job)}
    ${job.canRetry ? `<div class="agent-retry"><button class="secondary" data-resynthesize>${icon('refresh', 15)}仅重新整理已有证据</button><small>沿用本次查证，不再搜索。仍会调用主模型。</small></div>` : ''}
    ${
      result
@@ -130,7 +147,7 @@ function message(job, info) {
    ${
      job.rounds?.length
        ? `<section class="agent-rounds"><h3>逐轮查证 · ${job.rounds.length} / ${job.plan.rounds} 轮</h3>
-     <small>保存选摘时归入 ${esc(job.plan.topic)}</small>
+     <small>收录主题 · ${esc(job.plan.topic)}</small>
      ${job.trace?.some((m) => m.includes('提前结束查证')) ? `<p class="agent-gap">${esc(job.trace.find((m) => m.includes('提前结束查证')))}</p>` : ''}${job.rounds.map((r, i) => roundView(job, r, i)).join('')}
      ${!busy ? `<div class="agent-next"><button class="quiet" data-repeat>沿缺口继续查</button> <button class="quiet" data-compose-topic>整理该主题</button></div>` : ''}</section>`
        : ''
@@ -699,6 +716,14 @@ export function installAssistant(host) {
         }
       }
       if (kind === 'reflect') await updateInfo();
+      if (job.batch?.items.length || job.batch?.links.length) {
+        try {
+          await host.refresh();
+          context = host.context();
+        } catch {
+          toast('资料已保存，请刷新查看本次合集。');
+        }
+      }
       if (kind === 'outline') {
         researchDraft = {
           ...defaults(),
@@ -892,6 +917,10 @@ export function installAssistant(host) {
     const ds = b.dataset,
       node = b.closest('[data-turn]');
     const job = threads().find((t) => t.id === node?.dataset.turn);
+    if (ds.openBatch) {
+      if (matchMedia('(max-width: 760px)').matches) close();
+      return host.go('feed', '', '?batch=' + encodeURIComponent(ds.openBatch));
+    }
     if (b.hasAttribute('data-agent-close')) return close();
     if (ds.agentAttach !== undefined) return attach();
     if (ds.projectTools !== undefined) return showProject(scope.project ? 'handoff' : 'home');
@@ -1273,7 +1302,7 @@ export function installAssistant(host) {
       const plan = {
         topic: r.topic.trim() || r.outline?.topic || r.previousTopic || '',
         ...(tasks
-          ? { tasks, parallel: !r.onlyLocal && !!r.parallel }
+          ? { tasks, archive: r.archive !== false, parallel: !r.onlyLocal && !!r.parallel }
           : { publicQuery: r.publicQuery.trim() }),
         channels: r.channels,
         rounds: Number(r.rounds),
@@ -1382,6 +1411,29 @@ export function installAssistant(host) {
   document.addEventListener('visibilitychange', returned);
   return {
     changed,
+    askSource(id, selected) {
+      if (busy()) {
+        open();
+        return notice('先完成当前任务，再讨论这篇原文。');
+      }
+      if (!info || !host.context().docs.some((d) => d.id === id)) return toast('找不到这篇原文。');
+      mode = info.online ? 'ask' : 'find_sources';
+      open('ask', { document: id });
+      if (scope.document !== id) return;
+      const quote = selected?.text?.trim();
+      if (quote) {
+        const line = info.online
+          ? `〔原文第 ${selected.part} 段〕「${quote.slice(0, 600)}」\n`
+          : quote.slice(0, 290);
+        if (compose.length + line.length + 1 > (info.online ? 3000 : 350))
+          return toast('输入框已有草稿，请先整理后再引用。');
+        compose = [compose, line].filter(Boolean).join('\n');
+      }
+      render();
+      focusComposer();
+      const area = $('#agent-question', win);
+      area?.setSelectionRange(compose.length, compose.length);
+    },
     async configure(data, initialView) {
       info = data;
       if (!info) return;

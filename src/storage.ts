@@ -199,6 +199,7 @@ export function draft(db: DatabaseSync, id: string) {
   return latestDrafts(db, [id])(id);
 }
 type Origin = {
+  page?: { author: string; accessed: string; published?: string };
   source?: ReturnType<typeof parseArticle>['info'] | ReturnType<typeof parseXText>['info'];
   video?: ReturnType<typeof parseVideo>['info'];
   clipping?: ReturnType<typeof parseClipping>['info'];
@@ -206,7 +207,7 @@ type Origin = {
 export function origin(db: DatabaseSync, id: string): Origin {
   const row = db
     .prepare(
-      "SELECT action,data FROM events WHERE item=? AND action IN ('download','video','clipping') ORDER BY seq LIMIT 1",
+      "SELECT action,data FROM events WHERE item=? AND action IN ('download','video','clipping','web-page') ORDER BY seq LIMIT 1",
     )
     .get(id);
   return originOf(row);
@@ -214,25 +215,29 @@ export function origin(db: DatabaseSync, id: string): Origin {
 function originOf(row: Record<string, unknown> | undefined): Origin {
   if (!row) return {};
   const data = JSON.parse(String(row.data));
+  if (row.action === 'web-page') return { page: data };
   if (row.action === 'download') return { source: data };
   if (row.action === 'video') return { video: data };
   return { clipping: data };
 }
 // No directory aliases, owner notes, or dates inferred from import time.
-export function provenance({ source, video, clipping }: Origin) {
+export function provenance({ source, video, clipping, page }: Origin) {
   return {
-    author: clipping?.author || video?.creator || source?.author || source?.handle || undefined,
-    published: clipping?.published || video?.published || source?.published || undefined,
-    accessed: clipping?.accessed,
-    extent: clipping
-      ? 'web-excerpts'
-      : video
-        ? 'video-excerpts'
-        : source
-          ? 'textType' in source && source.textType === 'post'
-            ? 'post-text'
-            : 'article-text'
-          : undefined,
+    author:
+      page?.author || clipping?.author || video?.creator || source?.author || source?.handle || undefined,
+    published: page?.published || clipping?.published || video?.published || source?.published || undefined,
+    accessed: page?.accessed || clipping?.accessed,
+    extent: page
+      ? 'article-text'
+      : clipping
+        ? 'web-excerpts'
+        : video
+          ? 'video-excerpts'
+          : source
+            ? 'textType' in source && source.textType === 'post'
+              ? 'post-text'
+              : 'article-text'
+            : undefined,
   };
 }
 // A first-lines preview is part of intake. The older on-disk "pending" state
@@ -274,7 +279,7 @@ export function previews(db: DatabaseSync, ids: string[]) {
     db
       .prepare(
         `SELECT item,action,data FROM events WHERE item ${members}
-    AND action IN ('download','video','clipping','attachment') ORDER BY seq`,
+    AND action IN ('download','video','clipping','web-page','attachment') ORDER BY seq`,
       )
       .all(selected),
     (r) => String(r.item),
@@ -306,7 +311,7 @@ export function previews(db: DatabaseSync, ids: string[]) {
     const stances = (positions.get(id) ?? []).map(({ item, ...r }) => r);
     const history = events.get(id) ?? [];
     const event = history.find((r) => r.action !== 'attachment');
-    const { source, video, clipping } = originOf(event);
+    const { source, video, clipping, page } = originOf(event);
     const assets = history
       .filter((r) => r.action === 'attachment')
       .map((row, i) => ({
@@ -329,6 +334,7 @@ export function previews(db: DatabaseSync, ids: string[]) {
       ...(source ? { source, assets } : {}),
       ...(video ? { video } : {}),
       ...(clipping ? { clipping } : {}),
+      ...(page ? { page } : {}),
       parts: counts.get(id) ?? 0,
       ...current,
       citations,

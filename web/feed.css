@@ -1,0 +1,861 @@
+/* Original text stays in one column. The assistant gets its own space. */
+.feed-view {
+  container: feed / size;
+  overflow: clip;
+}
+.feed-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(280px, 30%, 365px);
+  grid-template-rows: minmax(0, 1fr);
+  max-width: 1240px;
+  height: 100%;
+  margin-inline: auto;
+}
+.feed-center {
+  position: relative;
+  min-width: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  border-right: 1px solid var(--line);
+}
+.feed-scroll,
+.feed-side {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+  min-width: 0;
+}
+.feed-scroll:focus,
+.feed-post:focus {
+  outline: none;
+}
+.feed-tabs {
+  display: flex;
+  justify-content: center;
+  border-bottom: 1px solid var(--line);
+}
+.feed-tabs button {
+  flex: 1;
+  justify-content: center;
+  position: relative;
+  color: var(--muted);
+  height: 53px;
+  font-size: 15px;
+  font-weight: 500;
+}
+.feed-tabs button:is(:hover, :focus-visible) {
+  background: var(--paper);
+  color: var(--ink);
+}
+.feed-tabs [aria-pressed='true'] {
+  color: var(--ink);
+  font-weight: 650;
+}
+.feed-tabs [aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  width: 34px;
+  height: 3px;
+  background: currentColor;
+  border-radius: 4px;
+}
+.feed-tabs small:not(:empty) {
+  font-size: 12px;
+  font-weight: 500;
+}
+.feed-end,
+.feed-posts > .spinner {
+  display: flex;
+  justify-content: center;
+  padding: 30px 15px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.feed-posts > .spinner {
+  margin: 35px auto;
+  padding: 0;
+}
+.feed-post {
+  --gutter: clamp(18px, 3cqw, 37px);
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 14px;
+  padding: 24px var(--gutter) 12px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.feed-post[data-active] .post-avatar {
+  color: var(--bg);
+  background: var(--ink);
+  border-color: var(--ink);
+}
+.post-avatar {
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: var(--body);
+  background: var(--field);
+  font-size: 18px;
+  font-weight: 630;
+  display: grid;
+  place-items: center;
+}
+.post-main {
+  min-width: 0;
+}
+.post-byline,
+.post-source,
+.post-scope,
+.post-actions,
+.feed-ref,
+.feed-wiki,
+.feed-filter,
+.feed-query,
+.feed-side-title,
+.feed-fold,
+.feed-note-footer {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.post-byline {
+  color: var(--soft);
+  font-size: 13px;
+  min-height: 26px;
+  white-space: nowrap;
+}
+.post-byline strong {
+  font-size: 15px;
+  color: var(--ink);
+  min-width: 30px;
+}
+.post-byline :is(strong, .post-handle),
+.post-scope span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.post-source {
+  display: inline-flex;
+  color: inherit;
+  gap: 4px;
+}
+a.post-source:hover,
+.feed-text a:hover,
+.feed-leads a:hover {
+  text-decoration: underline;
+  color: var(--ink);
+}
+.post-reader {
+  margin-left: auto;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin-block: -2px;
+  border-radius: 50%;
+  flex: none;
+}
+.post-main > h2 {
+  font-size: clamp(18px, 1.75cqw, 21px);
+  line-height: 1.45;
+  margin: 5px 0 11px;
+  letter-spacing: -0.025em;
+  font-weight: 660;
+  text-wrap: pretty;
+}
+.post-main > h2 button {
+  display: block;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  letter-spacing: inherit;
+}
+.post-main > h2 button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.feed-text,
+.feed-full .reading-copy {
+  font-size: 16px;
+  line-height: 1.76;
+  color: var(--body);
+  overflow-wrap: anywhere;
+}
+.feed-text :is(p, li, blockquote, .code-row),
+.feed-copy p {
+  white-space: pre-wrap;
+}
+.feed-text > :not(:first-child),
+.feed-full .copy-text > :not(:first-child) {
+  margin-top: 0.7em;
+}
+.feed-text h2,
+.feed-full .copy-text h3 {
+  font-size: 1.05em;
+  line-height: 1.5;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.feed-full .feed-text h2:not(:first-child) {
+  margin-top: 1.6em;
+}
+.feed-text .turn > div,
+.feed-text .clip-passage small,
+.feed-full .copy-info,
+.feed-text .timeline-cue > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--soft);
+  font-size: 12px;
+  font-weight: 550;
+  margin-bottom: 4px;
+}
+.feed-text .turn {
+  border-left: 2px solid var(--border);
+  padding-left: 14px;
+}
+.feed-text .turn[data-person='user'] {
+  border-color: var(--ink);
+}
+.feed-text .turn[data-person='user'] > div {
+  color: var(--ink);
+}
+.feed-text blockquote,
+.feed-note blockquote {
+  border-left: 2px solid var(--edge);
+  color: var(--muted);
+  padding-left: 12px;
+}
+.feed-text pre,
+.feed-text .code-row,
+.feed-full .reading-copy pre {
+  padding: 12px 14px;
+  max-width: 100%;
+  overflow: auto;
+  background: var(--field);
+  font: 13px/1.7 var(--mono);
+  border-radius: 9px;
+}
+.feed-text .code-row span {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+.feed-text a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.feed-text table {
+  display: block;
+  max-width: 100%;
+  overflow: auto;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.feed-text :is(th, td) {
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  min-width: 7em;
+}
+.feed-text :is(ul, ol) {
+  padding-inline-start: 1.2em;
+}
+.feed-text :is(.picture, .study-frame),
+.feed-image {
+  display: block;
+  position: relative;
+  max-width: 100%;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  margin: 12px 0;
+}
+.feed-text :is(.picture, .study-frame) img,
+.feed-image img {
+  display: block;
+  width: 100%;
+  max-height: 72cqh;
+  object-fit: contain;
+  height: auto;
+  background: var(--paper);
+}
+.feed-image {
+  width: 100%;
+  aspect-ratio: 2 / 1;
+  cursor: zoom-in;
+}
+.feed-image img {
+  height: 100%;
+  object-fit: cover;
+}
+.feed-text :is(.picture, .study-frame) span {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #000b;
+  color: white;
+  font-size: 12px;
+  border-radius: 16px;
+  padding: 5px 10px;
+}
+.feed-more,
+.feed-ref,
+.feed-wiki,
+.feed-fold button,
+.post-scope,
+.feed-batch > button,
+.feed-query button,
+.side-back {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.feed-more {
+  font-size: 14px;
+  color: var(--ink);
+  font-weight: 550;
+  min-height: 32px;
+  margin: 3px 0;
+}
+.feed-more:hover,
+.feed-wiki:hover,
+.feed-ref:hover,
+.post-scope button:hover,
+.feed-batch > button:hover,
+.feed-query button:hover,
+.side-back:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.feed-fold {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  border-block: 1px solid var(--line);
+  margin-bottom: 14px;
+  justify-content: space-between;
+}
+.feed-full .copy-end {
+  font-size: 15px;
+  margin: 20px 0 10px;
+}
+.post-scope {
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 9px;
+  font-size: 12px;
+}
+.post-scope:empty {
+  display: none;
+}
+.post-scope button {
+  min-height: 26px;
+  max-width: 100%;
+  gap: 5px;
+}
+.post-actions {
+  justify-content: space-between;
+  margin: 9px 0 0;
+  color: var(--muted);
+  gap: 2px;
+  font-size: 13px;
+}
+.post-actions .item-actions {
+  display: contents;
+}
+.post-actions button {
+  white-space: nowrap;
+  min-height: 36px;
+  min-width: 36px;
+  padding: 6px 10px;
+  justify-content: center;
+  border-radius: 30px;
+}
+.post-actions button:hover,
+.post-reader:hover {
+  background: var(--field);
+  color: var(--ink);
+}
+.post-actions button[aria-pressed='true'],
+.post-actions .post-discuss {
+  color: var(--ink);
+  font-weight: 570;
+}
+.post-actions .remove-btn span {
+  display: none;
+}
+.post-side {
+  display: none;
+}
+.feed-quote {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  background: var(--ink);
+  color: var(--bg);
+  border-radius: 24px;
+  display: flex;
+  align-items: center;
+  box-shadow: var(--shadow);
+  white-space: nowrap;
+}
+.feed-quote button {
+  padding: 12px 18px;
+  font-size: 14px;
+}
+.feed-quote button:hover {
+  opacity: 0.75;
+}
+
+.feed-companion {
+  padding: 26px clamp(18px, 2.4cqw, 30px) 40px;
+  overflow-wrap: anywhere;
+}
+.feed-side-title {
+  font-size: 16px;
+  gap: 9px;
+  margin-bottom: 21px;
+}
+.feed-side-title small {
+  margin-left: auto;
+  font: 12px var(--mono);
+  color: var(--soft);
+}
+.feed-companion h2 {
+  font-size: 18px;
+  line-height: 1.45;
+  letter-spacing: -0.02em;
+  text-wrap: pretty;
+}
+.feed-companion h3 {
+  font-size: 14px;
+  margin: 0 0 6px;
+}
+.feed-companion h3:not(:first-child) {
+  margin-top: 18px;
+}
+.feed-companion p {
+  white-space: pre-wrap;
+  font-size: 14px;
+  color: var(--body);
+  line-height: 1.78;
+}
+.feed-companion section,
+.feed-draft {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.side-meta,
+.feed-companion small,
+.batch-line small,
+.feed-leads small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.side-meta {
+  margin-top: 7px;
+}
+.feed-question {
+  display: flex;
+  justify-content: flex-start;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  gap: 9px;
+  font-size: 14px;
+  font-weight: 540;
+  margin-top: 18px;
+  padding: 11px 16px;
+  width: 100%;
+}
+.feed-question svg:last-child:not(:first-child) {
+  margin-left: auto;
+}
+.feed-question:hover {
+  background: var(--wash);
+  border-color: var(--border);
+}
+.feed-ref {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.feed-ref svg,
+.feed-wiki svg,
+.feed-filter svg,
+.post-scope svg {
+  flex: none;
+}
+.feed-wiki {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--ink);
+  font-weight: 550;
+}
+.feed-wiki svg:last-child {
+  margin-left: auto;
+}
+.feed-related button {
+  display: block;
+  width: 100%;
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  padding: 11px 0;
+}
+.feed-related button + button {
+  border-top: 1px solid var(--line);
+}
+.feed-related button:hover span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.feed-related small,
+.batch-line small {
+  margin-top: 4px;
+  font-weight: 400;
+}
+.feed-draft summary {
+  font-weight: 550;
+}
+.feed-draft :is(small, p, .review-buttons) {
+  margin-top: 12px;
+}
+.feed-filter,
+.feed-query,
+.feed-step,
+.feed-batch,
+.batch-line {
+  border-bottom: 1px solid var(--line);
+  padding: 13px clamp(17px, 3cqw, 37px);
+}
+.feed-filter select {
+  min-width: 0;
+  max-width: 75%;
+  text-overflow: ellipsis;
+  border: none;
+  background: var(--bg);
+  font-size: 14px;
+  font-weight: 550;
+  padding: 5px 0;
+}
+.feed-filter .feed-ref {
+  margin: 0 0 0 auto;
+  white-space: nowrap;
+}
+.feed-query {
+  color: var(--muted);
+  font-size: 13px;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.feed-query button {
+  flex: none;
+}
+.feed-batch {
+  padding-block: 20px;
+}
+.feed-batch h2 {
+  margin: 12px 0 6px;
+  overflow-wrap: anywhere;
+}
+.feed-step {
+  font-size: 13px;
+  font-weight: 600;
+  padding-block: 11px;
+  color: var(--muted);
+  background: var(--paper);
+}
+.feed-leads summary {
+  font-size: 13px;
+  margin-top: 13px;
+}
+.feed-leads div {
+  margin-top: 14px;
+  overflow-wrap: anywhere;
+}
+.feed-leads small {
+  margin-top: 4px;
+}
+.batch-line {
+  width: 100%;
+  padding-block: 20px;
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.batch-line > span:first-child {
+  display: grid;
+  place-items: center;
+  background: var(--field);
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  flex: none;
+}
+.batch-line > svg {
+  margin-left: auto;
+  color: var(--soft);
+  flex: none;
+}
+.batch-line:hover {
+  background: var(--paper);
+}
+.batch-line strong {
+  font-size: 16px;
+}
+.feed-note {
+  display: grid;
+  gap: 15px;
+  padding: 0 24px 23px;
+}
+.feed-note :is(strong, blockquote) {
+  overflow-wrap: anywhere;
+}
+.feed-note blockquote {
+  max-height: 155px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.feed-note [data-quote]:empty,
+.feed-note [role='alert']:empty {
+  display: none;
+}
+.feed-note textarea {
+  width: 100%;
+  padding: 13px 15px;
+  resize: vertical;
+  font-size: 16px;
+  line-height: 1.65;
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.feed-note-footer .primary {
+  margin-left: auto;
+}
+dialog.feed-picture {
+  width: min(94vw, 1180px);
+  max-height: 94dvh;
+}
+.feed-picture :is(img, video) {
+  display: block;
+  margin: auto;
+  max-height: calc(94dvh - 100px);
+  max-width: 100%;
+}
+.feed-picture h2 {
+  font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.research-archive,
+.agent-archive {
+  padding: 13px 14px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--paper);
+}
+.research-archive small,
+.agent-archive small {
+  display: block;
+  color: var(--muted);
+  margin-top: 6px;
+  line-height: 1.6;
+  font-size: 12px;
+}
+.agent-archive {
+  margin: 14px 0;
+}
+.agent-archive button {
+  margin-top: 9px;
+}
+@container feed (min-width:1241px) {
+  .feed-center {
+    border-left: 1px solid var(--line);
+  }
+}
+@container feed (max-width:895px) {
+  .feed-grid {
+    display: block;
+    position: relative;
+  }
+  .feed-center {
+    height: 100%;
+    max-width: 760px;
+    margin-inline: auto;
+    border: 0;
+  }
+  .feed-side {
+    display: none;
+  }
+  .feed-side.side-open {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 6;
+    background: var(--bg);
+  }
+  .side-back {
+    padding: 15px 20px;
+    border-bottom: 1px solid var(--line);
+    width: 100%;
+    background: var(--bg);
+    position: sticky;
+    top: 0;
+  }
+  .post-side {
+    display: inline-flex;
+    margin-left: auto;
+  }
+}
+@container feed (max-width:570px) {
+  .feed-post {
+    display: block;
+    padding: 18px 17px 10px;
+    position: relative;
+  }
+  .post-avatar {
+    width: 31px;
+    height: 31px;
+    position: absolute;
+    top: 16px;
+    left: 17px;
+    font-size: 15px;
+  }
+  .post-avatar svg {
+    width: 16px;
+  }
+  .post-byline {
+    padding-left: 40px;
+    font-size: 12px;
+    gap: 5px;
+  }
+  .post-byline strong {
+    font-size: 14px;
+  }
+  .post-handle {
+    display: none;
+  }
+  .post-main > h2 {
+    margin: 13px 0 8px;
+  }
+  .post-actions button {
+    padding: 6px;
+  }
+  .post-actions,
+  .post-actions .item-actions {
+    font-size: 12px;
+  }
+  .feed-tabs button {
+    height: 47px;
+    font-size: 14px;
+  }
+  .feed-filter select {
+    max-width: 63%;
+  }
+  .feed-text,
+  .feed-full .reading-copy {
+    font-size: 15.5px;
+    line-height: 1.73;
+  }
+}
+@container feed (max-width:440px) {
+  .post-actions :is(.keep-btn span, .feed-later span, .feed-write span) {
+    display: none;
+  }
+  .post-actions button {
+    min-width: 39px;
+    min-height: 40px;
+  }
+  .post-actions svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+@container feed (max-width:340px) {
+  .post-source svg,
+  .post-discuss span {
+    display: none;
+  }
+  .post-scope {
+    gap: 3px 7px;
+  }
+  .post-byline time {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .post-byline {
+    gap: 3px;
+  }
+  .feed-post {
+    padding-inline: 13px;
+  }
+  .feed-tabs button {
+    font-size: 13px;
+  }
+  .post-avatar {
+    left: 13px;
+  }
+}
+
+.feed-outline button {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--body);
+  padding: 6px 0;
+}
+.feed-outline button small {
+  font-family: var(--mono);
+  width: 2.25em;
+  flex: none;
+  text-align: right;
+  color: var(--soft);
+}
+.feed-outline button:hover span {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.feed-target {
+  outline: 0;
+  border-left: 3px solid var(--ink);
+  padding-left: 12px;
+}
+.feed-quote > span {
+  padding: 10px 16px;
+}
+.feed-side:empty {
+  display: none;
+}
+
+.post-side.post-review {
+  display: inline-flex;
+  margin-left: auto;
+}
+.post-review::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}

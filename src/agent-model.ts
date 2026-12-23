@@ -106,16 +106,29 @@ export const schemas = {
   organize: proposalSchema,
 };
 export type Step = keyof typeof schemas;
-export type Visit = { url: string; title: string; opened: boolean; snippet: string; verified?: 'page' };
+// Only the local HTTPS verifier can attach a body. Model output never
+// supplies a document and a body is never part of the public search prompt.
+export type PageText = { body: string; title?: string; author?: string; published?: string };
+export type Visit = {
+  url: string;
+  title: string;
+  opened: boolean;
+  snippet: string;
+  verified?: 'page';
+  page?: PageText;
+  restricted?: boolean;
+};
 export type ModelResult = { data: unknown; visits: Visit[]; queries: string[] };
 export type Generate = (
   step: Step,
   prompt: string,
   signal: AbortSignal,
   progress: (s: string) => void,
+  archive?: boolean,
 ) => Promise<ModelResult>;
 export type AgentJob =
-  { kind: 'agent'; id: string; step: Step; prompt: string } | { kind: 'agent-stop'; id: string };
+  | { kind: 'agent'; id: string; step: Step; prompt: string; archive?: boolean }
+  | { kind: 'agent-stop'; id: string };
 export type AgentReply = {
   kind: 'agent';
   id: string;
@@ -123,7 +136,7 @@ export type AgentReply = {
   progress?: string;
   error?: string;
 };
-export const generate: Generate = (step, prompt, signal, progress) => {
+export const generate: Generate = (step, prompt, signal, progress, archive = false) => {
   ensure(
     process.send && process.connected && process.env.LIBRARY_AGENT_PIPE === '1',
     '此工作台仅支持本地工具，联网助手未启动。',
@@ -154,11 +167,20 @@ export const generate: Generate = (step, prompt, signal, progress) => {
     const timer = setTimeout(cancel, 330000);
     process.on('message', receive);
     signal.addEventListener('abort', cancel, { once: true });
-    process.send!({ kind: 'agent', id, step, prompt } satisfies AgentJob, (err) => {
-      if (err) {
-        finish();
-        reject(new Error('助手已断开，请重启工作台。'));
-      }
-    });
+    process.send!(
+      {
+        kind: 'agent',
+        id,
+        step,
+        prompt,
+        ...(step === 'web' && archive ? { archive: true } : {}),
+      } satisfies AgentJob,
+      (err) => {
+        if (err) {
+          finish();
+          reject(new Error('助手已断开，请重启工作台。'));
+        }
+      },
+    );
   });
 };

@@ -160,7 +160,7 @@ function media(d, n, cover = false, dimensions) {
     <img src="${path}" ${size} alt="${assetName(f)}" ${cover ? 'fetchpriority="high"' : 'loading="lazy"'}><span>${icon('magnify')}</span></button>`;
 }
 
-function renderBlocks(d, blocks) {
+export function renderBlocks(d, blocks, prefix = '') {
   let list = '',
     html = '',
     turn = 0;
@@ -176,7 +176,7 @@ function renderBlocks(d, blocks) {
       if (group) html += '<' + group + '>';
       list = group;
     }
-    const attr = `id="block-${i}" class="block"`;
+    const attr = `id="block-${i}" class="block" data-part="${b.positions?.[0]?.n || b.parts?.[0]?.positions?.[0]?.n || 1}"`;
     if (b.diagrams) {
       const ids = b.parts
         .slice(1)
@@ -217,7 +217,7 @@ function renderBlocks(d, blocks) {
     else html += `<p ${attr}>${text}</p>`;
   });
   if (list) html += '</' + list + '>';
-  return html;
+  return prefix ? html.replace(/\bid="(p-|block-)/g, 'id="' + prefix + '-$1') : html;
 }
 export function readingText(doc) {
   if (!doc.reading?.length) return '';

@@ -106,7 +106,17 @@ export function archiveTopic(proposed: unknown, publicQuery: string, candidates:
   return title ? '领域调研/' + title : '领域调研';
 }
 export function researchPlan(value: unknown, candidates: string[] = []) {
-  const raw = fields(value, ['rounds', 'channels', 'project', 'topic', 'publicQuery', 'tasks', 'parallel']);
+  const raw = fields(value, [
+    'rounds',
+    'channels',
+    'project',
+    'topic',
+    'publicQuery',
+    'tasks',
+    'parallel',
+    'archive',
+  ]);
+  ensure(raw.archive === undefined || typeof raw.archive === 'boolean', '请确认是否保存调研原件');
   const plan: Record<string, unknown> = {
     rounds: 3,
     channels: ['official', 'github', 'social', 'video'],
@@ -141,6 +151,9 @@ export function researchPlan(value: unknown, candidates: string[] = []) {
     rounds,
     tasks,
     parallel,
+    // Old clients never opted into a write. The workbench shows this
+    // choice on the confirmation screen and sends it explicitly.
+    ...(raw.archive === true ? { archive: true } : {}),
     channels: [...new Set<Channel>(plan.channels)],
     project: plan.project,
     topic,
@@ -211,6 +224,8 @@ export type Lead = {
   opened: boolean;
   matched: boolean;
   verified?: 'page';
+  restricted?: boolean;
+  saved?: string;
 };
 export type Round = {
   step: number;
@@ -225,13 +240,13 @@ export type Round = {
   problem?: string;
   duplicates?: number;
 };
-function canonical(url: unknown) {
+export function canonical(url: unknown) {
   if (typeof url !== 'string' || url.length > 2048 || !URL.canParse(url)) return '';
   const u = new URL(url);
   if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password) return '';
   u.hash = '';
   for (const key of [...u.searchParams.keys()]) if (/^utm_/i.test(key)) u.searchParams.delete(key);
-  return u.href.replace(/\/$/, '');
+  return u.search ? u.href : u.href.replace(/\/$/, '');
 }
 const trimmed = (s: unknown, n: number) =>
   typeof s === 'string' ? s.replace(/\s+/gu, ' ').trim().slice(0, n) : '';
@@ -263,6 +278,7 @@ export function traceLeads(raw: unknown, visits: Visit[]) {
       opened: v.opened,
       matched: !!quote && fold(trimmed(v.snippet, 1200)).includes(fold(quote)),
       ...(v.verified ? { verified: v.verified } : {}),
+      ...(v.restricted ? { restricted: true } : {}),
     });
     origins.delete(key);
   }

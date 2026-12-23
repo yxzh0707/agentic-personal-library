@@ -554,7 +554,7 @@ function topicTree(all: Card[]) {
 function atlasRevision(db: DatabaseSync) {
   const row = db
     .prepare(
-      "SELECT seq FROM events WHERE action IN ('experiment-record','experiment-review','project-link','project-current') OR action LIKE 'study-%' ORDER BY seq DESC LIMIT 1",
+      "SELECT seq FROM events WHERE action IN ('experiment-record','experiment-review','project-link','project-current','research-current') OR action LIKE 'study-%' ORDER BY seq DESC LIMIT 1",
     )
     .get();
   return Number(row?.seq || 0);

@@ -208,6 +208,18 @@ export function passages(
     rows.push(e);
     left -= e.text.length;
   }
+  // A selection is an address, never evidence by itself. Re-read only
+  // from the explicitly scoped original and include its neighbours.
+  const selected = single && docs.length === 1 && /〔原文第 (\d{1,7}) 段〕/.exec(query);
+  if (selected) {
+    const d = docs[0],
+      part = Number(selected[1]);
+    if (part >= 1 && part <= d.parts) {
+      add({ id: d.id, part });
+      if (part < d.parts) add({ id: d.id, part: part + 1 });
+      if (part > 1) add({ id: d.id, part: part - 1 });
+    }
+  }
   for (const hit of leads) add(hit);
   for (const d of targets.slice(0, cap)) {
     if (d.clipping && d.parts <= 3) for (let part = 1; part <= d.parts; part++) add({ id: d.id, part });

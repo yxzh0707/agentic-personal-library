@@ -138,3 +138,26 @@ export function projectLinks(db: DatabaseSync, dir: string) {
     ];
   });
 }
+
+// An imported web page can change or return to a previous version. Only
+// snapshots made by automatic research share a head. Manually filed sources
+// at the same URL stay independent, as do explicit project bindings.
+export function webVersions(db: DatabaseSync) {
+  const heads = new Map<string, { id: string; seq: number }>();
+  const versions = new Map<string, { projectVersion: number; superseded?: true }>();
+  for (const r of db
+    .prepare(
+      "SELECT item,seq,json_extract(data,'$.url') AS url FROM events WHERE action='research-current' ORDER BY seq DESC",
+    )
+    .iterate()) {
+    const id = String(r.item),
+      url = String(r.url);
+    const head = heads.get(url) ?? { id, seq: Number(r.seq) };
+    heads.set(url, head);
+    versions.set(id, {
+      projectVersion: head.seq,
+      ...(id !== head.id ? { superseded: true as const } : {}),
+    });
+  }
+  return { heads, versions };
+}

@@ -59,9 +59,11 @@
 !/src/projects.ts
 !/src/query.ts
 !/src/reading-copy.ts
+!/src/reading-feed.ts
 !/src/reading.ts
 !/src/reflection.ts
 !/src/report.ts
+!/src/research-archive.ts
 !/src/research.ts
 !/src/retrieval.ts
 !/src/review-desk.ts
@@ -79,6 +81,7 @@
 !/src/x.ts
 !/test/agent-actions.test.ts
 !/test/diagrams.test.ts
+!/test/feed.test.ts
 !/test/framework.test.ts
 !/test/research.test.ts
 !/test/text-fixtures.ts
@@ -98,6 +101,8 @@
 !/web/diagrams.js
 !/web/experiments.css
 !/web/experiments.js
+!/web/feed.css
+!/web/feed.js
 !/web/graph.js
 !/web/guide.js
 !/web/icons.js

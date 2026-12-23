@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { codeFilter } from './knowledge.ts';
 import { localData } from './local.ts';
-import { projectRows, projectState, type Head } from './projects.ts';
+import { projectRows, projectState, webVersions, type Head } from './projects.ts';
 import { readingMeta, readingCopy } from './reading-copy.ts';
 import { preview, previews, viewParts } from './storage.ts';
 import type { Part } from './parse.ts';
@@ -72,7 +72,8 @@ function cardData(p: ReturnType<typeof preview>, names: Labels, reading: ReturnT
     status: p.status,
     reviewState: p.reviewState,
     parked: p.parked,
-    author: p.video?.creator ?? p.source?.author ?? p.clipping?.author ?? '',
+    author: p.page?.author ?? p.video?.creator ?? p.source?.author ?? p.clipping?.author ?? '',
+    page: p.page,
     clipping: p.clipping,
     reading,
     video: p.video,
@@ -84,7 +85,9 @@ function cardData(p: ReturnType<typeof preview>, names: Labels, reading: ReturnT
         : ''
       : p.video
         ? p.video.published + 'T12:00:00'
-        : p.source?.published || p.created,
+        : p.page?.published
+          ? p.page.published + 'T12:00:00'
+          : p.source?.published || p.created,
     href: external(p.url),
     assets,
     topics: p.status === 'approved' ? p.filed.map(String) : p.content.topics,
@@ -116,6 +119,7 @@ function cardData(p: ReturnType<typeof preview>, names: Labels, reading: ReturnT
 }
 export function catalogue(db: DatabaseSync, labels: Labels) {
   const heads = new Map<string, Map<string, Head>>();
+  const { versions } = webVersions(db);
   function binding(project: string, path: string, id: string) {
     if (!heads.has(project)) heads.set(project, projectState(db, project).heads);
     const head = heads.get(project)!.get(path);
@@ -143,6 +147,7 @@ export function catalogue(db: DatabaseSync, labels: Labels) {
   return list
     .map((r) => ({
       ...cardData(load(String(r.id)), labels, copies.get(String(r.id))),
+      ...versions.get(String(r.id)),
       ...(r.project ? binding(String(r.project), String(r.path), String(r.id)) : {}),
     }))
     .sort((a, b) => b.published.localeCompare(a.published));
@@ -165,7 +170,7 @@ type Block = {
 function block(kind: string, text: string): Block {
   return { kind, text, positions: [], runs: [] };
 }
-function generic(parts: Part[], kind: string) {
+export function generic(parts: Part[], kind: string) {
   return parts.map((p) => {
     const b = block('paragraph', p.text);
     b.positions.push({ n: p.n, start: 0, end: p.text.length });

@@ -8,11 +8,12 @@ export const depths = [
   ['深入追查', '可追加两轮，追查尚未核实的说法或相反案例。'],
 ];
 export const defaults = () => ({
+  archive: true,
   topic: '',
   channels: ['official', 'github', 'social', 'video'],
   rounds: 3,
 });
-const roles = {
+export const roles = {
   foundation: '理解原理',
   case: '还原案例',
   counter: '查找反例',
@@ -82,6 +83,7 @@ export function readDraft(form, prior) {
     advanced: !!$('.research-options', form)?.open,
     project: data.has('project'),
     onlyLocal: data.has('onlyLocal'),
+    archive: form.elements.archive ? data.has('archive') : (prior?.archive ?? true),
     parallel: data.has('parallel'),
     ready: !!prior?.ready,
     tasks,
@@ -117,6 +119,13 @@ export function updatePlan(form) {
   parallel.closest('label').hidden = !available;
   const limit = Number(form.elements.rounds.value);
   const n = enabled.length;
+  const policy = $('[data-archive-policy]', form);
+  if (policy)
+    policy.textContent = !form.elements.archive.checked
+      ? '本次只显示调研结果，原件和合集均不自动保存。'
+      : n
+        ? '优先保存核对过的网页正文。只核对到原句时保存选摘，链接单列。综合结论仍需你采纳。'
+        : '只把本次引用的库内原件编为合集，不新增资料。';
   $('[data-submit-label]', form).textContent = n ? '确认 ' + n + ' 个公开问题并调研' : '只用库内资料综合';
   $('[data-plan-cost]', form).textContent =
     n > limit
@@ -183,7 +192,8 @@ export function researchView(r, { info, scopeName, scopeOptions, formal, previou
       <label class="research-project" ${canSplit(r.tasks) ? '' : 'hidden'}><input type="checkbox" name="parallel" ${r.parallel ? 'checked' : ''}>前两个独立问题并行查证，分别核对出处</label>`
         : `<label>公开检索题 <small>可修改</small><textarea aria-label="公开检索题" name="publicQuery" required rows="3" maxlength="600">${esc(r.publicQuery || '')}</textarea></label>`
     }
-    <div class="research-route">${icon('folder', 16)}<span>保存选摘时归入 <strong data-route>${esc(r.topic?.trim() || outline?.topic || r.previousTopic || '自动归类')}</strong></span></div>`;
+    ${showPlan ? `<div class="research-archive"><label class="research-project"><input name="archive" type="checkbox" ${r.archive !== false ? 'checked' : ''}>收录原文并生成阅读合集</label><small data-archive-policy></small></div>` : ''}
+    <div class="research-route">${icon('folder', 16)}<span>收录主题 ·  <strong data-route>${esc(r.topic?.trim() || outline?.topic || r.previousTopic || '自动归类')}</strong></span></div>`;
   return `<form id="research-form" class="research-form">
     ${ready ? planned : initial}
     ${settings}

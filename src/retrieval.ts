@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { codeFilter, recordCodes, searchable, kinds } from './knowledge.ts';
 import { hasNavigation, navigation, route } from './navigation.ts';
+import { webVersions, historyRequested } from './projects.ts';
 import { guardReading } from './personal.ts';
 import { manifest, vectorKey } from './semantic.ts';
 import { ensure, validText, roles } from './parse.ts';
@@ -155,6 +156,15 @@ export function search(db: DatabaseSync, raw: string, opts: Filters = {}, getEnc
     opts.originals ? "i.status IN ('pending','source','approved')" : "i.status IN ('source','approved')",
   ];
   const values: string[] = [];
+  // During an ordinary search an old automatically captured page must
+  // not outrank its current version. Citation lookups keep their exact ID.
+  if (!opts.id && !historyRequested(query)) {
+    const older = [...webVersions(db).versions].filter(([, v]) => v.superseded).map(([id]) => id);
+    if (older.length) {
+      filters.push('p.item NOT IN (SELECT value FROM json_each(?))');
+      values.push(JSON.stringify(older));
+    }
+  }
   if (opts.id) {
     filters.push('p.item=?');
     values.push(opts.id);

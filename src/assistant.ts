@@ -8,7 +8,8 @@ import { agentSource } from './agent-input.ts';
 import { type Draft } from './knowledge.ts';
 import { proposeStudy, studyEvidence, studyPacket, validateStudy, type StudyInput } from './studies.ts';
 import { model, primary, organizePrompt, validateProposals, studyPrompt, normalizeStudy } from './codex.ts';
-import { type Generate, generate } from './agent-model.ts';
+import { archiveResearch, type Batch } from './research-archive.ts';
+import { type Generate, type PageText, generate } from './agent-model.ts';
 import { researchTools, toolManifest, sourceIdentity, type Scope } from './agent-tools.ts';
 import { respond, researchBrief, type Reply, type LastTurn, type Synthesis } from './answer.ts';
 import { type Plan, type Round, channels, researchPlan, roundLimit } from './research.ts';
@@ -41,6 +42,8 @@ type Job = {
   controller: AbortController;
   status: 'running' | 'done' | 'failed' | 'stopped';
   result?: Reply;
+  batch?: Batch;
+  archiveError?: string;
   synthesis?: Synthesis;
   error?: string;
   commit?: (writer: DatabaseSync) => unknown;
@@ -93,6 +96,8 @@ const snapshot = (j: Job) => ({
   plan: j.plan,
   error: j.error,
   result: j.result,
+  batch: j.batch,
+  archiveError: j.archiveError,
   canSave: j.status === 'done' && !!j.commit,
   canRetry: j.status === 'failed' && !!j.synthesis,
 });
@@ -146,6 +151,50 @@ export function assistant(
       if (j.trace.length < 125 && j.status === 'running') j.trace.push(s);
     };
     const signal = j.controller.signal;
+    const pages = new Map<string, PageText>();
+    async function collect(result?: Reply) {
+      if (j.mode !== 'research' || !j.plan?.archive || j.batch || signal.aborted) return;
+      const { plan } = j;
+      const evidence = result?.evidence ?? j.synthesis?.evidence ?? [];
+      const refs = result
+        ? [...result.paragraphs.slice(1).map((p) => p.refs), result.paragraphs[0]?.refs ?? []]
+        : (j.synthesis?.taskRefs ?? []);
+      const local = refs
+        .flatMap((group, i) =>
+          group.map((n) => ({ e: evidence[n - 1], role: plan.tasks?.[i]?.role ?? ('verify' as const) })),
+        )
+        .filter(({ e }) => e?.kind === 'source');
+      progress('核对原文、版本和已有出处');
+      let w: DatabaseSync | undefined;
+      try {
+        w = openVault(dir);
+        j.batch = await archiveResearch(w, {
+          key: j.id,
+          plan,
+          rounds: j.rounds,
+          pages,
+          project: j.scope.project,
+          day: localDay(new Date(j.created)),
+          local,
+          check: () => {
+            signal.throwIfAborted();
+            context.assertCurrent();
+          },
+        });
+        j.archiveError = undefined;
+      } catch {
+        if (!signal.aborted)
+          j.archiveError = '原文收录未完成，请检查资料变化或本地存储。可从查证记录手动保存选摘。';
+        return;
+      } finally {
+        w?.close();
+      }
+      if (j.batch.items.some((i) => i.state !== 'existing')) {
+        j.revision = researchTools(db, dir, j.scope, true).revision;
+        if (process.connected && process.env.LIBRARY_NAV_PIPE === '1')
+          process.send?.({ kind: 'nav-refresh' });
+      }
+    }
     try {
       let result: Reply;
       if (j.mode === 'reflect') {
@@ -250,7 +299,15 @@ export function assistant(
           context,
           progress,
           signal,
-          run,
+          run: async (step, prompt, stop, report) => {
+            const save = step === 'web' && j.plan?.archive === true;
+            const output = await run(step, prompt, stop, report, save);
+            if (save)
+              for (const v of output.visits) {
+                if (v.opened && v.verified === 'page' && v.page && !v.restricted) pages.set(v.url, v.page);
+              }
+            return output;
+          },
           plan: j.plan,
           outline: j.mode === 'outline',
           limit: j.limit,
@@ -266,10 +323,16 @@ export function assistant(
       }
       signal.throwIfAborted();
       if (j.mode !== 'reflect') context.assertCurrent();
+      await collect(result);
+      signal.throwIfAborted();
+      if (j.archiveError) context.assertCurrent();
       j.result = result;
       j.synthesis = undefined;
       j.status = 'done';
     } catch (e) {
+      // A failed synthesis can still leave a complete, verified research
+      // checkpoint. A stopped or stale job never writes from it.
+      if (j.synthesis && !signal.aborted) await collect();
       j.commit = undefined;
       j.status = signal.aborted ? 'stopped' : 'failed';
       j.error = signal.aborted ? '已停止，已完成的步骤保留。' : errorText(e);
@@ -481,7 +544,7 @@ export function assistant(
       const { url, quote } = fields(value, ['op', 'id', 'url', 'quote']);
       const lead = job.rounds
         .flatMap((r) => r.leads)
-        .find((l) => l.opened && l.quote && l.author && l.url === url);
+        .find((l) => l.opened && !l.restricted && !l.saved && l.quote && l.author && l.url === url);
       ensure(
         job.status !== 'running' && job.plan && lead?.quote && lead.author,
         '只能保存实际打开且有明确出处的短选摘',

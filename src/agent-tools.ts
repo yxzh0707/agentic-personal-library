@@ -127,7 +127,9 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
   const chapters = topic?.draft?.sections ?? [];
   const readingOrder = readingAnchors(topic?.draft);
   const state = scope.project ? projectState(db, scope.project) : undefined;
-  const snapshots = new Map(docs.filter((d) => d.linked).map((d) => [d.id, !d.superseded]));
+  const snapshots = new Map(
+    docs.filter((d) => d.linked || d.projectVersion).map((d) => [d.id, !d.superseded]),
+  );
   const captured = (d: Card) =>
     d.linked && snapshots?.get(d.id) ? (state?.heads.get(d.linked.path)?.at ?? d.created) : d.created;
   const ordered = new Set([
@@ -144,7 +146,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
     ...sourceIdentity(d),
     reviewState: d.reviewState,
     ...(scope.project ? { path: d.linked?.path, captured: captured(d) } : {}),
-    ...(d.linked ? { latestSaved: !d.superseded } : {}),
+    ...(d.linked || d.projectVersion ? { latestSaved: !d.superseded } : {}),
   }));
   const restricted = scope.topic || scope.document || scope.project;
   const scopedIds = restricted ? new Set(docs.map((d) => d.id)) : undefined;

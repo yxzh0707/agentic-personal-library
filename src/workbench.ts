@@ -17,6 +17,7 @@ import { runAgentTool, maxToolBytes } from './agent-actions.ts';
 import { runLibraryTool } from './agent-tools.ts';
 import { navigationStatus, hasNavigation } from './navigation.ts';
 import { localVector, queryEncoder } from './query.ts';
+import { readingDesk } from './reading-feed.ts';
 import { bookmarks, bookmark } from './collection.ts';
 
 async function readBody(req: IncomingMessage, limit: number) {
@@ -117,6 +118,17 @@ export function workbench(dir: string, db: DatabaseSync) {
         return await runAgentTool(w, dir, input);
       } finally {
         w.close();
+      }
+    }
+    if (path === 'reading') {
+      ensure(owner && !personal, '请从本机工作台阅读和记笔记');
+      const { op } = fields(input, ['op', 'id', 'ids', 'text', 'quote', 'part', 'revision', 'later']);
+      if (op !== 'note' && op !== 'later') return readingDesk(db, input);
+      const writer = openVault(dir);
+      try {
+        return readingDesk(writer, input);
+      } finally {
+        writer.close();
       }
     }
     if (path === 'bookmark') {

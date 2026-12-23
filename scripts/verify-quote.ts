@@ -1,12 +1,14 @@
 // Public research runner only. A search result, a line count or an LLM's
-// recollection cannot attest to a quote. Return only the matching span.
+// recollection cannot attest to a quote. Only attach a page when the
+// requester has explicitly selected archiving for this research job.
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
 import { get } from 'node:https';
 import { htmlTools } from '../src/parse.ts';
 import { fold } from '../src/knowledge.ts';
 import { traceLeads } from '../src/research.ts';
-import type { Visit } from '../src/agent-model.ts';
+import type { Visit, PageText } from '../src/agent-model.ts';
+import { article as pageLines } from '../src/reading-copy.ts';
 
 // Pin a vetted IPv4 address even on split-DNS hosts. A small set of fixed
 // HTTPS origins may use the benchmark block mapped by some local proxies.
@@ -62,7 +64,52 @@ export function publication(url: string) {
     return;
   return u;
 }
-async function article(u: URL, signal: AbortSignal) {
+type Fetched = { text: string; page?: PageText; restricted?: boolean };
+const noArchive =
+  /(?:^|[\s,:])(?:noarchive|nosnippet|no-store|none|private|unavailable_after)(?:$|[\s,:=])/i;
+const normal = (s: string) => fold(s).replace(/\s+/gu, ' ').trim();
+export function publicText(html: string, u: URL, collect: boolean): Fetched {
+  const text = readingText(html);
+  if (!collect) return { text };
+  const { parseDocument, DomUtils: dom } = htmlTools();
+  const head = dom.getElementsByTagName('head', parseDocument(html))[0];
+  const meta = head ? dom.getElementsByTagName('meta', head).map((e) => e.attribs) : [];
+  if (meta.some((m) => /robots|googlebot/i.test(m.name || '') && noArchive.test(m.content)))
+    return { text, restricted: true };
+  const field = (key: string) =>
+    meta.find((m) => (m.name || m.property)?.toLowerCase() === key)?.content?.trim();
+  const author = field('author');
+  const title =
+    field('og:title') ||
+    (head &&
+      dom
+        .getElementsByTagName('title', head)
+        .map((n) => dom.textContent(n))[0]
+        ?.trim());
+  const date = field('article:published_time')?.slice(0, 10);
+  const published =
+    date &&
+    /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    Number.isFinite(Date.parse(date)) &&
+    Date.parse(date) <= Date.now()
+      ? date
+      : undefined;
+  try {
+    const paragraphs = pageLines(html, u.href, true);
+    const body = paragraphs.map((line) => (line.heading ? '## ' : '') + line.text).join('\n\n');
+    if (body.length < 180 || body.length > 512000 || /\u0000/.test(body)) return { text };
+    if (
+      /(?:subscribe|log in|sign in) to (?:continue|unlock|keep reading)|登录后查看全文|订阅后阅读|付费阅读全文/i.test(
+        body,
+      )
+    )
+      return { text };
+    return { text, page: { body, author: author?.slice(0, 150), title: title?.slice(0, 210), published } };
+  } catch {
+    return { text };
+  }
+}
+async function article(u: URL, signal: AbortSignal, collect: boolean): Promise<string | Fetched> {
   signal.throwIfAborted();
   const list = await lookup(u.hostname, { family: 4, all: true });
   const address =
@@ -71,7 +118,7 @@ async function article(u: URL, signal: AbortSignal) {
   if (!address) return '';
   signal.throwIfAborted();
   const limit = 3 * 1024 * 1024;
-  return new Promise<string>((resolve) => {
+  return new Promise<string | Fetched>((resolve) => {
     const req = get(
       u,
       {
@@ -111,7 +158,18 @@ async function article(u: URL, signal: AbortSignal) {
           if (!res.complete) return resolve('');
           try {
             const page = new TextDecoder('utf8', { fatal: true }).decode(Buffer.concat(chunks));
-            resolve(type.startsWith('text/html') ? readingText(page) : page);
+            const restricted = noArchive.test(
+              [res.headers['cache-control'], res.headers['x-robots-tag']].join(','),
+            );
+            const result: Fetched = /^text\/html/i.test(type)
+              ? publicText(page, u, collect && !restricted)
+              : {
+                  text: page,
+                  ...(collect && !restricted && page.trim().length > 0 && page.length <= 512000
+                    ? { page: { body: page } }
+                    : {}),
+                };
+            resolve(restricted ? { text: result.text, restricted: true } : result);
           } catch {
             resolve('');
           }
@@ -140,22 +198,33 @@ export function readingText(html: string) {
     dom.removeElement(el);
   return dom.textContent(body);
 }
-export async function checkQuotes(raw: unknown, visits: Visit[], stop: AbortSignal, read = article) {
+export async function checkQuotes(
+  raw: unknown,
+  visits: Visit[],
+  stop: AbortSignal,
+  read = article,
+  collect = false,
+) {
   if (stop.aborted) return;
   const selected = traceLeads(raw, visits)
-    .filter((l) => l.opened && l.author && l.quote && !l.matched)
+    .filter((l) => l.opened && l.author && l.quote && (collect || !l.matched))
     .slice(0, 3);
   const signal = AbortSignal.any([stop, AbortSignal.timeout(9500)]);
   const checks = selected.map(async (lead) => {
     const url = publication(lead.url);
     if (!url || signal.aborted) return;
-    const content = await read(url, signal);
-    const normal = (s: string) => fold(s).replace(/\s+/gu, ' ').trim();
-    if (signal.aborted || !content || !normal(content).includes(normal(lead.quote))) return;
+    const found = await read(url, signal, collect);
+    if (signal.aborted || !found) return;
+    const { text, page, restricted }: Fetched = typeof found === 'string' ? { text: found } : found;
+    const verified = normal(lead.quote);
     const v = visits.findLast((v) => v.opened && v.url === lead.url);
-    if (v) {
+    if (!v) return;
+    if (restricted) v.restricted = true;
+    const aligned = !!page && normal(page.body).includes(verified);
+    if (aligned || normal(text).includes(verified)) {
       v.snippet = lead.quote;
       v.verified = 'page';
+      if (collect && aligned && !restricted) v.page = page;
     }
   });
   if (checks.length)

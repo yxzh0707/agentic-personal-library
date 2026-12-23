@@ -4,7 +4,7 @@ export function keepReadingPlace(change) {
   const reader = document.getElementById('read-panel');
   const panes = reader.hidden
     ? document.querySelectorAll(
-        '#entries, .panel-body, .atlas-scroll, .branch-body, .atlas-index, #main.tools, .exp-detail, .exp-tree, .strategy-index',
+        '.feed-scroll, #entries, .panel-body, .atlas-scroll, .branch-body, .atlas-index, #main.tools, .exp-detail, .exp-tree, .strategy-index',
       )
     : reader.shadowRoot.querySelectorAll('.scroll-area');
   const restore = [];
@@ -16,7 +16,7 @@ export function keepReadingPlace(change) {
     for (const dy of [0, 20, 42, 64, 90, 120, -18]) {
       const el = pane.getRootNode().elementFromPoint(x, y + dy);
       const anchor = el?.closest(
-        'p, li, tr, h1, h2, h3, .part, .glance-doc, .entry, .branch-doc, .tree-row, .study-entry, .quote-line, .doc, .exp-row',
+        'p, li, tr, h1, h2, h3, .part, .glance-doc, .entry, .branch-doc, .tree-row, .study-entry, .quote-line, .doc, .exp-row, .feed-post',
       );
       if (!anchor || !pane.contains(anchor)) continue;
       const top = anchor.getBoundingClientRect().top;

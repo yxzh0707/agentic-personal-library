@@ -17,7 +17,7 @@ const normal = (s: string) =>
     .normalize('NFKC')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]/gu, '');
-function article(html: string, href: string) {
+export function article(html: string, href: string, direct = false) {
   const { parseDocument, DomUtils: dom } = htmlTools();
   const page = parseDocument(html);
   const canonical =
@@ -29,7 +29,10 @@ function article(html: string, href: string) {
           n.attribs.property === 'og:url' && n.parent && 'name' in n.parent && n.parent.name === 'head',
       )?.attribs.content;
   ensure(
-    canonical && URL.canParse(canonical, href) && pageKey(new URL(canonical, href).href) === pageKey(href),
+    (direct && !canonical) ||
+      (canonical &&
+        URL.canParse(canonical, href) &&
+        pageKey(new URL(canonical, href).href) === pageKey(href)),
     '网页声明的网址与资料来源不一致',
   );
   // GitHub displays a subset of long files in the DOM. Read only the inert

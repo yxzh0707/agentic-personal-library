@@ -127,6 +127,8 @@ export function createDesk(dir: string, writable = false) {
     routes.set('/wiki', 'workbench.html');
     for (const f of [
       'workbench.js',
+      'feed.js',
+      'feed.css',
       'collection.js',
       'collection.css',
       'strategies.js',
@@ -174,7 +176,7 @@ export function createDesk(dir: string, writable = false) {
         desk &&
         req.method === 'POST' &&
         req.url?.match(
-          /^\/api\/workbench\/(preview|stage|search|experience|experiment-preview|experiment-append|request|collect-x|review-preview|review-confirm|bookmark|agent|tool|action|connection)$/,
+          /^\/api\/workbench\/(preview|stage|search|experience|experiment-preview|experiment-append|request|collect-x|review-preview|review-confirm|bookmark|reading|agent|tool|action|connection)$/,
         )?.[1];
       if (!postPath && !['GET', 'HEAD'].includes(req.method ?? '')) {
         res.setHeader('Allow', 'GET, HEAD');

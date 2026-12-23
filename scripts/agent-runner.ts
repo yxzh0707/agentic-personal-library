@@ -142,7 +142,7 @@ export function agentRunner(reply: (message: AgentReply) => void) {
             .slice(0, 180);
           if (web && opened.some((v) => v.opened)) {
             respond({ progress: '逐字核对已打开的公开原页' });
-            await checkQuotes(data?.leads, opened, verification.signal);
+            await checkQuotes(data?.leads, opened, verification.signal, undefined, job.archive === true);
             if (stopped) throw new Error();
           }
           respond({
