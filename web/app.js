@@ -1,3 +1,4 @@
+import { diagramText } from './diagrams.js';
 import { loadWiki, showWiki, wikiSource, searchWiki, topicLead } from './wiki.js';
 import {
   $,
@@ -268,7 +269,7 @@ function renderNotes(d) {
     <div class="waves" aria-hidden="true"></div>
     <h3>${d.summary ? (d.video ? '本片简报' : '一句话简报') : '原文开头'}</h3>
     <p>${esc(d.brief)}</p>
-    ${d.summary ? `<div id="summary" hidden>${esc(d.summary)}</div><button class="text-button" data-action="summary" aria-controls="summary" aria-expanded="false">展开摘要 ${icon('down', 14)}</button>` : ''}
+    ${d.summary ? `<div id="summary" hidden>${diagramText(d.summary)}</div><button class="text-button" data-action="summary" aria-controls="summary" aria-expanded="false">展开摘要 ${icon('down', 14)}</button>` : ''}
     </section>`
       : '<section class="plain"><h3>原文资料</h3><p>此资料仅保留原文。</p></section>'
   }
@@ -317,11 +318,12 @@ function hit(id, part, quote = null) {
   const mark = quote === null ? null : reader.querySelector('mark[data-cite="' + quote + '"]');
   const place = mark || surface.getElementById(part ? 'p-' + part : id);
   if (!place) return;
+  if (mark) mark.closest('library-diagram')?.source();
   clearTimeout(highlightTimer);
   for (const p of $$('.emphasis')) p.classList.remove('emphasis');
   const line = place.closest('[data-row-parts],.block') || place;
   if (line.matches('[data-row-parts],.block')) line.classList.add('emphasis');
-  jumpTo(place);
+  jumpTo(mark || place.closest('library-diagram') || place);
   highlightTimer = setTimeout(() => line.classList.remove('emphasis'), 4500);
 }
 function jumpTo(node) {
@@ -682,6 +684,7 @@ function selectMatch(idx) {
     $('.find-hit')?.classList.remove('find-hit');
     m.block.classList.add('find-hit');
   }
+  m.range.startContainer.parentElement?.closest('library-diagram')?.source();
   jumpTo(m.range);
 }
 

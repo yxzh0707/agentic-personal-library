@@ -1,4 +1,5 @@
 import { createServer, type ServerResponse } from 'node:http';
+import { randomBytes } from 'node:crypto';
 import { readFileSync, lstatSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -21,6 +22,8 @@ const files = new Map([
   ['/theme.js', 'theme.js'],
   ['/palette.css', 'palette.css'],
   ['/prose.js', 'prose.js'],
+  ['/diagrams.js', 'diagrams.js'],
+  ['/diagram.css', 'diagram.css'],
   ['/links.js', 'links.js'],
   ['/links.css', 'links.css'],
   ['/reader.js', 'reader.js'],
@@ -55,6 +58,29 @@ function send(
   res.setHeader('Content-Length', Buffer.byteLength(data));
   res.statusCode = status;
   res.end(res.req.method === 'HEAD' ? undefined : data);
+}
+// The diagram engine has an opaque origin and no API or network access.
+// Its only input is a message from the parent. No document is put in this HTML.
+function diagramFrame(res: ServerResponse) {
+  const nonce = randomBytes(18).toString('base64');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader(
+    'Content-Security-Policy',
+    `default-src 'none'; sandbox allow-scripts; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
+  );
+  let bundle = '';
+  try {
+    bundle = readFileSync(join(project, 'node_modules/@mermaid-js/tiny/dist/mermaid.tiny.js'), 'utf8');
+  } catch {
+    /* Missing optional reader dependency. The source remains readable. */
+  }
+  const script = readFileSync(join(project, 'web/diagram-frame.js'), 'utf8');
+  return send(
+    res,
+    200,
+    `<!doctype html><meta charset="utf-8"><body><script nonce="${nonce}">${bundle}</script><script nonce="${nonce}">${script}</script>`,
+    types.html,
+  );
 }
 function binary(res: ServerResponse, data: Buffer, mime: string) {
   const range = res.req.headers.range;
@@ -154,6 +180,7 @@ export function createDesk(dir: string, writable = false) {
       }
       if (!req.url?.startsWith('/') || req.url.startsWith('//')) return send(res, 400, 'Bad request');
       const url = new URL(req.url, 'http://' + authority);
+      if (url.pathname === '/diagram-frame') return diagramFrame(res);
       const file = routes.get(url.pathname);
       if (desk && file === 'workbench.html') {
         // A single document for all routes, including links saved before the workbench existed.

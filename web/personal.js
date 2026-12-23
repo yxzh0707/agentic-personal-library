@@ -1,3 +1,4 @@
+import { diagramText, diagramBlocks } from './diagrams.js';
 import { esc } from './icons.js';
 
 // A small Markdown subset for offline reading. Never load embeds or render raw HTML.
@@ -48,9 +49,16 @@ export function personalProse({ card, blocks }) {
   const markdown = /\.md$/i.test(card.filename);
   return (
     `<div class="personal-notice">${esc(card.note)}</div><div class="personal-text">` +
-    blocks
-      .map(({ text, positions }, i) => {
-        const n = positions[0].n;
+    diagramBlocks(card, blocks)
+      .map(({ text, positions, diagrams }) => {
+        const n = positions[0].n,
+          i = n - 1;
+        if (diagrams) {
+          const anchors = positions
+            .map((p) => `<span id="p-${p.n}"></span><span id="block-${p.n - 1}"></span>`)
+            .join('');
+          return `<div class="block part" data-at="${positions.map((p) => p.n).join(' ')}">${anchors}${diagramText(text, esc, diagrams)}</div>`;
+        }
         return `<div id="block-${i}" class="block part" data-at="${n}"><span id="p-${n}"></span>${markdown ? paragraph(text) : '<p>' + esc(text) + '</p>'}</div>`;
       })
       .join('') +

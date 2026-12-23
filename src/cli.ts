@@ -40,7 +40,8 @@ import { card, print, review, reviewStudy } from './review.ts';
 const usage = [
   'Personal Library · 知识工作台',
   '  ./library init | status | doctor',
-  '  ./library workbench [--port 4178] [--offline]   本机添加、审阅、检索与专题研读',
+  '  ./library workbench [--port 4178] [--offline | --on-demand]   本机添加、审阅、检索与专题研读',
+  '    --offline 仅本机查阅和操作。--on-demand 可主动调用已配置的助手，打开工作台不会自动运行增量观察。',
   '  ./library desk [--port 4178]            仅在本机打开只读工作台服务',
   '  ./library codex                         打开知识库专用的只读 Codex 会话',
   '  ./library inspect 查询命令               供已在沙箱内的 Agent 只读查询',

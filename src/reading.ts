@@ -149,6 +149,7 @@ type Block = {
   time?: string;
   location?: string;
   missing?: boolean;
+  before?: string;
 };
 function block(kind: string, text: string): Block {
   return { kind, text, positions: [], runs: [] };
@@ -260,6 +261,30 @@ export function documentData(db: DatabaseSync, id: string, names: Labels) {
     const s = JSON.parse(Buffer.from(raw.bytes as Uint8Array).toString('utf8')) as Snapshot;
     blocks = xBlocks(s, parts, card.assets);
   } else blocks = generic(parts, card.kind);
+  // Retrieval trims whitespace at chunk boundaries. Recover just those gaps
+  // for multi-part diagrams, without changing quotes, part IDs or the index.
+  if (
+    blocks.length > 1 &&
+    card.kind !== 'code' &&
+    /\.(?:md|mdx|markdown|txt|mermaid|mmd)$/i.test(card.filename) &&
+    (blocks.some((b) => /(?:`{3,}|~{3,})[ \t]*mermaid/i.test(b.text)) ||
+      /^(?:graph |flowchart |[a-z]+Diagram\b|gantt\b|pie\b|journey\b|timeline\b)/i.test(blocks[0].text))
+  ) {
+    const row = db
+      .prepare('SELECT bytes FROM blobs JOIN items ON items.sha=blobs.sha WHERE items.id=?')
+      .get(id)!;
+    const raw = Buffer.from(row.bytes as Uint8Array)
+      .toString('utf8')
+      .replace(/\r\n?/g, '\n');
+    let at = 0;
+    for (const b of blocks) {
+      const from = at;
+      while (at < raw.length && /\s/.test(raw[at])) at++;
+      if (!raw.startsWith(b.text, at)) break;
+      if (from && at - from <= 1024) b.before = raw.slice(from, at);
+      at += b.text.length;
+    }
+  }
   const text = blocks.map((b) => b.text).join('\n');
   const han = (text.match(/\p{Script=Han}/gu) ?? []).length;
   const words = (text.replace(/\p{Script=Han}/gu, ' ').match(/[\p{L}\p{N}][\p{L}\p{N}’'-]*/gu) ?? [])

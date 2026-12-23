@@ -1431,6 +1431,9 @@ dialog::backdrop {
   overflow: auto;
   max-height: 38dvh;
 }
+.peek:has(library-diagram) {
+  max-height: none;
+}
 .peek article {
   margin-top: 12px;
 }

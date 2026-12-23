@@ -1,3 +1,4 @@
+import { diagramText } from './diagrams.js';
 import { $, $$, esc, icon, api, empty, spin, copy } from './ui.js';
 import { author, clipDates, stamp, clipUrl, timeLink, clipNote, frameView, roleLabel } from './reader.js';
 import { reviewButtons } from './decisions.js';
@@ -120,6 +121,9 @@ const md = (s) =>
     .replace(/([\\`*_[\]<>#|!])/g, '\\$1')
     .replace(/\n/g, ' ');
 function prose(text, pages) {
+  return diagramText(String(text), (part, _, code) => (code ? esc(part) : proseLinks(part, pages)));
+}
+function proseLinks(text, pages) {
   return text
     .split(/(\[\[[^[\]\n]+\]\])/g)
     .map((s, i) => {

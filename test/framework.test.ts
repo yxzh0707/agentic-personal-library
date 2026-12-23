@@ -51,3 +51,88 @@ test('a local navigation rebuild is incremental and excludes private readings', 
   assert.equal(refreshNavigation(db, dir, stub).indexed, 0);
   assert.equal(db.prepare('SELECT count(*) AS n FROM vectors').get()?.n, 0);
 });
+
+test('an offline handoff carries only a scoped read request and no text or history', async (t) => {
+  const { assistant } = await import('../src/assistant.ts');
+  const { db, dir } = isolated(t);
+  const secret = 'A protected local reading.';
+  const local = archiveReading(db, { name: 'owner.txt', bytes: Buffer.from(secret) });
+  const a = await stage(db, {
+    name: 'one.md',
+    bytes: Buffer.from('Reference ZX-172. Check the original.'),
+    topics: ['Project/A'],
+  });
+  await stage(db, {
+    name: 'two.md',
+    bytes: Buffer.from('Reference ZX-172. A different project.'),
+    topics: ['Project/B'],
+  });
+  const helper = assistant(db, dir, async () => assert.fail('A handoff cannot start a model'), false);
+  const changes = () => db.prepare('select total_changes() as n').get()?.n;
+  const before = changes();
+  const query = async (scope: object, question = 'ZX-172') =>
+    helper.post({ op: 'handoff', question, scope }) as Promise<{ prompt: string; total: number }>;
+  for (const scope of [{ document: a.id }, { topic: 'Project/A' }, {}]) {
+    const task = await query(scope);
+    assert.doesNotMatch(task.prompt, /protected|Check the original|different project|owner\.txt|one\.md/);
+    assert.ok(!task.prompt.includes(dir));
+    assert.equal(task.total, Object.keys(scope).length === 0 ? 0 : 1);
+    const call = JSON.parse(task.prompt.split('\n').find((s) => s.startsWith('{'))!);
+    assert.deepEqual(call.scope, scope);
+    const result = invokeLibraryTool(db, dir, call);
+    assert.deepEqual(
+      result.evidence.map((e) => e.id),
+      task.total ? [a.id] : [],
+    );
+  }
+  const intent = async (tool: string, question: string) => {
+    const { prompt } = (await helper.post({
+      op: 'handoff',
+      question,
+      scope: { topic: 'Project/A' },
+      tool,
+    })) as { prompt: string };
+    const call = JSON.parse(prompt.split('\n').find((s) => s.startsWith('{'))!);
+    invokeLibraryTool(db, dir, call);
+    return call;
+  };
+  for (const name of ['find_knowledge', 'find_experience', 'list_sources', 'prepare_request']) {
+    assert.equal((await intent(name, 'ZX-172')).name, name);
+  }
+  assert.equal((await intent('find_sources', 'Q'.repeat(351))).name, 'list_sources');
+  await assert.rejects(intent('approve', 'ZX-172'));
+  await assert.rejects(query({ document: local.id }));
+  await assert.rejects(query({}, secret));
+  await assert.rejects(query({ topic: 'Project/A', raw: true }));
+  await assert.rejects(query({ topic: 'Unknown' }));
+  await assert.rejects(helper.post({ op: 'handoff', scope: {}, question: 'x', approve: true }));
+  assert.equal(changes(), before);
+});
+
+test('on-demand mode rejects automatic backlog requests even from an older tab', async (t) => {
+  const { assistant } = await import('../src/assistant.ts');
+  const { reflectionSetting, reflectionInfo } = await import('../src/reflection.ts');
+  const { db, dir } = isolated(t);
+  reflectionSetting(db, true);
+  const previous = process.env.LIBRARY_ON_DEMAND;
+  process.env.LIBRARY_ON_DEMAND = '1';
+  const calls: string[] = [];
+  const generate = async (method: string): Promise<never> => {
+    calls.push(method);
+    throw Error('unexpected model call');
+  };
+  try {
+    const active = assistant(db, dir, generate, true);
+    const offline = assistant(db, dir, generate, false);
+    assert.equal(active.overview().onDemand, true);
+    assert.equal(offline.overview().online, false);
+    const auto = { op: 'start', mode: 'reflect', includeToday: false, scope: {}, question: 'Yesterday' };
+    await assert.rejects(active.post(auto), /手动/);
+    await assert.rejects(offline.post({ ...auto, includeToday: true }), /离线/);
+    assert.equal(reflectionInfo(db).enabled, true);
+    assert.deepEqual(calls, []);
+  } finally {
+    if (previous === undefined) delete process.env.LIBRARY_ON_DEMAND;
+    else process.env.LIBRARY_ON_DEMAND = previous;
+  }
+});

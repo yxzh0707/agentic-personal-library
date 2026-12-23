@@ -10,6 +10,8 @@ const allowed = new Set([
   '.md',
   '.mdx',
   '.markdown',
+  '.mmd',
+  '.mermaid',
   '.txt',
   '.pdf',
   '.docx',
@@ -20,7 +22,7 @@ const allowed = new Set([
   '.ndjson',
 ]);
 const jsonFiles = new Set(['.json', '.jsonl', '.ndjson']);
-const plain = new Set(['.txt', '.md', '.mdx', '.markdown']);
+const plain = new Set(['.txt', '.md', '.mdx', '.markdown', '.mmd', '.mermaid']);
 
 export function fields(input: unknown, keys: string[]) {
   ensure(
@@ -100,7 +102,11 @@ export function textInput(value: unknown): Input {
       '请单独选择一份正文文件',
     );
     const ext = extname(name).toLowerCase();
-    if (docKind === 'code') ensure(ext === '.txt', '代码与公式请上传 UTF-8 的 TXT 文本，或直接粘贴');
+    if (docKind === 'code')
+      ensure(
+        ['.txt', '.mermaid', '.mmd'].includes(ext),
+        '代码与公式请上传 UTF-8 的 TXT 或 Mermaid 文件，或直接粘贴',
+      );
     ensure(allowed.has(ext), '此入口只收文字资料，工程、媒体、字幕、表格请留在原项目。');
     ensure(
       typeof v.base64 === 'string' &&

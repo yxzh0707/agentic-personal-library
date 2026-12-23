@@ -1,3 +1,4 @@
+import { diagramText } from './diagrams.js';
 import { displayBlocks, tableView, localReferences } from './prose.js';
 import { personalProse } from './personal.js';
 import { icon, esc, control } from './icons.js';
@@ -105,12 +106,13 @@ export function bar(d, tab, focus) {
     }
     ${control(focus ? 'shrink' : 'expand', 'focus', focus ? '退出专注阅读' : '专注阅读')}</div>`;
 }
-function annotated(block, citations, localLinks) {
+function annotated(block, citations, localLinks, from = 0, to = block.text.length) {
   const { text, positions } = block;
   const runs = [...block.runs];
   const anchors = new Map();
-  const boundaries = new Set([0, text.length]);
+  const boundaries = new Set([from, to]);
   for (const p of positions) {
+    if (p.end <= from || p.start >= to) continue;
     anchors.set(p.start, p.n);
     boundaries.add(p.start);
     citations.forEach((c, index) => {
@@ -124,7 +126,7 @@ function annotated(block, citations, localLinks) {
     boundaries.add(r.start);
     boundaries.add(r.end);
   }
-  const at = [...boundaries].sort((a, b) => a - b);
+  const at = [...boundaries].filter((n) => n >= from && n <= to).sort((a, b) => a - b);
   let html = '';
   for (let i = 0; i < at.length - 1; i++) {
     const start = at[i],
@@ -175,6 +177,23 @@ function renderBlocks(d, blocks) {
       list = group;
     }
     const attr = `id="block-${i}" class="block"`;
+    if (b.diagrams) {
+      const ids = b.parts
+        .slice(1)
+        .map((_, j) => `<span id="block-${i + j + 1}"></span>`)
+        .join('');
+      const body = diagramText(
+        b.text,
+        (s, start, code) => annotated(b, d.citations, !code, start, start + s.length),
+        b.diagrams,
+      );
+      const role =
+        k === 'turn'
+          ? `<div>${esc(roleLabel(b.role))} <small>${esc(b.location)} ${esc(b.time || '')}</small></div>`
+          : '';
+      html += `<section ${attr}>${ids}${role}${body}</section>`;
+      return;
+    }
     if (b.table) {
       html += `<section ${attr}>${tableView(b, esc, i)}</section>`;
       return;

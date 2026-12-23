@@ -1,6 +1,7 @@
+import { diagramText, diagramBlocks } from './diagrams.js';
 import { copy, $, $$, esc, icon, chips, toast, closeButton, openModal, spin, post } from './ui.js';
 import { roleLabel, sizeLabel, clipDates } from './reader.js';
-const accepted = '.txt,.md,.mdx,.markdown,.pdf,.docx,.htm,.html,.json,.jsonl,.ndjson';
+const accepted = '.txt,.md,.mdx,.markdown,.mmd,.mermaid,.pdf,.docx,.htm,.html,.json,.jsonl,.ndjson';
 const topicValues = (s) =>
   s
     .split(/[,\n，、]/u)
@@ -55,9 +56,9 @@ function intake(refresh, onTask, canX = false) {
     </div>
     <label id="web-field" hidden>原文链接 <small>同时提供正文</small><input type="url" name="url" maxlength="2048" autocomplete="off"></label>
     <div id="type-tip" class="tip" hidden></div>
-    <label id="text-field">正文 <small>单独粘贴链接可登记采集</small><textarea name="text" rows="6" required></textarea></label>
+    <label id="text-field">正文 <small>可粘贴 Mermaid 图表或登记链接</small><textarea name="text" rows="6" required></textarea></label>
     <div id="file-field" hidden><input hidden type="file" name="file" id="new-file" accept="${accepted}">
-     <button id="drop" type="button" class="dropzone">${icon('tray', 26)}<strong>选择文件或拖到这里</strong><span>Markdown、TXT、PDF、DOCX、HTML、文字 JSON / JSONL</span><small>单份不超过 12 MiB</small></button>
+     <button id="drop" type="button" class="dropzone">${icon('tray', 26)}<strong>选择文件或拖到这里</strong><span>Markdown、TXT、Mermaid、PDF、DOCX、HTML、文字 JSON / JSONL</span><small>单份不超过 12 MiB</small></button>
      <p class="tip">只接收文字正文，跳过媒体、工程、字幕和表格。扫描件需先提取文字。已核对的网页选摘用 .clip.json，B 站视频摘录用 .bili.json。</p>
     </div>
     <details class="extra"><summary>主题与随附说明 <small>可选</small></summary>${topicInput()}<label>随附说明 <small>与原文分开保留</small><textarea rows="2" name="note" maxlength="3000"></textarea></label></details>
@@ -84,7 +85,7 @@ function intake(refresh, onTask, canX = false) {
         web: '只记录来源地址，不访问外部网站。',
         conversation: '每轮以「我：」或「AI：」开头。JSON 对话保留原说话者，未署名处标注未知。',
         memory: '保留外部记忆的身份，不视为本人原话。',
-        code: '仅保存原文与行号，不执行代码。每段独立公式请分开粘贴或上传 TXT。',
+        code: '仅保存原文与行号，不执行代码。可粘贴或上传 TXT、.mmd 和 .mermaid，独立公式请分开保存。',
       }[k] || '';
     hint.hidden = !hint.textContent;
   }
@@ -187,6 +188,10 @@ function present(win, form, data, item, refresh) {
   const preview = $('#intake-preview'),
     dupe = item.duplicate,
     visible = dupe && ['source', 'pending', 'approved'].includes(dupe.status);
+  const parts = diagramBlocks(
+    { filename: data.name || '文字资料.md', kind: item.kind, clipping: item.clipping },
+    item.parts,
+  );
   form.hidden = true;
   preview.hidden = false;
   win.scrollTop = 0;
@@ -202,7 +207,7 @@ function present(win, form, data, item, refresh) {
     ${item.warnings.map((w) => `<div class="advice">${esc(w)}</div>`).join('')}
     ${item.topics.length ? `<div><div class="sub">建议主题</div><div class="chips">${chips(item.topics)}</div></div>` : ''}
     <div class="peek"><div class="sub">原文预览 ${item.count > item.parts.length ? '· 前 ' + item.parts.length + ' 段' : ''}</div>
-     ${item.parts.map((p) => `<article><div class="meta">${esc(roleLabel(p.role))} · ${esc(p.at)}${p.time ? ' · ' + esc(p.time) : ''}</div><p>${esc(p.text)}</p></article>`).join('')}</div>
+     ${parts.map((p) => `<article><div class="meta">${esc(roleLabel(p.role))} · ${esc(p.at)}${p.time ? ' · ' + esc(p.time) : ''}</div><p>${p.diagrams ? diagramText(p.text, esc, p.diagrams) : esc(p.text)}</p></article>`).join('')}</div>
     ${data.note ? `<div><strong>随附说明</strong><p>${esc(data.note)}</p></div>` : ''}
     <p class="tip">分段和主题建议来自本机解析，尚未进行 AI 总结。</p></div>
     <div class="form-error" role="alert" hidden></div><div class="modal-foot">

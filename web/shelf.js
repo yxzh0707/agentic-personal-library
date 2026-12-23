@@ -17,6 +17,7 @@ import { personalProse } from './personal.js';
 import { sourceActions } from './sources.js';
 import { reviewButtons } from './decisions.js';
 import { itemActions } from './collection.js';
+import { diagramText } from './diagrams.js';
 import { displayBlocks, headingText, tableView, localReferences } from './prose.js';
 
 const labels = {
@@ -125,7 +126,7 @@ function textView(doc, q) {
     .map((b) => {
       const ids = b.positions.map((p) => p.n);
       if (!ids.length || !b.text.trim()) return '';
-      if (doc.card.kind === 'code')
+      if (doc.card.kind === 'code' && !b.diagrams)
         return `<div class="part code-row" data-at="${ids[0]}"><span>${esc(b.location)}</span><code>${mark(b.text, q)}</code></div>`;
       if (doc.card.video) {
         const note = clipNote(doc.card, b.time);
@@ -140,12 +141,14 @@ function textView(doc, q) {
           ? `<div class="passage-meta">${esc(turn ? roleLabel(b.role) : b.location)}${b.time ? ' · ' + esc(b.time) : ''}</div>`
           : '';
       const copy = button('copy', '复制第 ' + ids[0] + ' 段', `data-do="copy" data-at="${ids[0]}"`);
-      const content = b.table
-        ? tableView(b, render)
-        : head
-          ? headingText(b.text, render)
-          : `<p>${render(b.text)}</p>`;
-      return `<section class="part passage${head ? ' chapter' : ''}" data-at="${ids.join(' ')}">${meta}${content}${b.table ? '' : copy}</section>`;
+      const content = b.diagrams
+        ? diagramText(b.text, (t, _, code) => (code ? mark(t, q) : render(t)), b.diagrams)
+        : b.table
+          ? tableView(b, render)
+          : head
+            ? headingText(b.text, render)
+            : `<p>${render(b.text)}</p>`;
+      return `<section class="part passage${head ? ' chapter' : ''}" data-at="${ids.join(' ')}">${meta}${content}${b.table || b.diagrams ? '' : copy}</section>`;
     })
     .join('');
 }

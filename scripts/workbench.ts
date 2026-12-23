@@ -19,12 +19,13 @@ const env: NodeJS.ProcessEnv = {
   LIBRARY_TEXT_MODEL,
   LIBRARY_X_PIPE: offline ? '' : '1',
   LIBRARY_AGENT_PIPE: offline ? '' : '1',
+  LIBRARY_ON_DEMAND: !offline && args.includes('--on-demand') ? '1' : '',
   PATH: process.env.PATH,
   LANG: process.env.LANG,
 };
 const app = fork(
   join(root, 'src/launch-workbench.ts'),
-  args.filter((a) => a !== '--offline'),
+  args.filter((a) => a !== '--offline' && a !== '--on-demand'),
   {
     execArgv: [
       '--permission',

@@ -1344,3 +1344,58 @@ button.ref-n:hover {
     padding-bottom: 8px;
   }
 }
+
+/* A read-only handoff stays inside the assistant dock, alongside the reader. */
+.agent-transfer {
+  flex: none;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 6px 4px;
+}
+.agent-transfer:hover {
+  color: var(--ink);
+}
+.agent-task {
+  line-height: 1.7;
+}
+.agent-task h3 {
+  margin: 18px 0 6px;
+  font-size: 20px;
+}
+.agent-task p {
+  color: var(--muted);
+  font-size: 13px;
+}
+.agent-task-scope {
+  font-size: 13px;
+  margin: 18px 0 6px;
+  font-weight: 550;
+}
+.agent-task pre {
+  padding: 14px;
+  margin: 0 0 12px;
+  border-radius: 10px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  font: 12px/1.75 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.agent-task details {
+  margin-top: 16px;
+}
+.agent-task details p {
+  margin-bottom: 10px;
+}
+.agent-task .primary {
+  width: 100%;
+  justify-content: center;
+}
+.agent-intro .agent-offline {
+  font-size: 12px;
+}

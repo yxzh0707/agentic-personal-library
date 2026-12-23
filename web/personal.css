@@ -1,5 +1,5 @@
 @media (min-width: 1140px) {
-  .personal-reading:not(.focused) .workspace {
+  .personal-reading:not(.focused):not(.reader-root) .workspace {
     grid-template-columns: var(--left) minmax(0, 1fr);
   }
 }

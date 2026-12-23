@@ -1,3 +1,4 @@
+import { diagramText } from './diagrams.js';
 import { $, $$, esc, icon, empty, api, spin, button, openModal, closeButton } from './ui.js';
 import { buildGraph, mountGraph, contour, groupURL, groupStats } from './graph.js';
 import { reviewButtons } from './decisions.js';
@@ -65,6 +66,9 @@ const stateName = {
 };
 const trimNum = (s) => s.replace(/^\d{1,2}[\s.、]+/u, '');
 function linked(text, graph) {
+  return diagramText(String(text), (part, _, code) => (code ? esc(part) : linkedLinks(part, graph)));
+}
+function linkedLinks(text, graph) {
   return String(text)
     .split(/(\[\[[^\]\n]+\]\])/g)
     .map((t) => {

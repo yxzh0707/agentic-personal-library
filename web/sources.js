@@ -1,3 +1,4 @@
+import { diagramText } from './diagrams.js';
 import { displayBlocks, tableView, headingText, localReferences } from './prose.js';
 import { icon, esc } from './ui.js';
 import { readingText, frameView, timeLink, roleLabel, assetURL, author } from './reader.js';
@@ -52,6 +53,8 @@ function sourceText(doc) {
         return '';
       }
       const anchor = `class="original-passage" data-anchor="${ids.join(' ')}"`;
+      if (b.diagrams)
+        return `<section ${anchor}>${b.kind === 'turn' ? `<small>${esc(roleLabel(b.role))} · ${esc(b.location)}</small>` : ''}${diagramText(b.text, (text, _, code) => (code ? esc(text) : localReferences(text)), b.diagrams)}</section>`;
       if (d.kind === 'code')
         return `<div ${anchor}><small>${esc(b.location)}</small><code>${esc(b.text)}</code></div>`;
       if (d.video)

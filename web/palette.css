@@ -137,3 +137,14 @@ reading-grid {
 .reading-table.pin-first tr:hover td:first-child {
   background: var(--wash);
 }
+
+/* The isolated renderer needs real layout for SVG text measurement. */
+.diagram-engine {
+  position: fixed;
+  visibility: hidden;
+  pointer-events: none;
+  inset: 0 auto auto 0;
+  width: 1024px;
+  height: 768px;
+  border: 0;
+}

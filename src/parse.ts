@@ -122,7 +122,11 @@ export async function parse(
   const result: Parsed = { parts: [], warnings: [] };
   let kind: Kind = requested ?? 'document';
   ensure(['note', 'memory', 'web', 'document', 'conversation', 'code'].includes(kind), '资料类型无效');
-  if (kind === 'code') ensure(ext === '.txt', '代码与公式只接收 UTF-8 的 TXT 文本，不运行程序');
+  if (kind === 'code')
+    ensure(
+      ['.txt', '.mermaid', '.mmd'].includes(ext),
+      '代码与公式只接收 UTF-8 的 TXT 或 Mermaid 文件，不运行程序',
+    );
   const baseRole: Role = kind === 'note' ? 'user' : kind === 'memory' ? 'memory' : 'author';
   function add(value: string, at: string, role: Role = baseRole, time?: string) {
     const pieces = splitText(value.replaceAll('\r\n', '\n'));
@@ -255,7 +259,7 @@ export async function parse(
           obj.forEach((value, i) => add(JSON.stringify(value, null, 2), '$[' + i + ']'));
         else add(JSON.stringify(obj, null, 2), '$');
       }
-    } else if (['.txt', '.md', '.mdx', '.markdown', '.log'].includes(ext)) {
+    } else if (['.txt', '.md', '.mdx', '.markdown', '.mmd', '.mermaid', '.log'].includes(ext)) {
       if (kind === 'conversation') {
         // Unknown speaker remains unknown even if a turn contains first-person text.
         const pattern =

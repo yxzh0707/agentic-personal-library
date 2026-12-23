@@ -1,3 +1,4 @@
+import { diagramBlocks } from './diagrams.js';
 import { esc, icon } from './icons.js';
 
 // Only make canonical, same-desk reading addresses interactive. Never turn a
@@ -45,7 +46,7 @@ function table(text) {
 // before the next cell. Validate the entire group before drawing a table.
 function parseTable(blocks, i, cited) {
   const first = blocks[i];
-  if (!first.text?.startsWith('|') || first.kind !== 'paragraph') return;
+  if (first.diagrams || !first.text?.startsWith('|') || first.kind !== 'paragraph') return;
   const line = first.location?.match(/^(行 \d+.*?) · 1$/);
   const parts = [];
   const rowNumbers = [];
@@ -56,6 +57,7 @@ function parseTable(blocks, i, cited) {
     if (j > i && (!line || item.location !== line[1] + ' · ' + (j - i + 1))) break;
     if (
       item.kind !== 'paragraph' ||
+      item.diagrams ||
       item.runs?.length ||
       item.positions.length !== 1 ||
       cited.has(item.positions[0].n)
@@ -82,6 +84,7 @@ function parseTable(blocks, i, cited) {
 }
 
 export function displayBlocks(d, blocks) {
+  blocks = diagramBlocks(d, blocks);
   if (d.status === 'personal' || !/\.md$/i.test(d.filename) || d.video || d.clipping || d.kind === 'code')
     return blocks;
   const cited = new Set(d.citations?.map((c) => c.part));

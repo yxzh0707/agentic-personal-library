@@ -1,4 +1,5 @@
-import { $, $$, api, post, icon, esc, button, spin, toast } from './ui.js';
+import { diagramText } from './diagrams.js';
+import { $, $$, api, post, icon, esc, button, spin, toast, copy } from './ui.js';
 import { reviewButtons } from './decisions.js';
 import { roleLabel } from './reader.js';
 import { keepReadingPlace } from './navigation.js';
@@ -25,7 +26,7 @@ const dailyStatus = { pending: '等待审核', approved: '已采纳', withdrawn:
 const scopeKey = (s) => JSON.stringify(s);
 const cite = (id, part, label, revision) =>
   `<button type="button" class="agent-ref" data-read-pin="${esc(id)}" data-pin="${Number(part)}" data-rev="${Number(revision) || ''}">${icon('file', 14)}<span>${esc(label)}</span>${icon('next', 13)}</button>`;
-function evidenceCard(e, i) {
+function evidenceCard(e, i, open = false) {
   const meta =
     e.kind === 'source'
       ? e.status === 'pending'
@@ -46,7 +47,7 @@ function evidenceCard(e, i) {
   const name = e.originalTitle && e.originalTitle !== e.title ? e.originalTitle : '';
   const overview = e.kind === 'study' && !e.part;
   const pins = e.pins || [];
-  return `<details data-evidence="${i + 1}"><summary><span class="ref-n">${i + 1}</span><span>${esc(e.title)}<small>${esc(details.join(' · '))}</small></span></summary>
+  return `<details data-evidence="${i + 1}"${open ? ' open' : ''}><summary><span class="ref-n">${i + 1}</span><span>${esc(e.title)}<small>${esc(details.join(' · '))}</small></span></summary>
    ${name ? `<p class="source-original">${esc(name)}</p>` : ''}
    ${e.kind === 'study' ? `<button class="quiet" data-view-edition="${esc(e.id)}" data-rev="${e.revision}" data-section="${e.part}">${overview ? '查看生效总览 · ' + pins.length + ' 处依据' : '核对生效章节'} ${icon('next', 13)}</button>` : ''}
    <blockquote>${esc(e.text)}</blockquote>${e.kind === 'source' ? cite(e.id, e.part, '定位原文 · 第 ' + e.part + ' 段', e.revision) : ''}
@@ -95,14 +96,14 @@ function message(job, info) {
      result
        ? `<div class="agent-response">
      ${result.warning ? `<small class="agent-warn">${esc(result.warning)}</small>` : ''}
-     ${result.paragraphs.map((p) => `<p>${esc(p.text)}${p.refs.map((i) => `<button type="button" class="ref-n" data-ref="${Number(i)}" aria-label="查看依据 ${Number(i)}">${Number(i)}</button>`).join('')}</p>`).join('')}
+     ${result.paragraphs.map((p) => `<p>${diagramText(p.text)}${p.refs.map((i) => `<button type="button" class="ref-n" data-ref="${Number(i)}" aria-label="查看依据 ${Number(i)}">${Number(i)}</button>`).join('')}</p>`).join('')}
      ${result.sources.map((d) => cite(d.id, 0, d.title + ' · ' + (d.path ? d.path + (d.latestSaved ? ' · 本库最近保存 · ' : ' · 历史快照 · ') + new Date(d.captured).toLocaleString('zh-CN') : d.parts + ' 段'), d.revision)).join('')}
      ${result.next && result.tool === 'list_sources' ? `<button class="quiet" data-next-sources="${result.next}" data-query="${esc(job.query || '')}">查看下一批原文 ${icon('next', 14)}</button>` : ''}
      ${job.rawAvailable && result.tool === 'find_sources' && !result.evidence.length ? '<button class="secondary" data-use-raw>切换到全部原文</button>' : ''}
      ${
        result.evidence.length
          ? `<details class="agent-evidence" ${!online ? 'open' : ''}><summary>${icon('quote', 14)}${online ? '核对依据' : '查到的内容'} · ${used.size || result.evidence.length}</summary>
-       ${result.evidence.map((e, i) => (!used.size || used.has(i + 1) ? evidenceCard(e, i) : '')).join('')}</details>`
+       ${result.evidence.map((e, i) => (!used.size || used.has(i + 1) ? evidenceCard(e, i, !online && i === 0) : '')).join('')}</details>`
          : ''
      }
      ${result.action !== 'none' ? `<button class="secondary" data-assist-next="${result.action}">${esc(actions[result.action])} ${icon('next', 14)}</button>` : ''}
@@ -303,6 +304,7 @@ export function installAssistant(host) {
   visibility(false);
   let closedAt;
   function close() {
+    hideTransfer();
     capture();
     closedAt = scopeKey(nearby() || {});
     release();
@@ -416,27 +418,32 @@ export function installAssistant(host) {
          .filter(([id]) => info.online || id !== 'ask')
          .map(([k, l]) => `<option value="${k}" ${mode === k ? 'selected' : ''}>${l}</option>`)
          .join('')}</select>
-       <small>${local ? (info.online ? '仅本机' : '离线') : engineLabel(info)}</small><span class="spacer"></span>
+       <span class="spacer"></span>
+       <button type="button" class="agent-transfer" data-handoff title="预览给外部 Agent 的只读任务" ${busy() || context.restricted ? 'disabled' : ''}>${icon('copy', 14)} 外部 Agent</button>
        <button class="agent-send" aria-label="发送" type="submit" ${busy() ? 'disabled' : ''}>${icon('up', 18)}</button></div>
       </div>
-      <small>${local ? (mode === 'prepare_request' ? '你确认后才会登记采集要求。' : '仅在本机查找，点击引用可查看原文。') : '问题、必要片段和近期对话会发送给 Codex。'}</small>
+      <small data-private-hint ${context.restricted ? '' : 'hidden'}>特殊标记资料仅供本人阅读。请先离开当前原文，再交给外部 Agent。</small>
+      <small>${local ? (mode === 'prepare_request' ? '你确认后才会登记采集要求。' : '仅在本机查找，点击引用可查看原文。') : '发送后，Codex 会收到问题、必要片段和近期对话。'}</small>
     </form>`;
   }
   function intro() {
     const selected = scope.topic || scope.document || scope.project;
     const formal = !selected && !scope.raw;
     const unfiled = context.docs.filter((d) => d.status === 'pending').length;
-    const title = scope.topic
-      ? label(scope).split('/').at(-1).trim()
-      : scope.document
-        ? '一起读这份原文'
-        : scope.project
-          ? '核对项目记录'
-          : scope.raw
-            ? '查阅全部原文'
-            : info.online
-              ? '想了解什么？'
-              : '查找库内资料';
+    const title =
+      formal && unfiled && context.docs.length === unfiled
+        ? '从原文开始'
+        : scope.topic
+          ? label(scope).split('/').at(-1).trim()
+          : scope.document
+            ? '一起读这份原文'
+            : scope.project
+              ? '核对项目记录'
+              : scope.raw
+                ? '查阅全部原文'
+                : info.online
+                  ? '想了解什么？'
+                  : '查找库内资料';
     const count = scope.topic
       ? context.docs.filter((d) =>
           d.topics.some((t) => t === scope.topic || t.startsWith(scope.topic + '/')),
@@ -447,15 +454,16 @@ export function installAssistant(host) {
     return `<section class="agent-intro">
       <div class="agent-emblem" aria-hidden="true">${icon('spark', 25)}</div>
       <h3>${esc(title)}</h3>
-      <p>${scope.project ? '按保存时间查看项目快照。最新进度请回原项目核对。' : scope.topic ? `在这个主题的 ${count} 份原文中查找依据。点开引用可对照原文。` : selected || scope.raw ? '点开引用即可对照原文。待审内容仅供研读。' : '正式问答使用已审内容。也可以选择项目、主题或单篇原文。'}</p>
+      <p>${formal && unfiled && context.docs.length === unfiled ? '当前范围只查已审资料。先选择原文、项目或主题，就可以查阅尚未审核的内容。' : scope.project ? '按保存时间查看项目快照。最新进度请回原项目核对。' : scope.topic ? `在这个主题的 ${count} 份原文中查找依据。点开引用可对照原文。` : selected || scope.raw ? '点开引用即可对照原文。待审内容仅供研读。' : '正式问答使用已审内容。也可以选择项目、主题或单篇原文。'}</p>
       ${
         formal && unfiled
           ? `<div class="agent-coverage">
         <strong>正式来源 ${context.docs.length - unfiled} 份</strong>
-        <span>另有 ${unfiled} 份原件可直接查阅，整理结果待你审核。</span>
+        <span>${unfiled} 份未审原文可供研读</span>
         <button type="button" class="secondary" data-use-raw>${icon('library', 15)}切换到全部原文</button></div>`
           : ''
       }
+      ${info.online ? '' : '<p class="agent-offline">本机工具会列出依据。需要综合回答时，可将问题交给外部 Agent。</p>'}
       <div class="agent-shortcuts">
         ${scope.topic || scope.project || scope.raw ? `<button data-list-raw>${icon('list', 16)}列出原文</button>` : ''}
         ${info.online && pendingDoc ? `<button data-assist-next="organize">${icon('file', 16)}整理这篇原文</button>` : ''}
@@ -544,13 +552,15 @@ export function installAssistant(host) {
     const ordered = [...waiting, ...list.filter((o) => o.status !== 'pending')];
     const note = !info.online
       ? '当前工作台离线，增量分析已暂停。仍可核对已有观察和原文。'
-      : r.enabled
-        ? '每天首次打开或回到工作台时，' +
-          engineLabel(info, true) +
-          ' 对照新旧原文，整理截至昨天的变化。你采纳后才能用于正式问答。'
-        : '开启后，' +
-          engineLabel(info, true) +
-          ' 会收到新增普通原文选段和少量同主题旧原文。特殊标记和仅原文不参与。';
+      : info.onDemand
+        ? '本次按需运行。打开工作台不会自动分析。手动处理时会把新增资料和同主题的必要片段交给 Codex，结果仍需你审核。'
+        : r.enabled
+          ? '每天首次打开或回到工作台时，' +
+            engineLabel(info, true) +
+            ' 对照新旧原文，整理截至昨天的变化。你采纳后才能用于正式问答。'
+          : '开启后，' +
+            engineLabel(info, true) +
+            ' 会收到新增普通原文选段和少量同主题旧原文。特殊标记和仅原文不参与。';
     const latest = r.recent?.[0];
     const status = !r.enabled
       ? '未启用'
@@ -613,12 +623,15 @@ export function installAssistant(host) {
         : '';
     const edit = tab === 'research' && (!rows.length || researchDraft?.editing) && !busy();
     win.innerHTML = `<div class="agent-top"><header class="agent-head"><h2 id="agent-title">${icon('spark', 21)}<span>知识助手</span></h2>
-      <small class="agent-service">${info.online ? '已连接 Codex' : '离线 · 本机工具'}</small>
+      <small class="agent-service">${info.onDemand ? 'Codex · 按需' : info.online ? 'Codex · 已启用' : '离线'}</small>
       <div class="agent-controls">
       ${tab !== 'daily' && rows.length && !busy() ? `<button class="quiet" data-clear-assistant aria-label="${tab === 'research' ? '新调研' : '新对话'}">${icon('plus', 16)}<span>${tab === 'research' ? '新调研' : '新对话'}</span></button>` : ''}
       ${button('minus', '收起助手', 'data-agent-close')}</div></header>
       <nav class="agent-tabs" aria-label="助手功能">${Object.entries(tabs)
-        .map(([k, l]) => `<button aria-pressed="${tab === k}" data-agent-tab="${k}">${l}</button>`)
+        .map(
+          ([k, l]) =>
+            `<button aria-pressed="${tab === k}" data-agent-tab="${k}">${k === 'ask' && !info.online ? '本机查找' : l}</button>`,
+        )
         .join('')}</nav></div>
       ${tab === 'daily' || edit ? '' : `<div class="agent-range">${options()}<span>${scopeKey(scope) === '{}' ? '仅已审' : '含未审原文'}</span></div>`}
       ${tab === 'ask' ? '<button class="agent-current" type="button" data-current-scope hidden></button>' : ''}
@@ -805,6 +818,54 @@ export function installAssistant(host) {
         : '仅整理这份原文，生成待审预览。',
     );
   }
+  function hideTransfer() {
+    const transfer = $('[data-transfer-panel]', win);
+    if (!transfer) return;
+    transfer.remove();
+    $('.agent-body', win).hidden = false;
+    $('#agent-form', win).hidden = false;
+  }
+  async function showTransfer() {
+    if (busy() || host.context().restricted) return;
+    capture();
+    const form = $('#agent-form', win);
+    const question = compose.trim();
+    const { prompt, total } = await agent({
+      op: 'handoff',
+      scope,
+      question,
+      tool: mode === 'ask' ? 'find_sources' : mode,
+    });
+    if (
+      !form.isConnected ||
+      host.context().restricted ||
+      dock.hidden ||
+      busy() ||
+      $('#agent-question', win).value.trim() !== question ||
+      $('[data-transfer-panel]', win)
+    )
+      return;
+    const body = $('.agent-body', win);
+    const panel = document.createElement('section');
+    panel.className = 'agent-body agent-task';
+    panel.dataset.transferPanel = '';
+    const help = info.online
+      ? '也可以返回对话，选择「问助手」使用已配置的 Codex。'
+      : info.primary && info.model
+        ? '当前工作台以离线模式启动。如需内置问答，请在登录 Codex 后以 ./library workbench --on-demand 启动。'
+        : '内置问答需登录 Codex 并配置 LIBRARY_MAIN_MODEL 和 LIBRARY_TEXT_MODEL，然后运行 ./library workbench --on-demand。';
+    panel.innerHTML = `<button type="button" class="quiet" data-transfer-back>${icon('prev', 16)} 返回编辑</button>
+      <h3>在其他 Agent 中继续</h3>
+      <p>将下面的任务粘贴到能访问本机项目的 Agent 对话中。仅包含查阅步骤、范围${question ? '和当前问题' : ''}，不附原文和对话历史。</p>
+      <div class="agent-task-scope">${esc(label(scope))} · ${total} 份来源</div>
+      ${!total && scopeKey(scope) === '{}' && context.docs.length ? '<p>当前没有正式来源。要讨论未审原文，请先选择研读范围。</p><button type="button" class="secondary" data-use-raw>切换到全部原文</button>' : ''}
+      <pre tabindex="0">${esc(prompt)}</pre>
+      <button class="primary" type="button" data-copy-transfer>${icon('copy', 15)} 复制${question ? '任务' : '接入说明'}</button>
+      <details><summary>怎样直接在这里问答？</summary><p>${help} 使用内置问答会把必要片段发给模型服务。</p></details>`;
+    body.hidden = form.hidden = true;
+    body.after(panel);
+    $('[data-transfer-back]', panel).focus({ preventScroll: true });
+  }
   async function handle(e) {
     const b = e.target.closest('button');
     if (!b) return;
@@ -812,6 +873,13 @@ export function installAssistant(host) {
       node = b.closest('[data-turn]');
     const job = threads().find((t) => t.id === node?.dataset.turn);
     if (b.hasAttribute('data-agent-close')) return close();
+    if (ds.handoff !== undefined) return showTransfer();
+    if (ds.transferBack !== undefined) {
+      hideTransfer();
+      return focusComposer();
+    }
+    if (ds.copyTransfer !== undefined && !host.context().restricted)
+      return copy($('[data-transfer-panel] pre', win).textContent);
     if (b.hasAttribute('data-current-scope')) {
       context = host.context();
       const target = context.doc ? { document: context.doc.id } : nearby();
@@ -999,7 +1067,10 @@ export function installAssistant(host) {
   dock.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && !e.target.matches('select')) {
       e.preventDefault();
-      close();
+      if ($('[data-transfer-panel]', win)) {
+        hideTransfer();
+        focusComposer();
+      } else close();
     }
     if (e.key === 'Escape') e.stopPropagation();
   });
@@ -1117,6 +1188,12 @@ export function installAssistant(host) {
   const changed = () => {
     context = host.context();
     readerButton.hidden = !!context.restricted;
+    if (context.restricted) hideTransfer();
+    const handoff = $('[data-handoff]', win);
+    if (handoff) {
+      handoff.disabled = busy() || !!context.restricted;
+      $('[data-private-hint]', win).hidden = !context.restricted;
+    }
     if (!dock.hidden) {
       follow();
       const current = $('.agent-scope', win);
@@ -1155,7 +1232,8 @@ export function installAssistant(host) {
   let checkedDay = '';
   async function due() {
     const today = new Date().toDateString();
-    if (!info?.online || !info.reflection.enabled || dailyRunning || document.hidden) return;
+    if (!info?.online || info.onDemand || !info.reflection.enabled || dailyRunning || document.hidden)
+      return;
     checkedDay = today;
     if (info.activeReflection) {
       lastDay = today;
@@ -1171,6 +1249,7 @@ export function installAssistant(host) {
     if (
       document.hidden ||
       !info?.online ||
+      info.onDemand ||
       !info.reflection.enabled ||
       dailyRunning ||
       checkedDay === new Date().toDateString()

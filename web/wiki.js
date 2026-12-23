@@ -1,3 +1,4 @@
+import { diagramText } from './diagrams.js';
 import { icon, esc } from './icons.js';
 import { author, roleLabel, day, thumbnail, topicPreview } from './reader.js';
 import { $, count, root } from './common.js';
@@ -91,6 +92,9 @@ export function searchWiki(term) {
   return matches;
 }
 function prose(s) {
+  return diagramText(String(s), (part, _, code) => (code ? esc(part) : proseLinks(part)));
+}
+function proseLinks(s) {
   let html = '',
     last = 0;
   for (const m of s.matchAll(/\[\[([^[\]\n]+)\]\]/g)) {

@@ -1,3 +1,4 @@
+import { diagramText } from './diagrams.js';
 import { $, $$, esc, icon } from './ui.js';
 import { sourceRow } from './sources.js';
 import { author, frameView, timeLink } from './reader.js';
@@ -46,7 +47,7 @@ function guideHTML(p, byId, sourceTitle, summary) {
             : `<a class="study-ref" href="#read/${d.id}/text/${r.part}">${esc(d.kind === 'code' ? d.label.split(' · ')[0] + ' · ' + r.location : author(d) + ' · 第 ' + r.part + ' 段')}</a>`;
         })
         .join('');
-      return `<section><h3>${esc(e.title)}</h3>${frames ? `<div class="guide-frames">${frames}</div>` : ''}<p>${esc(e.body)}</p><div class="guide-cites">${cite}</div></section>`;
+      return `<section><h3>${esc(e.title)}</h3>${frames ? `<div class="guide-frames">${frames}</div>` : ''}<p>${diagramText(e.body)}</p><div class="guide-cites">${cite}</div></section>`;
     })
     .join('');
   const lessons = (g.course || [])
@@ -54,7 +55,7 @@ function guideHTML(p, byId, sourceTitle, summary) {
       const c = p.draft.sections[section - 1];
       const d = byId.get(c.refs[pick - 1].id);
       return `<section class="course-piece" id="chapter-${i}"><small>${String(i + 1).padStart(2, '0')}　${esc(label)}</small><h2>${esc(c.heading.replace(/^\d+[\s、.]+/u, ''))}</h2>
-       <p>${esc(c.body)}</p>${sourceRow(d, 'study', !i ? '首读原文' : '本节原文')}<div class="guide-check" data-pick="${pick}">核对依据 ${evidence([section])}</div></section>`;
+       <p>${diagramText(c.body)}</p>${sourceRow(d, 'study', !i ? '首读原文' : '本节原文')}<div class="guide-check" data-pick="${pick}">核对依据 ${evidence([section])}</div></section>`;
     })
     .join('');
 
@@ -66,7 +67,7 @@ function guideHTML(p, byId, sourceTitle, summary) {
   ${g.comparison ? '<button data-jump="guide-comparison">对照表</button>' : ''}<button data-jump="guide-steps">判断顺序</button>${cases ? '<button data-jump="guide-cases">案例对照</button>' : ''}${g.applications.length ? '<button data-jump="guide-uses">如何应用</button>' : ''}<button data-jump="source-notes">${sourceTitle} ${icon('next', 13)}</button></nav>
   <header id="guide-overview" class="guide-hero${p.art ? ' with-chart' : ''}">
     <div><div class="study-type">${esc(p.path.split('/').at(-1))}<i></i>${p.info.reviewOnly ? '专题草稿 · 待审阅' : '专题 · 已审核'}${p.info.coverage === 'selected' ? ' · 依据选段' : ''}</div>
-    <h1>${esc(g.headline)}</h1>${summary}<p>${esc(intro)}</p><p class="guide-answer">${esc(g.takeaway)}</p>
+    <h1>${esc(g.headline)}</h1>${summary}<p>${diagramText(intro)}</p><p class="guide-answer">${esc(g.takeaway)}</p>
     ${exercise >= 0 ? `<button class="exercise-jump" data-jump="guide-uses" data-exercise="${exercise}">先做一道题 ${icon('next', 15)}</button>` : ''}</div>
     ${
       p.art
@@ -83,7 +84,7 @@ function guideHTML(p, byId, sourceTitle, summary) {
      .map(
        (s, i) => `<section class="guide-step">
      <div><small>${String(i + 1).padStart(2, '0')}　${esc(s.kind)}</small><h3>${esc(s.title)}</h3></div>
-     <div><p>${esc(s.body)}</p><p class="guide-decision">${esc(s.decision)}</p>
+     <div><p>${diagramText(s.body)}</p><p class="guide-decision">${esc(s.decision)}</p>
       <div class="guide-check">核对依据 ${evidence(s.sections)}</div>
      </div></section>`,
      )
@@ -106,7 +107,7 @@ function guideHTML(p, byId, sourceTitle, summary) {
        <details class="exercise-solution"><summary>展开推演，核对我的判断</summary>`
          : ''
      }
-     <ol>${a.steps.map((s) => `<li><strong>${esc(s.title)}</strong><p>${esc(s.body)}</p></li>`).join('')}</ol>
+     <ol>${a.steps.map((s) => `<li><strong>${esc(s.title)}</strong><p>${diagramText(s.body)}</p></li>`).join('')}</ol>
      <p class="guide-answer">${esc(a.result)}</p>
      ${i === exercise ? '</details>' : ''}
      ${a.sections?.length ? `<div class="guide-check">推演依据 ${evidence(a.sections)}</div>` : '<div class="guide-check">推演未关联章节，仅供练习。</div>'}
