@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium, type Page } from 'playwright-core';
 import { createDesk } from '../src/desk.ts';
+import { attachReading } from '../src/reading-copy.ts';
 import { openVault, preview, propose, stage } from '../src/storage.ts';
 
 async function settings(page: Page, language: string, reply: string, refresh: boolean) {
@@ -28,6 +29,26 @@ test('switch languages in place, follow an exact citation and review a disposabl
   const db = openVault(dir, true);
   const browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' });
   try {
+    const clip = await stage(db, {
+      name: 'report.clip.json',
+      kind: 'web',
+      bytes: Buffer.from(
+        JSON.stringify({
+          url: 'https://example.test/report',
+          title: 'Workshop notes',
+          author: 'Example Research and Development Department',
+          accessed: '2025-09-30',
+          excerpts: ['Record each step.'],
+        }),
+      ),
+    });
+    attachReading(
+      db,
+      clip.id,
+      Buffer.from(
+        '<link rel="canonical" href="/report"><main><article><h2>Workshop notes</h2><p>Record each step.</p><p>Include the dates of each review.</p></article></main>',
+      ),
+    );
     const quote = 'Check the release manifest before handoff. Reference QA-172.';
     const doc = await stage(db, {
       name: 'handoff.md',
@@ -85,6 +106,7 @@ test('switch languages in place, follow an exact citation and review a disposabl
           assert.equal(headers['x-library-reply'], 'zh');
           const hit = page.locator('[data-evidence]').first();
           assert.equal(await hit.locator('blockquote').first().innerText(), quote);
+          assert.match(await page.locator('.agent-body').innerText(), /Found 1 match\./);
           await hit.locator('[data-read-pin]').first().click();
           assert.equal(await page.locator('#read-panel .block.emphasis').first().innerText(), quote);
           await page.goto(base + '/#pending');
@@ -98,6 +120,22 @@ test('switch languages in place, follow an exact citation and review a disposabl
           await dialog.locator('[data-confirm]').click();
           assert.ok((await saved).ok());
           assert.equal(preview(db, doc.id).status, 'approved');
+          await page.goto(base + '/#feed');
+          const byline = page.locator('[data-feed-id="' + clip.id + '"] .post-byline');
+          await byline.waitFor();
+          assert.match(await byline.locator('.post-source').innerText(), /reading copy/i);
+          for (const width of [390, 375, 320, 480, 960]) {
+            await page.setViewportSize({ width, height: 800 });
+            assert.ok(
+              await byline.evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
+              'Source line at ' + width,
+            );
+            for (const selector of ['.post-source', 'time', '.post-reader']) {
+              const box = await byline.locator(selector).boundingBox();
+              assert.ok(box && box.x >= 0 && box.x + box.width <= width, selector + ' at ' + width);
+            }
+          }
+          await page.setViewportSize({ width: 1360, height: 900 });
           await page.goto(base + '/?assistant=ask#library');
           await shell.waitFor();
         }
@@ -106,6 +144,15 @@ test('switch languages in place, follow an exact citation and review a disposabl
         await (writable ? shell : page.locator('[data-language]:visible')).waitFor();
         assert.equal(await lang(), 'en');
         await fits(page);
+        if (writable) {
+          const range = page.locator('[data-agent-scope]');
+          assert.equal(await range.locator('option:checked').innerText(), 'All sources');
+          assert.match((await range.getAttribute('title')) ?? '', /approved knowledge/);
+          assert.ok(
+            await range.evaluate((e) => e.clientWidth >= 100),
+            'Mobile scope name must have room to display',
+          );
+        }
         assert.equal(page.context().pages().length, 1);
         assert.deepEqual(errors, []);
         await page.close();

@@ -1396,7 +1396,7 @@ installReview({
         await inlineRead(next.id, next.part, next.view, next.wiki, true);
       else returnFromReading();
     }
-    if (change) toast(change.manage ? change.message : change.message + ` · ${tr('已记入审核记录')}`);
+    if (change) toast(change.message);
   },
 });
 installLinks(() => docs, inlineRead, moveInline);

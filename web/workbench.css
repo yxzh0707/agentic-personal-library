@@ -2058,6 +2058,16 @@ dialog.frame-modal {
   font-size: 13px;
   white-space: nowrap;
 }
+@container assistant (width <= 510px) {
+  :lang(en) .agent-range {
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+  :lang(en) .agent-range > span {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
 @container assistant (height < 570px) {
   :lang(en) .agent-tabs {
     gap: clamp(7px, 3cqi, 16px);
