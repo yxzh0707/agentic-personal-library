@@ -428,7 +428,7 @@ export function installAssistant(host) {
     const paths = new Set([scope.topic, ...context.topics].filter(Boolean));
     for (const path of paths) values.push({ topic: path });
     return `<label class="agent-scope">${icon(scope.document ? 'file' : scope.topic ? 'network' : 'library', 16)}
-      <select aria-label="${tr('本轮资料范围')}" ${busy() ? 'disabled' : ''} data-agent-scope>${values.map((s) => `<option value="${esc(scopeKey(s))}" ${scopeKey(s) === scopeKey(scope) ? 'selected' : ''}>${s.document ? `${tr('原文')} · ` : s.topic ? `${tr('主题')} · ` : ''}${esc(label(s))}</option>`).join('')}</select></label>`;
+      <select aria-label="${tr('本轮资料范围')}" title="${esc(label(scope))}" ${busy() ? 'disabled' : ''} data-agent-scope>${values.map((s) => `<option value="${esc(scopeKey(s))}" ${scopeKey(s) === scopeKey(scope) ? 'selected' : ''}>${s.document ? `${tr('原文')} · ` : s.topic ? `${tr('主题')} · ` : ''}${esc(s.raw && locale === 'en' ? tr('全部资料') : label(s))}</option>`).join('')}</select></label>`;
   }
   function chatForm() {
     const local = mode !== 'ask';
@@ -638,9 +638,7 @@ export function installAssistant(host) {
       const text = result.request
         ? tr('采集要求已拟好。确认后才会登记。')
         : count
-          ? `${tr('找到')} ` +
-            count +
-            ` ${tr('条。')}` +
+          ? (count === 1 ? tr('找到 1 条。') : tr('找到 {0} 条。', count)) +
             (result.next ? tr('可继续翻阅或按标题、作者筛选。') : '')
           : name === 'find_sources' && !result.info.reviewOnly && !result.info.total
             ? tr('没有符合已审筛选的来源，可切回全部原文。')

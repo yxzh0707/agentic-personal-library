@@ -243,7 +243,7 @@ function installReview({ onChange, onError, reader = false }) {
               ? tr('已移入回收站')
               : manage === 'restore'
                 ? tr('已恢复记录')
-                : tr('已{0}', name),
+                : tr('已{0} · 已记入审核记录', name),
         });
       };
       dialog.showModal();

@@ -773,6 +773,36 @@ dialog.feed-picture {
     line-height: 1.73;
   }
 }
+@container feed (max-width:480px) {
+  /* Keep the full source label, date and reader button available on phones. */
+  html[lang='en'] .post-byline {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto 32px;
+    grid-template-areas:
+      'author date reader'
+      'source source reader';
+    row-gap: 2px;
+  }
+  html[lang='en'] .post-byline strong {
+    grid-area: author;
+  }
+  html[lang='en'] .post-byline > span:not(.post-source) {
+    display: none;
+  }
+  html[lang='en'] .post-byline time {
+    grid-area: date;
+  }
+  html[lang='en'] .post-source {
+    grid-area: source;
+    justify-self: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  html[lang='en'] .post-reader {
+    grid-area: reader;
+    min-height: 40px;
+  }
+}
 @container feed (max-width:440px) {
   .post-actions :is(.keep-btn span, .feed-later span, .feed-write span) {
     display: none;
