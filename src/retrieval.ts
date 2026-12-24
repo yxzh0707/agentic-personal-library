@@ -1,9 +1,10 @@
+import { tr, errorMessage, sourceLocation } from './locale.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
 import { closeSync, openSync, readSync, lstatSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, join } from 'node:path';
-import { codeFilter, recordCodes, searchable, kinds } from './knowledge.ts';
+import { codeFilter, recordCodes, searchable, kinds, claimKind } from './knowledge.ts';
 import { hasNavigation, navigation, route } from './navigation.ts';
 import { webVersions, historyRequested } from './projects.ts';
 import { guardReading } from './personal.ts';
@@ -177,15 +178,13 @@ export function search(db: DatabaseSync, raw: string, opts: Filters = {}, getEnc
     filters.push('p.role=?');
     values.push(opts.role);
   }
+  const claim = claimKind(opts.claim);
   if (opts.claim) {
-    ensure(
-      kinds.some((k) => k === opts.claim),
-      '未知摘录类型，可用 ' + kinds.join('、'),
-    );
+    ensure(claim, '未知摘录类型，可用 ' + kinds.join('、'));
     filters.push(
       "i.status='approved' AND EXISTS(SELECT 1 FROM json_each((SELECT data FROM drafts WHERE item=i.id ORDER BY revision DESC LIMIT 1),'$.claims') WHERE json_extract(value,'$.part')=p.n AND json_extract(value,'$.kind')=?)",
     );
-    values.push(opts.claim);
+    values.push(claim);
   }
   if (opts.topic) {
     const filed =
@@ -365,16 +364,16 @@ export function search(db: DatabaseSync, raw: string, opts: Filters = {}, getEnc
         mode = 'hybrid';
       }
       semantic = useNavigation
-        ? '使用当前范围的摘要与 Wiki 导航，命中后回查原段。'
+        ? tr('使用当前范围的摘要与 Wiki 导航，命中后回查原段。')
         : count === 0
-          ? '当前范围没有已收录的原文。'
+          ? tr('当前范围没有已收录的原文。')
           : covered +
             '/' +
             count +
-            ' 段有当前向量' +
-            (covered < count ? '，运行 ./library embed --passages 可补齐原段' : '');
+            tr(' 段有当前向量') +
+            (covered < count ? tr('，运行 ./library embed --passages 可补齐原段') : '');
     } catch (error) {
-      semantic = '语义检索不可用，已使用全文检索。' + (error as Error).message;
+      semantic = tr('语义检索不可用，已使用全文检索。') + errorMessage((error as Error).message);
     }
   }
   // Exact quotations take priority. A single overlapping term should not swamp a strong bilingual match.
@@ -412,7 +411,7 @@ export function search(db: DatabaseSync, raw: string, opts: Filters = {}, getEnc
     if (!row) continue;
     if (code && !code(row.text) && (opts.requireSignal || !hit.via.includes('bge'))) continue;
     const citations = opts.claim
-      ? draft(db, hit.item).content.claims.filter((c) => c.part === hit.n && c.kind === opts.claim)
+      ? draft(db, hit.item).content.claims.filter((c) => c.part === hit.n && c.kind === claim)
       : undefined;
     if (opts.claim && !citations?.length) continue;
     const key = row.sha + '#' + hit.n;
@@ -432,6 +431,7 @@ export function search(db: DatabaseSync, raw: string, opts: Filters = {}, getEnc
       citations,
       ...(row.kind === 'web' ? provenance(origin(db, hit.item)) : {}),
       ...row,
+      location: sourceLocation(row.location),
     });
     if (matches.length >= limit) break;
   }

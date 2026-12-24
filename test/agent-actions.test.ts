@@ -624,7 +624,8 @@ test('the workbench offers a client-independent MCP configuration', (t) => {
   const { command, args, env } = connection(dir, opts).mcpServers.library;
   assert.equal(command, join(project, 'library'));
   assert.deepEqual(args, ['mcp', '--project', 'demo']);
-  assert.deepEqual(Object.keys(env).sort(), ['LIBRARY_HOME', 'PATH']);
+  assert.deepEqual(Object.keys(env).sort(), ['LIBRARY_HOME', 'LIBRARY_LANG', 'PATH']);
+  assert.ok(['zh', 'en'].includes(env.LIBRARY_LANG));
   assert.equal(env.LIBRARY_HOME, dir);
   assert.deepEqual(Object.keys(connection(dir, opts).mcpServers), ['library']);
   assert.throws(() => connection(dir, { ...opts, mode: 'owner' }));

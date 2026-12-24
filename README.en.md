@@ -4,7 +4,7 @@
 
 A local knowledge base for people and agents. Keep the original material, read across topics, and record what happened when you put an idea to work. When you return to a project, you can ask three separate questions. **What did the source say? Which conclusions did we accept? What happened in practice?** Follow each citation back to a version and a passage.
 
-Your agent can use the library through the command line or MCP over standard input and output. You choose the agent, model and reasoning settings on the client side. The library supplies no defaults for them. The library handles storage, retrieval, evidence and owner review. The local workbench uses the same SQLite store and works on its own after installation. Its interface is primarily in Chinese.
+Your agent can use the library through the command line or MCP over standard input and output. You choose the agent, model and reasoning settings on the client side. The library supplies no defaults for them. The library handles storage, retrieval, evidence and owner review. The local workbench uses the same SQLite store and works on its own after installation. Both the workbench and the read-only reader support English and Simplified Chinese.
 
 ## Start with one document
 
@@ -25,31 +25,45 @@ printf '%s\n' 'Check the source revision before handoff.' 'The reference is QA-1
 ./library workbench --offline --port 4178
 ```
 
-Open the [local workbench](http://127.0.0.1:4178/), search for `QA-172` and open the original. In the topic Wiki (主题 Wiki), select **Project → Handoff** to reach the same document. The library recognizes repeat imports. Press `Ctrl+C` to stop the server. For a read-only view, stop the workbench first and run `./library desk` on the same port.
+Open the [local workbench](http://127.0.0.1:4178/), search for `QA-172` and open the original. In **Topic Wiki**, select **Project → Handoff** to reach the same document. The library recognizes repeat imports. Press `Ctrl+C` to stop the server. For a read-only view, stop the workbench first and run `./library desk` on the same port.
 
 | Goal | Where to start |
 | --- | --- |
-| Save material | Preview and save under 添加资料. Import Markdown, TXT, HTML, DOCX, text PDFs, documents or conversations in JSON, and attributed web excerpts. The workbench accepts up to 12 MiB per file, the CLI up to 32 MiB |
+| Save material | Preview and save under **Add source**. Import Markdown, TXT, HTML, DOCX, text PDFs, documents or conversations in JSON, and attributed web excerpts. The workbench accepts up to 12 MiB per file, the CLI up to 32 MiB |
 | Study a topic | Find titles, authors, topics or text. Documents can appear in several topics. Use the graph, directory or related readings and open citations at the original passage |
 | Review conclusions | Compare drafts, topic studies and observations with their sources before accepting or discarding them. The reading list tracks changes and flags stale studies |
 | Reuse experience | Record the situation, action, result and exceptions. Search reviewed lessons separately. Inspect experiments by project and version. Using a strategy requires separate authorization |
-| Continue a task | Toggle the assistant with `⌘ J` or `Ctrl J`. Its conversation keeps the chosen scope while you browse. Use 问本文 to switch to an article. Bookmark for later or restore an item from the trash |
+| Continue a task | Toggle the assistant with `⌘ J` or `Ctrl J`. Its conversation keeps the chosen scope while you browse. Use **Ask about source** to switch to an article. Bookmark for later or restore an item from the trash |
 
 The intake is text-oriented. Run OCR on scanned pages first. Keep media projects and spreadsheets in their source system. `--project` and `--path` record a text snapshot and its relative path. The library does not monitor that directory.
 
+## Choose a language
+
+Use the **globe** in the sidebar, assistant header, or read-only toolbar. **Interface language** follows the browser by default. Chinese locales open in Simplified Chinese. Other locales open in English. Select a language and click **Apply** to override it. Save unfinished edits before changing the interface, as the current tab reloads.
+
+**Assistant replies** defaults to **Match question**. Ask in English about a Chinese source or the other way around. For short or mixed questions you can choose a fixed reply language. Changing only this preference keeps the current view open. Preferences stay in this browser. Titles, source text, quoted passages, existing drafts, and topic paths keep their original language. Both interfaces use the same records, IDs, and review decisions.
+
+```sh
+./library --lang en --help
+./library --lang en search "QA-172"
+./library --lang en agent --read-only --json
+```
+
+Put global options before the command. `--lang en|zh` controls CLI messages and MCP tool descriptions. It overrides `LIBRARY_LANG` and the terminal locale. Use `--reply-lang auto|en|zh` or `LIBRARY_REPLY_LANG` for agent-generated text. Without a question, automatic replies follow the interface or CLI language. An exported MCP configuration keeps the interface or CLI language even if the client uses a different locale. A manually configured client can set `LIBRARY_LANG=en` or `LIBRARY_LANG=zh` in the server environment. Tool identifiers, permissions, and stored classifications stay stable. English claim names such as `decision` also work in draft input and `--claim` filters.
+
 ## Read originals in one stream
 
-The [reading feed](http://127.0.0.1:4178/#feed) opens on recent additions. Filter by topic (主题), browse a research collection (调研), or open the reading queue (稍后读). The directory and side-by-side reader remain under 资料库. On desktop, press `J` or `K` for the next or previous item.
+The [reading feed](http://127.0.0.1:4178/#feed) opens on recent additions. Select **Topics** to filter, **Research** to browse a collection, or **Read later** to open your queue. Find the directory and side-by-side reader in **Library**. On desktop, press `J` or `K` for the next or previous item.
 
-- **Read.** Short posts appear in full. Expand long documents inline or select a title for focused reading. Going back restores your place. Conversations retain their speakers. The reading panel shows section links, related sources and accepted material. On narrow screens use 随文研读.
-- **Ask.** Choose 问这篇 to scope the assistant to the source. Select text and use 问选段 to prepare an editable question with a passage reference. Sending is a separate action. Offline mode uses local lookup. Scrolling does not run a model.
+- **Read.** Short posts appear in full. Expand long documents inline or select a title for focused reading. Going back restores your place. Conversations retain their speakers. The reading panel shows section links, related sources and accepted material. On narrow screens use **Reading notes**.
+- **Ask.** Choose **Ask about this** to scope the assistant to the source. Select text and use **Ask about selection** to prepare an editable question with a passage reference. Sending is a separate action. Offline mode uses local lookup. Scrolling does not run a model.
 - **Keep a place.** Use the clock to read later, the bookmark to save a favorite, and the pen to keep one editable local note per source. Notes stay out of search, agent context and review. Removal requires confirmation and items can be restored from the trash. Owner-only documents stay outside the feed.
 
 ## Choose an entry point
 
-- **Read and search locally.** Open the [assistant panel](http://127.0.0.1:4178/?assistant=ask) and use 本机查找 to inspect matching passages. Offline lookup shows evidence without generating an answer. Ordinary imports are available by default. Narrow the scope to a topic, project, document or reviewed sources.
-- **Stay in your existing agent conversation.** Any agent with access to the local project can call the CLI below directly, even when the workbench is stopped. From the workbench, choose a scope, enter a question and select 外部 Agent to preview and copy a read-only task into your conversation. It contains the question, scope and lookup instructions. It includes no automatic excerpts or previous turns. Running the lookup gives that agent access to the scoped results.
-- **Chat in the workbench.** Connect your own agent as described below and select 问助手 to ask follow-ups, open citations or prepare drafts for review. Browsing another document keeps the conversation in its original scope.
+- **Read and search locally.** Open the [assistant panel](http://127.0.0.1:4178/?assistant=ask) and use **Search** to inspect matching passages. Offline lookup shows evidence without generating an answer. Ordinary imports are available by default. Narrow the scope to a topic, project, document or reviewed sources.
+- **Stay in your existing agent conversation.** Any agent with access to the local project can call the CLI below directly, even when the workbench is stopped. From the workbench, choose a scope, enter a question and select **External agent** to preview and copy a read-only task into your conversation. It contains the question, scope and lookup instructions. It includes no automatic excerpts or previous turns. Running the lookup gives that agent access to the scoped results.
+- **Chat in the workbench.** Connect your own agent as described below and select **Ask assistant** to ask follow-ups, open citations or prepare drafts for review. Browsing another document keeps the conversation in its original scope.
 
 ## How a source becomes evidence
 
@@ -85,7 +99,7 @@ Ordinary imports can be searched, cited, compared and summarized immediately. A 
 
 ### View Mermaid diagrams in place
 
-In 添加资料, paste a complete diagram starting with `flowchart LR` or select a `.mmd` or `.mermaid` file. In Markdown and chat transcripts, use a fenced `mermaid` block like the one above. In the preview, expand the image, view or copy the code, or download a PNG without saving the document. You can also ask the assistant to draw a flowchart of the steps supported by the cited sources. The original code remains searchable. The image never becomes a second library record.
+In **Add source**, paste a complete diagram starting with `flowchart LR` or select a `.mmd` or `.mermaid` file. In Markdown and chat transcripts, use a fenced `mermaid` block like the one above. In the preview, expand the image, view or copy the code, or download a PNG without saving the document. You can also ask the assistant to draw a flowchart of the steps supported by the cited sources. The original code remains searchable. The image never becomes a second library record.
 
 The browser draws on demand using a local renderer. Flowcharts, sequence diagrams, class diagrams and ER diagrams are supported. Unsupported types, interactive links, configuration directives and syntax errors fall back to source view.
 
@@ -110,22 +124,22 @@ On a fresh vault, the first lookup returns source evidence with `id`, `revision`
 
 ## Research a question
 
-Open 知识助手 → 领域调研 and give the assistant a goal. You can leave the topic blank. Try asking how to resolve conflicting handoff records and who should sign off.
+Open **Library assistant** → **Research** and give the assistant a goal. You can leave the topic blank. Try asking how to resolve conflicting handoff records and who should sign off.
 
-1. Choose 仅查看库内依据 to inspect source passages, approved conclusions and reviewed lessons separately. This step uses no generative model or public search. A connected agent can request the same read-only brief.
+1. Choose **Check library first** to inspect source passages, approved conclusions and reviewed lessons separately. This step uses no generative model or public search. A connected agent can request the same read-only brief.
 
    ```sh
    printf '%s' '{"name":"research_brief","scope":{"topic":"Project/Handoff"},"goal":"How do I verify the version of QA-172 at handoff?"}' |
      ./library inspect tool --json
    ```
 
-2. With the on-demand assistant enabled, choose 生成调研计划. Your agent receives the goal and a bounded set of excerpts. It proposes one to five questions with verification criteria and references. Edit, add or remove questions, disable individual searches, or choose 只用库内资料 to skip public search. Refresh the plan after source, review or scope changes.
+2. With the on-demand assistant enabled, choose **Draft research plan**. Your agent receives the goal and a bounded set of excerpts. It proposes one to five questions with verification criteria and references. Edit, add or remove questions, disable individual searches, or choose **Library only** to skip public search. Refresh the plan after source, review or scope changes.
 3. Remove private details from the public queries before confirming them. Search workers receive only these queries, research directions, channel preferences and earlier public findings. A round investigates one public question, may run several searches and selects up to three sources. The default cap is three rounds, adjustable from one to five. Local lookup and synthesis use no rounds. You can run the first two independent questions in parallel. Each consumes one round. Remaining rounds follow specific gaps.
 4. Check the overview, findings, application, limits and exercise. The panel reports how many originals and passages were sampled. Large topics may be only partially covered. Web evidence requires an opened page, attribution and a matching quote. Check context before drawing conclusions. If synthesis fails, retry with the collected evidence alone.
 
 ### Where the sources go
 
-When you confirm a workbench plan, 收录原文并生成阅读合集 is checked by default. Use 阅读本次资料 in the report or visit [research collections](http://127.0.0.1:4178/#feed?tab=research). Related originals are ordered by foundations, cases, comparisons, counterexamples and checks. A local-only study links to existing originals. Uncheck the option for a one-off investigation. Preparing a plan or calling the read-only `research_brief` tool never saves sources.
+When you confirm a workbench plan, **Save originals in a reading collection** is checked by default. Use **Read sources** in the report or visit [research collections](http://127.0.0.1:4178/#feed?tab=research). Related originals are ordered by foundations, cases, comparisons, counterexamples and checks. A local-only study links to existing originals. Uncheck the option for a one-off investigation. Preparing a plan or calling the read-only `research_brief` tool never saves sources.
 
 | What the verifier obtained | Result |
 | --- | --- |
@@ -151,7 +165,7 @@ printf '%s' '{"name":"rehearse_feedback"}' | ./library inspect tool --json
 ```
 
 - A regular client can read, deliver documents, sync and propose drafts. `--project demo` limits this connection to a project and hides library-wide management. Read-only mode has no writes. Reserve `--owner` for your own interactive client. Approvals, withdrawals, restores and settings changes require an individual confirmation in a supported client. A decline, timeout or unsupported client leaves the vault unchanged. The workbench remains available for review. Keep strategy credentials out of model inputs.
-- You can also copy the configuration from 外部 Agent in the assistant. The client starts `./library mcp`. Keep the generated machine paths private. Project scope limits library tools for that connection. The host process retains its own system permissions.
+- You can also copy the configuration from **External agent** in the assistant. The client starts `./library mcp`. Keep the generated machine paths private. Project scope limits library tools for that connection. The host process retains its own system permissions.
 - `./library tools --json` lists actions and arguments. `./library tool --json` accepts one request containing `name` on stdin. For read-only access use `./library inspect tools --json` and `./library inspect tool --json`. An `ingest` call with a URL alone queues a request. Deliver the source when you have its text. You can explicitly start configured X collection in the workbench or with `./library x`.
 - Optionally set `LIBRARY_AGENT_SESSION` to the absolute path of your interactive launcher. Running `./library agent --read-only` without `--json` starts that program with an inherited terminal and the local connection in `LIBRARY_MCP_CONFIG`. This is independent of the optional workbench adapter.
 
@@ -164,12 +178,12 @@ printf '%s' '{"name":"rehearse_feedback"}' | ./library inspect tool --json
 
 ### Incremental updates and task feedback
 
-Choose 项目工具 → 同步资料 to compare selected documents. For a dedicated directory, run `./library agent --project demo --folder /absolute/path/to/docs --json`, import the resulting configuration, and ask the assistant to show changes since the previous sync. `sync_project` previews either selected `files` or the bound folder with `fromFolder: true`. After checking the changes, repeat the same parameters with the preview `token`. If the file set changes, preview again. Partial lists affect only supplied paths. Missing files retain history without falling back to old versions. The library does not watch or modify the source folder. The browser accepts 18 MiB per batch. A directory sync accepts up to 500 files and 48 MiB combined, with 12 MiB per file.
+Choose **Project tools** → **Sync sources** to compare selected documents. For a dedicated directory, run `./library agent --project demo --folder /absolute/path/to/docs --json`, import the resulting configuration, and ask the assistant to show changes since the previous sync. `sync_project` previews either selected `files` or the bound folder with `fromFolder: true`. After checking the changes, repeat the same parameters with the preview `token`. If the file set changes, preview again. Partial lists affect only supplied paths. Missing files retain history without falling back to old versions. The library does not watch or modify the source folder. The browser accepts 18 MiB per batch. A directory sync accepts up to 500 files and 48 MiB combined, with 12 MiB per file.
 
 1. Check the objective, current versions and approved lessons. Within a project, ask “What is the current registration process?” or “Compare the current version with the previous one.” For “What feedback is there for QA-317?”, the assistant searches current reports before choosing excerpts. Use `handoff` with `query` to search outcomes and quotations, or `task` to filter by task name including historical reports.
 2. Record only the results you explicitly want to keep. Use `feedback` with `suggestion` for a proposed next step. An `observed` report includes expectations, action, outcome, limitations, next step and versioned quotations. Separate lessons `considered` from those `used`. Supporting or challenging a lesson requires new source evidence.
 3. Use `submit_draft` with `type: feedback` to propose a reusable lesson. It becomes available as a lesson only after owner approval. Counterexamples prompt review. Recheck evidence when files change.
-4. Without a live task, choose 演练反馈闭环 in 项目工具. A separate in-memory vault uses two documents to exercise rollback, reporting, simulated approval, reuse and withdrawal. It verifies the workflow without writing to your library or establishing business impact.
+4. Without a live task, choose **Rehearse feedback** in **Project tools**. A separate in-memory vault uses two documents to exercise rollback, reporting, simulated approval, reuse and withdrawal. It verifies the workflow without writing to your library or establishing business impact.
 
 ## Optional features
 
@@ -187,7 +201,7 @@ uv pip install --python .local/bge/bin/python -r scripts/requirements.txt
 ./library inspect clusters --navigation --json
 ```
 
-`embed` builds one local vector per regular document description and one per topic, and indexes reviewed experience. When a summary is missing, it extracts terms from a few passages spread across the document. Reruns process changes incrementally. Refresh the workbench and press 按语义找 to search by meaning. Suggestions never change filing, permissions or review state. Check the original passage before relying on a match. A related topic can still be irrelevant to your question.
+`embed` builds one local vector per regular document description and one per topic, and indexes reviewed experience. When a summary is missing, it extracts terms from a few passages spread across the document. Reruns process changes incrementally. Refresh the workbench and press **Semantic search** to search by meaning. Suggestions never change filing, permissions or review state. Check the original passage before relying on a match. A related topic can still be irrelevant to your question.
 
 Run `./library embed --passages` explicitly to also index individual passages from formal sources. Use `--lexical` to skip semantic ranking for one query. Full-text and exact search work without a model.
 
@@ -242,6 +256,7 @@ Agent tasks may include the question, recent turns and selected passages. Public
 - Designed for a single trusted local account. Servers listen on `127.0.0.1` only. Projects and topics limit retrieval but do not isolate multiple users. On macOS, local write commands also use an operating system sandbox.
 - `./library stage FILE.md --reading-only` keeps Markdown or TXT in an owner-only area excluded from models, vectors, studies and decisions. Explicit owner promotion is required to start ordinary intake.
 - Stop the server and copy the entire vault directory for a backup. Originals and history may remain in the trash or backups. Keep vaults, models, local settings and credentials out of Git. This source distribution excludes personal material, design documents, experiment reports and runtime data.
+- With Chrome or Playwright Chromium installed, optionally run `node --test test/language.browser.ts` to check language switching, citations, review and mobile layouts in a disposable library.
 - `npm run check` type-checks the code. `npm test` uses disposable vaults and simulated vectors to check intake, retrieval, scope boundaries, MCP access, incremental sync, feedback reuse, Mermaid diagrams and incremental indexing. No external account is required.
 
 The source code is distributed under the [MIT License](LICENSE). External models, dependencies and imported material retain their own licenses.

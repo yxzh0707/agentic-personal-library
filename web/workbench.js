@@ -1,3 +1,4 @@
+import { tr, locale } from './i18n.js';
 import { installLinks } from './links.js';
 import { card, preview } from './shelf.js';
 import { installBookmarks, setBookmarks, collection } from './collection.js';
@@ -35,25 +36,32 @@ const fullHint = look.placeholder;
 function hint() {
   const name =
     page === 'favorites'
-      ? '收藏'
+      ? tr('收藏')
       : page === 'trash'
-        ? '回收站'
+        ? tr('回收站')
         : page === 'wiki'
-          ? '主题与原文'
+          ? tr('主题与原文')
           : page === 'pending'
-            ? '待审内容'
+            ? tr('待审内容')
             : page === 'experience'
-              ? '实践经验'
+              ? tr('实践经验')
               : topic && page === 'library'
-                ? '主题内资料'
+                ? tr('主题内资料')
                 : projectId
-                  ? '项目内资料'
+                  ? tr('项目内资料')
                   : '';
-  const long = name ? '搜索' + name : fullHint;
+  const long = name ? tr('搜索{0}', name) : fullHint;
   look.placeholder = compact.matches
-    ? '搜索' +
-      ({ favorites: '收藏', trash: '回收站', wiki: '主题', pending: '待审', experience: '经验' }[page] ||
-        '资料')
+    ? tr(
+        '搜索{0}',
+        {
+          favorites: tr('收藏'),
+          trash: tr('回收站'),
+          wiki: tr('主题'),
+          pending: tr('待审'),
+          experience: tr('经验'),
+        }[page] || tr('资料'),
+      )
     : long;
   look.setAttribute('aria-label', long);
   meaningButton();
@@ -61,17 +69,17 @@ function hint() {
 compact.addEventListener('change', hint);
 let stream, feedPlace;
 const pathNames = {
-  feed: '阅读流',
-  library: '资料库',
-  favorites: '我的收藏',
-  trash: '回收站',
-  pending: '待审阅',
-  experience: '经验库',
-  study: '专题研读',
-  experiments: '实验研究',
-  strategies: '策略库',
-  wiki: '主题 Wiki',
-  requests: '采集任务',
+  feed: tr('阅读流'),
+  library: tr('资料库'),
+  favorites: tr('我的收藏'),
+  trash: tr('回收站'),
+  pending: tr('待审阅'),
+  experience: tr('经验库'),
+  study: tr('专题研读'),
+  experiments: tr('实验研究'),
+  strategies: tr('策略库'),
+  wiki: tr('主题 Wiki'),
+  requests: tr('采集任务'),
 };
 const needsReview = (d) => (d?.reviewState ?? d?.status) === 'pending';
 const match = (s, q) => {
@@ -121,7 +129,7 @@ $$('[data-icon]').forEach((n) => (n.innerHTML = icon(n.dataset.icon)));
 const switchRail = $('.rail-switch');
 function collapseRail(collapse) {
   document.body.classList.toggle('compact-rail', collapse);
-  switchRail.title = collapse ? '展开侧栏' : '收起侧栏';
+  switchRail.title = collapse ? tr('展开侧栏') : tr('收起侧栏');
   switchRail.setAttribute('aria-label', switchRail.title);
   switchRail.setAttribute('aria-expanded', String(!collapse));
 }
@@ -158,7 +166,7 @@ const reviewCount = () =>
   [...docs, ...lessons].filter(needsReview).length + pendingStudies + pendingObservations;
 function markArea(domain) {
   helper.changed();
-  $('.atlas-crumb strong').textContent = domain?.label || '全部领域';
+  $('.atlas-crumb strong').textContent = domain?.label || tr('全部领域');
   for (const link of $$('#navigation [data-area]')) {
     const active = link.dataset.area === domain?.path;
     link.classList.toggle('active', active);
@@ -192,27 +200,27 @@ function nav() {
   $('#navigation').innerHTML =
     (inAtlas && directory.roots.length
       ? `<div class="nav-group map-domains">
-      <div class="eyebrow"><button data-do="all-areas">全部领域　${directory.roots.length}</button>
-       <button data-do="nav-tools" title="前往工作台导航">工作台 ${icon('down', 13)}</button></div>
+      <div class="eyebrow"><button data-do="all-areas">${tr('全部领域')}　${directory.roots.length}</button>
+       <button data-do="nav-tools" title="${tr('前往工作台导航')}">${tr('工作台')} ${icon('down', 13)}</button></div>
       ${directory.roots.map(areaLink).join('')}</div>`
       : '') +
     `<div class="nav-group">${row('feed', 'book')}${row('library', 'library', docs.length)}${row('favorites', 'bookmark')}${row('wiki', 'network')}${row('pending', 'inbox', reviewCount())}${row('experience', 'idea', lessons.length)}
  ${row('requests', 'tray', tasks.filter((t) => ['queued', 'collecting'].includes(t.status)).length || undefined)}${row('trash', 'trash')}</div>
- <div class="nav-group"><div class="eyebrow">学习与调研</div>
- <button class="nav-row" data-agent="research">${icon('magnify', 19)}<span>领域调研</span></button>
+ <div class="nav-group"><div class="eyebrow">${tr('学习与调研')}</div>
+ <button class="nav-row" data-agent="research">${icon('magnify', 19)}<span>${tr('领域调研')}</span></button>
  ${row('study', 'book')}
  ${row('experiments', 'flask')}
  ${row('strategies', 'target')}
- <button class="nav-row" data-agent="daily">${icon('clock', 19)}<span>每日观察</span><small data-daily-count></small></button></div>
+ <button class="nav-row" data-agent="daily">${icon('clock', 19)}<span>${tr('每日观察')}</span><small data-daily-count></small></button></div>
  ${
    projects.length
-     ? `<div class="nav-group"><div class="eyebrow">关联项目</div>
+     ? `<div class="nav-group"><div class="eyebrow">${tr('关联项目')}</div>
  ${projects.map((p) => `<a href="#library?project=${encodeURIComponent(p.project)}" class="nav-row ${p.project === projectId ? 'active' : ''}" ${p.project === projectId ? 'aria-current="page"' : ''}>${icon('folder', 19)}<span>${esc(p.label)}</span><small>${docs.filter((d) => d.status !== 'personal' && d.linked?.project === p.project).length}</small></a>`).join('')}</div>`
      : ''
  }
  ${
    !inAtlas && (paths.size || directory.projects.length)
-     ? `<div class="nav-group topics"><button class="eyebrow" data-do="toggle-paths" aria-expanded="${topicsOpen}">主题目录 ${icon(topicsOpen ? 'down' : 'next', 14)}</button>
+     ? `<div class="nav-group topics"><button class="eyebrow" data-do="toggle-paths" aria-expanded="${topicsOpen}">${tr('主题目录')} ${icon(topicsOpen ? 'down' : 'next', 14)}</button>
  ${
    topicsOpen
      ? directory.roots
@@ -239,8 +247,8 @@ function nav() {
 function projectHeader() {
   if (!projectId) return '';
   const i = projects.findIndex((p) => p.project === projectId);
-  return `<div class="project-header"><small>库内快照 · 按保存版本查看</small>
-    ${i >= 0 ? `<button class="quiet" data-do="project" data-value="${i}" title="离开资料库，前往本机项目工作台">前往项目 ${icon('link', 13)}</button>` : ''}</div>`;
+  return `<div class="project-header"><small>${tr('库内快照 · 按保存版本查看')}</small>
+    ${i >= 0 ? `<button class="quiet" data-do="project" data-value="${i}" title="${tr('离开资料库，前往本机项目工作台')}">${tr('前往项目')} ${icon('link', 13)}</button>` : ''}</div>`;
 }
 // Rank exact and partial titles ahead of recent mentions. Discovery order
 // affects browsing only, never the evidence or review status of a document.
@@ -298,7 +306,7 @@ function visible() {
       );
     })
     .sort((a, b) => {
-      if (order === 'title') return a.label.localeCompare(b.label, 'zh');
+      if (order === 'title') return a.label.localeCompare(b.label, locale);
       if (order === 'recent') return (b.published ?? b.created).localeCompare(a.published ?? a.created);
       const byMatch = order === 'match' ? priority(a, needle) - priority(b, needle) : 0;
       return byMatch || b.created.localeCompare(a.created);
@@ -306,9 +314,9 @@ function visible() {
 }
 function reviewLinks() {
   if (page !== 'pending' || (!pendingStudies && !pendingObservations)) return '';
-  return `<nav class="review-links" aria-label="其他待审内容">
-    ${pendingStudies ? `<a href="#study?pending">${icon('book', 15)}专题 ${pendingStudies} ${icon('next', 13)}</a>` : ''}
-    ${pendingObservations ? `<button type="button" data-agent="daily">${icon('clock', 15)}观察 ${pendingObservations} ${icon('next', 13)}</button>` : ''}
+  return `<nav class="review-links" aria-label="${tr('其他待审内容')}">
+    ${pendingStudies ? `<a href="#study?pending">${icon('book', 15)}${tr('专题')} ${pendingStudies} ${icon('next', 13)}</a>` : ''}
+    ${pendingObservations ? `<button type="button" data-agent="daily">${icon('clock', 15)}${tr('观察')} ${pendingObservations} ${icon('next', 13)}</button>` : ''}
   </nav>`;
 }
 function pageList() {
@@ -316,8 +324,8 @@ function pageList() {
   current = null;
   main.className = 'shelf';
   const scope =
-    topic || (projectId && (projects.find((p) => p.project === projectId)?.label || '项目资料'));
-  const title = scope || (look.value.trim() ? '搜索结果' : pathNames[page]);
+    topic || (projectId && (projects.find((p) => p.project === projectId)?.label || tr('项目资料')));
+  const title = scope || (look.value.trim() ? tr('搜索结果') : pathNames[page]);
   const items = visible();
   const allReviews = page === 'pending' && !look.value.trim() && filter === 'all';
   if (!items.some((d) => d.id === selected)) {
@@ -328,34 +336,34 @@ function pageList() {
   const tabs =
     page === 'pending' || topic
       ? [
-          ['all', page === 'pending' ? '本页全部' : '全部'],
-          ['source', page === 'pending' ? '单篇整理' : '原始资料'],
-          ['experience', '经验'],
+          ['all', page === 'pending' ? tr('本页全部') : tr('全部')],
+          ['source', page === 'pending' ? tr('单篇整理') : tr('原始资料')],
+          ['experience', tr('经验')],
         ]
       : [
-          ['all', '全部'],
-          ['pending', '待审阅'],
-          ['approved', '已核对来源'],
+          ['all', tr('全部')],
+          ['pending', tr('待审阅')],
+          ['approved', tr('已核对来源')],
         ];
   if (page === 'library' && !topic && !projectId && docs.some((d) => d.status === 'personal'))
-    tabs.push(['personal', '特殊标记']);
+    tabs.push(['personal', tr('特殊标记')]);
   const isLessons = page === 'experience';
   const otherReviews = reviewLinks();
   const emptyReviews =
     allReviews && !items.length
       ? empty(
           'inbox',
-          otherReviews ? '单篇整理与经验已处理完' : '没有待审内容',
-          otherReviews ? '可从上方进入其他待审内容。' : '新整理、专题、观察与经验会分别列在这里。',
+          otherReviews ? tr('单篇整理与经验已处理完') : tr('没有待审内容'),
+          otherReviews ? tr('可从上方进入其他待审内容。') : tr('新整理、专题、观察与经验会分别列在这里。'),
         )
       : '';
   main.innerHTML = `<section class="list-side">
-  <div class="list-heading"><div class="title-line">${heading(title, allReviews ? reviewCount() : items.length)}${scope ? button('close', projectId ? '取消项目筛选' : '取消主题筛选', 'data-do="clear-topic"') : ''}</div>
-  <label class="sort">${icon('sortArrows', 15)}<select aria-label="排序方式" id="sort">${[
-    ...(look.value.trim() ? [['match', '最相关']] : []),
-    ['added', '最近添加'],
-    ['recent', '最新发布'],
-    ['title', '标题排序'],
+  <div class="list-heading"><div class="title-line">${heading(title, allReviews ? reviewCount() : items.length)}${scope ? button('close', projectId ? tr('取消项目筛选') : tr('取消主题筛选'), 'data-do="clear-topic"') : ''}</div>
+  <label class="sort">${icon('sortArrows', 15)}<select aria-label="${tr('排序方式')}" id="sort">${[
+    ...(look.value.trim() ? [['match', tr('最相关')]] : []),
+    ['added', tr('最近添加')],
+    ['recent', tr('最新发布')],
+    ['title', tr('标题排序')],
   ]
     .map(
       ([k, l]) =>
@@ -364,18 +372,18 @@ function pageList() {
     .join('')}</select>${icon('down', 13)}</label></div>
   ${projectHeader()}
   ${otherReviews}
-  <div class="list-options"><div class="seg">${tabs.map(([v, name]) => `<button data-do="filter" data-value="${v}" aria-pressed="${filter === v}">${name}</button>`).join('')}</div>${page === 'pending' ? '<button class="quiet" data-do="history">审核记录</button>' : isLessons ? '<small>已绑定原文依据</small>' : ''}</div>
-  <div class="entries" id="entries">${items.map((d) => card(d, selected, found, look.value.trim())).join('') || emptyReviews || empty(isLessons ? 'idea' : 'book', look.value ? '没有匹配的资料' : isLessons ? '暂时没有经验' : '这里还没有资料', look.value ? '可更换关键词，或清除当前筛选。' : isLessons ? '从原文中选择一段依据，再提交一条有适用条件的经验。' : '添加文字资料后，可在这里逐篇核对内容。', look.value || filter !== 'all' ? '<button data-do="clear" class="secondary">清除筛选</button>' : isLessons ? '<a href="#library" class="secondary">查看原始资料</a>' : '<button data-do="add" class="secondary">添加资料</button>')}</div>
+  <div class="list-options"><div class="seg">${tabs.map(([v, name]) => `<button data-do="filter" data-value="${v}" aria-pressed="${filter === v}">${name}</button>`).join('')}</div>${page === 'pending' ? `<button class="quiet" data-do="history">${tr('审核记录')}</button>` : isLessons ? `<small>${tr('已绑定原文依据')}</small>` : ''}</div>
+  <div class="entries" id="entries">${items.map((d) => card(d, selected, found, look.value.trim())).join('') || emptyReviews || empty(isLessons ? 'idea' : 'book', look.value ? tr('没有匹配的资料') : isLessons ? tr('暂时没有经验') : tr('这里还没有资料'), look.value ? tr('可更换关键词，或清除当前筛选。') : isLessons ? tr('从原文中选择一段依据，再提交一条有适用条件的经验。') : tr('添加文字资料后，可在这里逐篇核对内容。'), look.value || filter !== 'all' ? `<button data-do="clear" class="secondary">${tr('清除筛选')}</button>` : isLessons ? `<a href="#library" class="secondary">${tr('查看原始资料')}</a>` : `<button data-do="add" class="secondary">${tr('添加资料')}</button>`)}</div>
   </section>
-  <aside id="preview" class="preview" aria-label="资料检视"></aside>`;
+  <aside id="preview" class="preview" aria-label="${tr('资料检视')}"></aside>`;
   if (items.length) {
     $('.entry.chosen')?.scrollIntoView({ block: 'nearest' });
     return showItem(selected);
   } else {
     helper.changed();
     $('#preview').innerHTML = isLessons
-      ? empty('idea', '经验检视', '选中一条经验后，可以核对适用条件、实际结果和原文依据。')
-      : empty('panel', '资料检视', '选中左侧的资料后，在这里查看原文、出处和整理结果。');
+      ? empty('idea', tr('经验检视'), tr('选中一条经验后，可以核对适用条件、实际结果和原文依据。'))
+      : empty('panel', tr('资料检视'), tr('选中左侧的资料后，在这里查看原文、出处和整理结果。'));
   }
 }
 function openPreview() {
@@ -426,9 +434,9 @@ async function showItem(id, open = false, part = 0) {
     if (key === generation)
       panel.innerHTML = empty(
         'info',
-        '暂时无法读取',
+        tr('暂时无法读取'),
         e.message,
-        '<button class="secondary" data-do="sync">重新载入</button><button class="secondary" data-do="back">返回列表</button>',
+        `<button class="secondary" data-do="sync">${tr('重新载入')}</button><button class="secondary" data-do="back">${tr('返回列表')}</button>`,
       );
   }
 }
@@ -438,7 +446,7 @@ function enlargeFrame(d, n, stamp) {
   if (chosen === -1) return;
   const timeFor = (part) => d.citations.find((c) => c.part === part)?.time || (part === n ? stamp : '');
   const win = openModal(
-    `<div class="modal-h"><h2 id="modal-title">${icon('video', 19)} ${esc(author(d))} · 关键帧</h2>${closeButton()}</div>
+    `<div class="modal-h"><h2 id="modal-title">${icon('video', 19)} ${esc(author(d))} · ${tr('关键帧')}</h2>${closeButton()}</div>
  <div class="film-strip"></div><div class="frame-stage"></div><div class="caption"></div>`,
     'frame-modal',
   );
@@ -449,11 +457,11 @@ function enlargeFrame(d, n, stamp) {
     $('.film-strip', win).innerHTML = frames
       .map(
         (x, i) =>
-          `<button class="proof" data-slot="${i}" aria-pressed="${at === i}">${esc(timeFor(x) || '片段 ' + x)}</button>`,
+          `<button class="proof" data-slot="${i}" aria-pressed="${at === i}">${esc(timeFor(x) || `${tr('片段')} ` + x)}</button>`,
       )
       .join('');
     $('.frame-stage', win).innerHTML =
-      `<button class="frame-zoom" type="button" aria-pressed="false" aria-label="放大或还原画面"><img src="/api/items/${d.id}/frames/${part}" alt="${esc(author(d) + ' ' + time)}"></button>`;
+      `<button class="frame-zoom" type="button" aria-pressed="false" aria-label="${tr('放大或还原画面')}"><img src="/api/items/${d.id}/frames/${part}" alt="${esc(author(d) + ' ' + time)}"></button>`;
     const zoom = $('.frame-zoom', win);
     zoom.onclick = () =>
       zoom.setAttribute('aria-pressed', String(zoom.getAttribute('aria-pressed') !== 'true'));
@@ -561,9 +569,9 @@ function draw() {
       if (ticket === generation)
         main.innerHTML = empty(
           'refresh',
-          '暂时无法读取' + pathNames[page],
+          tr('暂时无法读取') + pathNames[page],
           error.message,
-          '<button class="secondary" data-do="sync">重新载入</button>',
+          `<button class="secondary" data-do="sync">${tr('重新载入')}</button>`,
         );
     });
   }
@@ -574,7 +582,7 @@ function draw() {
     current = null;
     main.className = 'tools ' + route;
     main.scrollTop = 0;
-    main.innerHTML = `<div class="empty">${spin()}正在读取${pathNames[route]}</div>`;
+    main.innerHTML = `<div class="empty">${spin()}${tr('正在读取')}${pathNames[route]}</div>`;
     const view = route === 'strategies' ? import('./strategies.js') : import('./experiments.js');
     return view
       .then((module) => {
@@ -588,9 +596,9 @@ function draw() {
         if (ticket === generation)
           main.innerHTML = empty(
             'refresh',
-            '暂时无法读取' + pathNames[route],
+            tr('暂时无法读取') + pathNames[route],
             error.message,
-            `<a class="secondary" href="#${route}">全部项目</a><button class="secondary" data-do="sync">重新载入</button>`,
+            `<a class="secondary" href="#${route}">${tr('全部项目')}</a><button class="secondary" data-do="sync">${tr('重新载入')}</button>`,
           );
       });
   }
@@ -692,7 +700,7 @@ async function inlineRead(id, part = 0, view = 'text', wiki = null, restore = fa
       dismissReader();
       if (!parentView?.isConnected || location.hash !== originHash) fromURL();
     }
-    return toast('资料已移出当前视图，请刷新资料库');
+    return toast(tr('资料已移出当前视图，请刷新资料库'));
   }
   const key = ++readingToken;
   // Following a citation is a new reading step. Tab switches, section jumps
@@ -722,7 +730,7 @@ async function inlineRead(id, part = 0, view = 'text', wiki = null, restore = fa
       view,
       part,
       wiki,
-      history.state?.nested ? '返回上一篇' : '返回' + (pathNames[originPage] || '资料库'),
+      history.state?.nested ? tr('返回上一篇') : tr('返回') + (pathNames[originPage] || tr('资料库')),
       docs,
       topic,
     );
@@ -731,7 +739,7 @@ async function inlineRead(id, part = 0, view = 'text', wiki = null, restore = fa
     dismissReader();
     history.replaceState(null, '', '/' + originHash);
     if (!parentView?.isConnected) fromURL();
-    toast('暂时无法显示原文。' + err.message);
+    toast(tr('暂时无法显示原文。') + err.message);
   }
 }
 function readingTarget() {
@@ -922,7 +930,7 @@ async function refresh(focusId = '', initial = false, afterReview = false) {
     collecting = info.collecting;
     lessons = info.experiences.map((d) => ({ ...d, label: d.title }));
     setToken(info.token);
-    $('#signal').textContent = '本机资料库';
+    $('#signal').textContent = tr('本机资料库');
     await helper.configure(info.agent, initial ? fromURL() : undefined);
     if (run !== loadSeq) return;
     if (
@@ -974,15 +982,15 @@ async function refresh(focusId = '', initial = false, afterReview = false) {
       }
       if (detailOpen && selected && mobile.matches && main.classList.contains('shelf'))
         main.classList.add('detail-open');
-      if (!afterReview) toast('已刷新本机资料');
+      if (!afterReview) toast(tr('已刷新本机资料'));
     }
   } catch (e) {
-    $('#signal').textContent = '连接中断';
+    $('#signal').textContent = tr('连接中断');
     main.innerHTML = empty(
       'refresh',
-      '无法读取资料',
+      tr('无法读取资料'),
       e.message,
-      '<button class="secondary" data-do="sync">重新连接</button>',
+      `<button class="secondary" data-do="sync">${tr('重新连接')}</button>`,
     );
   } finally {
     $('#sync').classList.remove('busy');
@@ -996,7 +1004,7 @@ function meaningButton() {
     !['personal', 'experience'].includes(filter);
   const button = $('#by-meaning');
   button.hidden = !show;
-  if (!button.disabled) button.textContent = compact.matches ? '语义' : '按语义找';
+  if (!button.disabled) button.textContent = compact.matches ? tr('语义') : tr('按语义找');
   $('.searchbar kbd').hidden = show;
 }
 $('#by-meaning').addEventListener('click', () => {
@@ -1019,14 +1027,14 @@ async function searchHere(byMeaning = false) {
       const scope = project ? { project } : topic ? { topic } : filter === 'approved' ? {} : { raw: true };
       const button = $('#by-meaning');
       button.disabled = true;
-      button.textContent = compact.matches ? '…' : '查找中…';
+      button.textContent = compact.matches ? '…' : tr('查找中…');
       try {
         const result = await post('tool', { scope, name: 'find_sources', query: q });
         if (key !== querySeq) return;
         result.evidence
           .filter((e) => e.via)
           .forEach((e, i) => hits.push({ id: e.id, n: e.part, text: e.text, via: e.via, rank: i }));
-        if (!result.evidence.some((e) => e.via)) toast('没有更多语义匹配，已保留原文检索结果。');
+        if (!result.evidence.some((e) => e.via)) toast(tr('没有更多语义匹配，已保留原文检索结果。'));
       } finally {
         button.disabled = false;
         meaningButton();
@@ -1167,7 +1175,7 @@ document.addEventListener('click', async (e) => {
   }
   if (action === 'history')
     return openModal(
-      `<div class="modal-h"><h2 id="modal-title">审核记录</h2>${closeButton()}</div>${reviewHistory(record)}`,
+      `<div class="modal-h"><h2 id="modal-title">${tr('审核记录')}</h2>${closeButton()}</div>${reviewHistory(record)}`,
       'history-modal',
     );
   if (action === 'project' && projects[value]) return location.assign(projects[value].url);
@@ -1323,7 +1331,7 @@ const helper = installAssistant({
   refresh: () => refresh('', false, true),
   async read(id, part) {
     if (!docs.some((d) => d.id === id && d.status !== 'personal'))
-      return toast('资料已变化，请刷新后核对。');
+      return toast(tr('资料已变化，请刷新后核对。'));
     hideMenu();
     if (panel.hidden && page === 'wiki' && mapView?.includes(id)) return mapView.openDoc(id, part);
     return inlineRead(id, part);
@@ -1388,7 +1396,7 @@ installReview({
         await inlineRead(next.id, next.part, next.view, next.wiki, true);
       else returnFromReading();
     }
-    if (change) toast(change.manage ? change.message : change.message + ' · 已记入审核记录');
+    if (change) toast(change.manage ? change.message : change.message + ` · ${tr('已记入审核记录')}`);
   },
 });
 installLinks(() => docs, inlineRead, moveInline);

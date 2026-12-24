@@ -1,3 +1,4 @@
+import { tr, locale, unit } from './i18n.js';
 import { diagramText } from './diagrams.js';
 import { displayBlocks, tableView, localReferences } from './prose.js';
 import { personalProse } from './personal.js';
@@ -8,9 +9,9 @@ export function topicPreview(doc, guides) {
     .sort((a, b) => b.path.split('/').length - a.path.split('/').length)[0];
   if (!g) return '';
   return `<section class="topic-preview">
-    <h3>专题总览 · ${esc(g.path.split('/').at(-1))} <small>${g.approved ? '已审核' : '草稿'}</small></h3>
+    <h3>${tr('专题总览')} · ${esc(g.path.split('/').at(-1))} <small>${g.approved ? tr('已审核') : tr('草稿')}</small></h3>
     <p>${esc(g.takeaway)}</p>
-    <a class="study-link" href="#study/${encodeURIComponent(g.path)}">查看完整专题与依据 ${icon('next', 14)}</a>
+    <a class="study-link" href="#study/${encodeURIComponent(g.path)}">${tr('查看完整专题与依据')} ${icon('next', 14)}</a>
   </section>`;
 }
 export const assetURL = (d, n) => '/api/items/' + d.id + '/assets/' + n;
@@ -22,34 +23,42 @@ export const author = (d) =>
     d.handle ||
     (d.href && new URL(d.href).hostname.replace(/^www\./, '')) ||
     {
-      conversation: '对话记录',
-      note: '个人笔记',
-      document: '本地文件',
-      memory: '记忆记录',
-      code: '公式与代码',
-      web: '网页资料',
+      conversation: tr('对话记录'),
+      note: tr('个人笔记'),
+      document: tr('本地文件'),
+      memory: tr('记忆记录'),
+      code: tr('公式与代码'),
+      web: tr('网页资料'),
     }[d.kind]
   ).replace(/[\s\p{Extended_Pictographic}\uFE0F]+$/gu, '');
 export const day = (s, full = false) => {
   const date = new Date(s);
   if (!Number.isFinite(+date)) return '';
-  return (full ? date.getFullYear() + '年' : '') + (date.getMonth() + 1) + '月' + date.getDate() + '日';
+  return new Intl.DateTimeFormat(locale, {
+    year: full ? 'numeric' : undefined,
+    month: 'short',
+    day: 'numeric',
+  }).format(date);
 };
 export const clipDates = (c) =>
-  (c.published ? c.published + ' 发布' : '发布日期未注明') + ' · ' + c.accessed + ' 查阅';
+  (c.published ? c.published + ` ${tr('发布')}` : tr('发布日期未注明')) +
+  ' · ' +
+  c.accessed +
+  ` ${tr('查阅')}`;
 const roles = {
-  user: '用户',
-  assistant: 'AI 助手',
-  author: '作者',
-  system: '系统',
-  memory: '记忆',
-  unknown: '未署名',
-  tool: '工具',
+  user: tr('用户'),
+  assistant: tr('AI 助手'),
+  author: tr('作者'),
+  system: tr('系统'),
+  memory: tr('记忆'),
+  unknown: tr('未署名'),
+  tool: tr('工具'),
 };
 export const roleLabel = (r) => roles[r] || r;
 export const assetName = (a) =>
-  (({ cover: '文章封面', shot: '原始截图', image: '正文图片', video: '内嵌视频' })[a.kind] || '附件') +
-  (['cover', 'shot'].includes(a.kind) ? '' : ' ' + (a.name.match(/\d+/)?.[0] || ''));
+  (({ cover: tr('文章封面'), shot: tr('原始截图'), image: tr('正文图片'), video: tr('内嵌视频') })[
+    a.kind
+  ] || tr('附件')) + (['cover', 'shot'].includes(a.kind) ? '' : ' ' + (a.name.match(/\d+/)?.[0] || ''));
 export const sizeLabel = (n) =>
   n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(Math.round(n / 1024), 1) + ' KB';
 const stamp = (seconds) =>
@@ -63,7 +72,7 @@ function clipUrl(d, time) {
 function timeLink(d, time) {
   const target = clipUrl(d, time);
   return target
-    ? `<a class="time-link" rel="noopener noreferrer" href="${esc(target)}" aria-label="查看 B 站时间链接  ${esc(time)}" title="查看 B 站时间链接  ${esc(time)}">${icon('play', 12)}${esc(time)}</a>`
+    ? `<a class="time-link" rel="noopener noreferrer" href="${esc(target)}" aria-label="${tr('查看 B 站时间链接')}  ${esc(time)}" title="${tr('查看 B 站时间链接')}  ${esc(time)}">${icon('play', 12)}${esc(time)}</a>`
     : esc(time || '');
 }
 const clipNote = (d, time) =>
@@ -73,8 +82,8 @@ const clipNote = (d, time) =>
     ?.slice(time.length + 1);
 function frameView(d, part, time) {
   if (!d.frames?.includes(part)) return '';
-  const title = author(d) + ' · ' + time + ' · 放大关键帧';
-  return `<a class="study-frame" data-image="${d.id}" data-frame="${part}" data-stamp="${esc(time)}" href="/api/items/${d.id}/frames/${part}" rel="noopener" aria-label="${esc(title)}" title="${esc(title)}"><img src="/api/items/${d.id}/frames/${part}" alt="${esc(title)}" loading="lazy"><span>${icon('expand', 14)} 放大画面</span></a>`;
+  const title = author(d) + ' · ' + time + ` · ${tr('放大关键帧')}`;
+  return `<a class="study-frame" data-image="${d.id}" data-frame="${part}" data-stamp="${esc(time)}" href="/api/items/${d.id}/frames/${part}" rel="noopener" aria-label="${esc(title)}" title="${esc(title)}"><img src="/api/items/${d.id}/frames/${part}" alt="${esc(title)}" loading="lazy"><span>${icon('expand', 14)} ${tr('放大画面')}</span></a>`;
 }
 export { stamp, clipUrl, timeLink, clipNote, frameView };
 export function thumbnail(d) {
@@ -87,11 +96,15 @@ export function thumbnail(d) {
 }
 export function bar(d, tab, focus) {
   const tabs = [
-    ['text', d.video ? 'video' : 'book', d.video ? '时间轴' : d.clipping && !d.reading ? '选摘' : '原文'],
+    [
+      'text',
+      d.video ? 'video' : 'book',
+      d.video ? tr('时间轴') : d.clipping && !d.reading ? tr('选摘') : tr('原文'),
+    ],
   ];
-  if (d.assets.some((a) => a.kind === 'shot')) tabs.push(['shot', 'screenshot', '截图']);
-  if (d.assets.length) tabs.push(['assets', 'paperclip', '附件']);
-  return `<div class="tabs" aria-label="阅读视图">${tabs
+  if (d.assets.some((a) => a.kind === 'shot')) tabs.push(['shot', 'screenshot', tr('截图')]);
+  if (d.assets.length) tabs.push(['assets', 'paperclip', tr('附件')]);
+  return `<div class="tabs" aria-label="${tr('阅读视图')}">${tabs
     .map(
       ([val, i, label]) =>
         `<button data-action="tab" data-tab="${val}" aria-pressed="${tab === val}">${icon(i, 17)}${label}${val === 'assets' ? '<small>' + d.assets.length + '</small>' : ''}</button>`,
@@ -99,12 +112,12 @@ export function bar(d, tab, focus) {
     .join('')}</div>
     <div class="read-tools">${
       tab === 'text'
-        ? control('list', 'outline', '文章目录') +
-          control('search', 'find', '在原文中查找') +
-          '<button title="阅读设置" aria-label="阅读设置" class="icon-button type" data-action="type">Aa</button><span class="divider"></span>'
+        ? control('list', 'outline', tr('文章目录')) +
+          control('search', 'find', tr('在原文中查找')) +
+          `<button title="${tr('阅读设置')}" aria-label="${tr('阅读设置')}" class="icon-button type" data-action="type">Aa</button><span class="divider"></span>`
         : ''
     }
-    ${control(focus ? 'shrink' : 'expand', 'focus', focus ? '退出专注阅读' : '专注阅读')}</div>`;
+    ${control(focus ? 'shrink' : 'expand', 'focus', focus ? tr('退出专注阅读') : tr('专注阅读'))}</div>`;
 }
 function annotated(block, citations, localLinks, from = 0, to = block.text.length) {
   const { text, positions } = block;
@@ -138,7 +151,7 @@ function annotated(block, citations, localLinks, from = 0, to = block.text.lengt
     if (active.some((r) => r.kind === 'bold')) bit = '<strong>' + bit + '</strong>';
     if (active.some((r) => r.kind === 'italic')) bit = '<em>' + bit + '</em>';
     const cite = active.find((r) => r.kind === 'cite');
-    if (cite) bit = `<mark data-cite="${cite.index}" title="摘录 ${cite.index + 1}">${bit}</mark>`;
+    if (cite) bit = `<mark data-cite="${cite.index}" title="${tr('摘录')} ${cite.index + 1}">${bit}</mark>`;
     const link = active.find((r) => r.kind === 'link');
     if (link) bit = `<a href="${esc(link.href)}" rel="noreferrer noopener">${bit}</a>`;
     html += bit;
@@ -148,7 +161,7 @@ function annotated(block, citations, localLinks, from = 0, to = block.text.lengt
 
 function media(d, n, cover = false, dimensions) {
   const f = d.assets.find((x) => x.n === n);
-  if (!f) return '<div class="media-missing">此处有未下载的媒体</div>';
+  if (!f) return `<div class="media-missing">${tr('此处有未下载的媒体')}</div>`;
   const path = assetURL(d, n);
   if (f.kind === 'video')
     return `<figure class="movie"><video controls preload="metadata" playsinline src="${path}" aria-label="${assetName(f)}"></video></figure>`;
@@ -156,7 +169,7 @@ function media(d, n, cover = false, dimensions) {
     dimensions?.width && dimensions?.height
       ? `width="${dimensions.width}" height="${dimensions.height}"`
       : ``;
-  return `<button class="picture ${cover ? 'cover' : ''}" data-action="view" data-num="${n}" aria-label="放大${assetName(f)}">
+  return `<button class="picture ${cover ? 'cover' : ''}" data-action="view" data-num="${n}" aria-label="${tr('放大{0}', assetName(f))}">
     <img src="${path}" ${size} alt="${assetName(f)}" ${cover ? 'fetchpriority="high"' : 'loading="lazy"'}><span>${icon('magnify')}</span></button>`;
 }
 
@@ -201,7 +214,7 @@ export function renderBlocks(d, blocks, prefix = '') {
     const text = annotated(b, d.citations, d.status !== 'personal' && d.kind !== 'code' && k !== 'code');
     if (d.video) {
       const note = clipNote(d, b.time);
-      html += `<section class="timeline-cue"><div>${timeLink(d, b.time)} ${esc(b.location)}</div><p ${attr}>${text}</p>${frameView(d, b.positions[0].n, b.time)}${note ? `<aside><strong>研读</strong> ${esc(note)}</aside>` : ''}</section>`;
+      html += `<section class="timeline-cue"><div>${timeLink(d, b.time)} ${esc(b.location)}</div><p ${attr}>${text}</p>${frameView(d, b.positions[0].n, b.time)}${note ? `<aside><strong>${tr('研读')}</strong> ${esc(note)}</aside>` : ''}</section>`;
     } else if (d.kind === 'code')
       html += `<div class="code-row"><span>${esc(b.location)}</span><code ${attr}>${text}</code></div>`;
     else if (d.clipping)
@@ -213,7 +226,7 @@ export function renderBlocks(d, blocks, prefix = '') {
     else if (k === 'header-one' || k === 'header-two')
       html += `<h2 ${attr}>${text.replace(/^(<span class="part" id="p-\d+"><\/span>)?#{1,6} /, '$1')}</h2>`;
     else if (k === 'turn')
-      html += `<section class="turn" data-person="${esc(b.role)}"><div>${esc(roleLabel(b.role))} <small>${esc(b.location || '第 ' + ++turn + ' 轮')} ${esc(b.time || '')}</small></div><p ${attr}>${text}</p></section>`;
+      html += `<section class="turn" data-person="${esc(b.role)}"><div>${esc(roleLabel(b.role))} <small>${esc(b.location || `${tr('第')} ` + ++turn + ` ${tr('轮')}`)} ${esc(b.time || '')}</small></div><p ${attr}>${text}</p></section>`;
     else html += `<p ${attr}>${text}</p>`;
   });
   if (list) html += '</' + list + '>';
@@ -228,55 +241,55 @@ export function readingText(doc) {
       last = Number(match?.[2]) || first;
     const lines = doc.reading.map(({ text }, i) => String(i + 1).padStart(4) + '  ' + text);
     const clip = lines.slice(Math.max(first - 3, 0), Math.min(lines.length, last + 2));
-    return `<section class="reading-copy code-copy" aria-label="源码上下文"><div class="copy-info timeline-info">固定版本 · 第 ${first}–${last} 行附近 · 仅作阅读对照</div>
-      <pre dir="ltr">${esc(clip.join('\n'))}</pre><details><summary>查看整个源文件 · ${lines.length} 行</summary><pre dir="ltr">${esc(lines.join('\n'))}</pre></details><h3 class="copy-end">引用的选摘</h3></section>`;
+    return `<section class="reading-copy code-copy" aria-label="${tr('源码上下文')}"><div class="copy-info timeline-info">${tr('固定版本 · 第 {0}–{1} 行附近 · 仅作阅读对照', first, last)}</div>
+      <pre dir="ltr">${esc(clip.join('\n'))}</pre><details><summary>${tr('查看整个源文件 · {0} 行', lines.length)}</summary><pre dir="ltr">${esc(lines.join('\n'))}</pre></details><h3 class="copy-end">${tr('引用的选摘')}</h3></section>`;
   }
   const clip = doc.card.reading;
-  return `<section class="reading-copy" aria-label="网页正文"><div class="copy-info timeline-info">网页文字副本 · ${esc(clip.at.slice(0, 10))} 保存 · ${esc(doc.card.clipping.accessed)} 查阅<br>已匹配 ${clip.matched} 段选摘。可在这里核对上下文，正式检索限于选摘。</div>
+  return `<section class="reading-copy" aria-label="${tr('网页正文')}"><div class="copy-info timeline-info">${tr('网页文字副本 · {0} 保存 · {1} 查阅', esc(clip.at.slice(0, 10)), esc(doc.card.clipping.accessed))}<br>${tr('已匹配 {0} 段选摘。可在这里核对上下文，正式检索限于选摘。', clip.matched)}</div>
    <div class="copy-text" dir="auto">${doc.reading.map(({ heading, text }) => (heading ? `<h3>${esc(text)}</h3>` : `<p>${esc(text)}</p>`)).join('')}</div>
-   <h3 class="copy-end">已存选摘</h3></section>`;
+   <h3 class="copy-end">${tr('已存选摘')}</h3></section>`;
 }
 
 export function original({ card: d, blocks, minutes, reading }) {
   const cover = d.assets.find((f) => f.kind === 'cover');
-  const name = d.status === 'personal' ? '特殊标记' : author(d);
+  const name = d.status === 'personal' ? tr('特殊标记') : author(d);
   const ext = d.href
-    ? `<a class="source" href="${esc(d.href)}" rel="noopener noreferrer" title="${esc(d.href)}">${d.video ? 'B 站原片' : d.handle ? '原帖链接' : '原始网页'}${icon('link', 14)}</a>`
+    ? `<a class="source" href="${esc(d.href)}" rel="noopener noreferrer" title="${esc(d.href)}">${d.video ? tr('B 站原片') : d.handle ? tr('原帖链接') : tr('原始网页')}${icon('link', 14)}</a>`
     : '';
   return `<article class="reading">
     <h1 dir="auto">${esc(d.title)}</h1>
     <div class="byline">
       <span class="who"><span class="avatar">${esc(name.slice(0, 1).toUpperCase())}</span><strong title="${d.handle ? '@' + esc(d.handle) : esc(name)}">${esc(name)}</strong></span>
-      <span class="date">${day(d.published, true) || '发布日期未注明'}</span>
-      <span class="read-time">${icon('clock', 14)}${d.video ? '原片 ' + stamp(d.video.duration) : '约 ' + minutes + ' 分钟'}</span>${ext}
+      <span class="date">${day(d.published, true) || tr('发布日期未注明')}</span>
+      <span class="read-time">${icon('clock', 14)}${d.video ? `${tr('原片')} ` + stamp(d.video.duration) : `${tr('约')} ` + minutes + ` ${tr('分钟')}`}</span>${ext}
     </div>
-    ${d.video ? '<div class="timeline-info">视频文字摘录 · 点击时间可复制原片对应时间点的链接</div>' : ''}
-    ${d.clipping && !reading ? '<div class="timeline-info">网页选摘 · 共 ' + blocks.length + ' 段 · ' + esc(d.clipping.accessed) + ' 查阅。可复制来源链接核对全文。</div>' : ''}
+    ${d.video ? `<div class="timeline-info">${tr('视频文字摘录 · 点击时间可复制原片对应时间点的链接')}</div>` : ''}
+    ${d.clipping && !reading ? `<div class="timeline-info">${tr('网页选摘 · 共')} ` + blocks.length + ` ${unit('段', blocks.length)} · ` + esc(d.clipping.accessed) + ` ${tr('查阅。可复制来源链接核对全文。')}</div>` : ''}
     ${readingText({ card: d, reading })}
     ${cover ? media(d, cover.n, true) : ''}
     <div class="prose" dir="auto">${d.status === 'personal' ? personalProse({ card: d, blocks }) : renderBlocks(d, blocks)}</div>
-    <footer class="end"><span>${d.video || d.clipping ? '摘录结束' : '原文结束'}</span>${ext}<button data-action="top">回到顶部 ${icon('up', 14)}</button></footer>
+    <footer class="end"><span>${d.video || d.clipping ? tr('摘录结束') : tr('原文结束')}</span>${ext}<button data-action="top">${tr('回到顶部')} ${icon('up', 14)}</button></footer>
   </article>`;
 }
 export function screenshots(d) {
-  return `<section class="gallery shots"><div class="gallery-heading"><h2>原始截图</h2><button class="subbtn" data-action="tab" data-tab="text">返回原文 ${icon('next', 15)}</button></div>
+  return `<section class="gallery shots"><div class="gallery-heading"><h2>${tr('原始截图')}</h2><button class="subbtn" data-action="tab" data-tab="text">${tr('返回原文')} ${icon('next', 15)}</button></div>
     ${d.assets
       .filter((a) => a.kind === 'shot')
       .map((a) => media(d, a.n))
       .join('')}</section>`;
 }
 export function gallery(d) {
-  return `<section class="gallery"><div class="gallery-heading"><h2>全部附件 <small>${d.assets.length}</small></h2><span>${sizeLabel(d.assets.reduce((sum, f) => sum + f.size, 0))}</span></div>
+  return `<section class="gallery"><div class="gallery-heading"><h2>${tr('全部附件')} <small>${d.assets.length}</small></h2><span>${sizeLabel(d.assets.reduce((sum, f) => sum + f.size, 0))}</span></div>
     <div class="tiles">${d.assets
       .map((a) => {
         const url = assetURL(d, a.n),
           video = a.kind === 'video';
         return `<div class="tile">
-        <button class="preview ${a.kind}" data-action="view" data-num="${a.n}" aria-label="查看${assetName(a)}">
+        <button class="preview ${a.kind}" data-action="view" data-num="${a.n}" aria-label="${tr('查看{0}', assetName(a))}">
           ${video ? `<video src="${url}#t=0.1" muted playsinline preload="metadata"></video><span>${icon('play', 20)}</span>` : `<img src="${url}" alt="" loading="lazy">`}
         </button>
         <div class="metadata"><div><b>${assetName(a)}</b><small>${esc(a.name.split('.').pop().toUpperCase())} · ${sizeLabel(a.size)}</small></div>
-        <a class="icon-button" href="${url}?download=1" title="下载" aria-label="下载${assetName(a)}" download>${icon('download', 17)}</a></div>
+        <a class="icon-button" href="${url}?download=1" title="${tr('下载')}" aria-label="${tr('下载{0}', assetName(a))}" download>${icon('download', 17)}</a></div>
       </div>`;
       })
       .join('')}</div></section>`;
@@ -284,9 +297,9 @@ export function gallery(d) {
 export function lightbox(d, a, index) {
   const mediaUrl = assetURL(d, a.n);
   return `<div class="view-toolbar"><strong>${assetName(a)}</strong><span>${index + 1} / ${d.assets.length}</span>
-    <div>${a.kind !== 'video' ? control('magnify', 'zoom', '切换原始大小') : ''}
-    <a class="icon-button" href="${mediaUrl}?download=1" aria-label="下载附件" download title="下载">${icon('download')}</a>
-    ${control('close', 'close-view', '关闭预览', '', 22)}</div></div>
+    <div>${a.kind !== 'video' ? control('magnify', 'zoom', tr('切换原始大小')) : ''}
+    <a class="icon-button" href="${mediaUrl}?download=1" aria-label="${tr('下载附件')}" download title="${tr('下载')}">${icon('download')}</a>
+    ${control('close', 'close-view', tr('关闭预览'), '', 22)}</div></div>
     <div class="light-stage">${a.kind === 'video' ? `<video controls playsinline src="${mediaUrl}"></video>` : `<img src="${mediaUrl}" alt="${assetName(a)}" data-action="zoom">`}</div>
-    ${d.assets.length > 1 ? control('prev', 'prev-asset', '上一个附件', '', 24) + control('next', 'next-asset', '下一个附件', '', 24) : ''}`;
+    ${d.assets.length > 1 ? control('prev', 'prev-asset', tr('上一个附件'), '', 24) + control('next', 'next-asset', tr('下一个附件'), '', 24) : ''}`;
 }

@@ -1,10 +1,11 @@
+import { tr, locale, unit } from './i18n.js';
 import { $, $$, api, post, esc, icon, empty, toast, spin, openModal, closeButton } from './ui.js';
 import { author, assetURL, day, renderBlocks, thumb, readingText } from './reader.js';
 import { itemActions } from './collection.js';
 import { reviewButtons } from './decisions.js';
 import { roles } from './research.js';
 
-const tabs = { latest: '最新', topics: '主题', research: '调研', later: '稍后读' };
+const tabs = { latest: tr('最新'), topics: tr('主题'), research: tr('调研'), later: tr('稍后读') };
 const reading = (op, values = {}) => post('reading', { op, ...values });
 const title = (d) => d.label || d.title;
 const leaf = (p) => p.split('/').at(-1);
@@ -12,25 +13,25 @@ const under = (d, t) => d.topics.some((p) => p === t || p.startsWith(t + '/'));
 const type = (d) =>
   d.clipping
     ? d.reading
-      ? '选摘附阅读副本'
-      : '网页选摘'
+      ? tr('选摘附阅读副本')
+      : tr('网页选摘')
     : d.video
-      ? '视频摘录'
+      ? tr('视频摘录')
       : d.source
         ? d.source.textType
-          ? 'X 帖子'
-          : 'X 文章'
+          ? tr('X 帖子')
+          : tr('X 文章')
         : d.page
-          ? '网页正文'
+          ? tr('网页正文')
           : {
-              conversation: '对话',
-              memory: '记忆',
-              note: '笔记',
-              code: '代码',
-              web: '网页',
+              conversation: tr('对话'),
+              memory: tr('记忆'),
+              note: tr('笔记'),
+              code: tr('代码'),
+              web: tr('网页'),
             }[d.kind] ||
             d.filename?.split('.').at(-1)?.toUpperCase() ||
-            '文档';
+            tr('文档');
 const route = (tab, batch) => (batch ? '?batch=' + batch : tab === 'latest' ? '' : '?tab=' + tab);
 const partNumber = (b) => b.positions[0]?.n || 1;
 const quoteText = (s) => s.replace(/\s+/gu, ' ').trim();
@@ -76,21 +77,21 @@ function batchLine(b) {
   const total = b.items.length;
   return `<button type="button" class="batch-line" data-feed="batch" data-batch="${b.id}">
     <span>${icon('layers', 19)}</span><span><strong>${esc(leaf(b.topic))}</strong>
-    <small>${esc(localDate(b.at))} · ${total} 份原文${b.links.length ? ' · ' + b.links.length + ' 条线索' : ''}</small></span>${icon('next', 16)}</button>`;
+    <small>${esc(localDate(b.at))} · ${total} ${unit('份原文', total)}${b.links.length ? ' · ' + b.links.length + ` ${tr('条线索')}` : ''}</small></span>${icon('next', 16)}</button>`;
 }
 function origins(b) {
   if (!b?.links.length) return '';
-  return `<details class="feed-leads" ${b.items.length ? '' : 'open'}><summary>${b.links.length} 条调研线索 · 未收录为原文</summary>
+  return `<details class="feed-leads" ${b.items.length ? '' : 'open'}><summary>${tr('{0} 条调研线索 · 未收录为原文', b.links.length)}</summary>
     ${b.links.map((l) => `<div><a href="${esc(l.url)}" rel="noopener noreferrer">${esc(l.title || new URL(l.url).hostname)} ${icon('link', 14)}</a><small>${esc(l.reason)} · ${esc(new URL(l.url).hostname)}</small></div>`).join('')}</details>`;
 }
 function draft(d) {
   if (d.reviewState !== 'pending' || d.parked || d.superseded) return '';
-  return `<details class="feed-draft"><summary>查看待审整理稿</summary>
-    <small>只供核对，采纳后才能作为结论使用。</small>
+  return `<details class="feed-draft"><summary>${tr('查看待审整理稿')}</summary>
+    <small>${tr('只供核对，采纳后才能作为结论使用。')}</small>
     <p>${esc(d.summary || d.brief)}</p>
     ${(d.citations || [])
       .slice(0, 3)
-      .map((c) => partLink(d, c.part, '第 ' + c.part + ' 段 · ' + shorten(c.quote, 52)))
+      .map((c) => partLink(d, c.part, `${tr('第 {0} 段', c.part)} · ` + shorten(c.quote, 52)))
       .join('')}
     ${reviewButtons(d, 'source', true)}</details>`;
 }
@@ -110,27 +111,27 @@ function companion(d, host, position, count, batch, outline = []) {
     ? group.slice(position, position + 3)
     : host.ordinary.filter((v) => v.id !== d.id && v.topics.some((t) => d.topics.includes(t))).slice(0, 3);
   return `<div class="feed-companion" data-doc="${d.id}">
-    <div class="feed-side-title">${icon('spark', 19)}<strong>随文研读</strong><small>${position} / ${count}</small></div>
+    <div class="feed-side-title">${icon('spark', 19)}<strong>${tr('随文研读')}</strong><small>${position} / ${count}</small></div>
     <h2>${esc(title(d))}</h2>
-    <div class="side-meta">${esc(type(d))} · ${d.parts} 段${d.superseded ? ' · 历史版本' : ''}</div>
-    <button class="feed-question" data-feed="ask">${icon('chat', 17)} 讨论这篇原文 ${icon('right', 16)}</button>
-    ${formal && d.summary ? `<section><h3>已采纳摘要</h3><p>${esc(d.summary)}</p></section>` : ''}
-    ${formal && d.practice ? `<section><h3>可以学到什么</h3><p>${esc(d.practice.lesson)}</p><h3>可以尝试什么</h3><p>${esc(d.practice.action)}</p>${partLink(d, d.practice.part, '核对原句')}</section>` : ''}
+    <div class="side-meta">${esc(type(d))} · ${d.parts} ${unit('段', d.parts)}${d.superseded ? ` · ${tr('历史版本')}` : ''}</div>
+    <button class="feed-question" data-feed="ask">${icon('chat', 17)} ${tr('讨论这篇原文')} ${icon('right', 16)}</button>
+    ${formal && d.summary ? `<section><h3>${tr('已采纳摘要')}</h3><p>${esc(d.summary)}</p></section>` : ''}
+    ${formal && d.practice ? `<section><h3>${tr('可以学到什么')}</h3><p>${esc(d.practice.lesson)}</p><h3>${tr('可以尝试什么')}</h3><p>${esc(d.practice.action)}</p>${partLink(d, d.practice.part, tr('核对原句'))}</section>` : ''}
     ${draft(d)}
     ${
       links.length && d.parts > 4
-        ? `<section class="feed-outline"><h3>${d.kind === 'conversation' ? '对话中的问题' : '原文目录'}</h3>
-      ${links.map((h) => `<button data-feed="section" data-n="${h.part}" title="定位原文第 ${h.part} 段"><small>${h.part}</small><span>${esc(shorten(heading(h.text), 57))}</span></button>`).join('')}</section>`
+        ? `<section class="feed-outline"><h3>${d.kind === 'conversation' ? tr('对话中的问题') : tr('原文目录')}</h3>
+      ${links.map((h) => `<button data-feed="section" data-n="${h.part}" title="${tr('定位原文第 {0} 段', h.part)}"><small>${h.part}</small><span>${esc(shorten(heading(h.text), 57))}</span></button>`).join('')}</section>`
         : ''
     }
     ${
       path
         ? `<section><a class="feed-wiki" href="#wiki/${encodeURIComponent(path)}">${icon('network', 16)}<span>${esc(path.split('/').join(' / '))}</span>${icon('next', 15)}</a>
-      ${guide ? `<h3>专题概要 · 已采纳</h3><p>${esc(guide.takeaway)}</p><a class="feed-ref" href="#study/${encodeURIComponent(guide.path)}">阅读专题 ${icon('right', 14)}</a>` : ''}</section>`
+      ${guide ? `<h3>${tr('专题概要 · 已采纳')}</h3><p>${esc(guide.takeaway)}</p><a class="feed-ref" href="#study/${encodeURIComponent(guide.path)}">${tr('阅读专题')} ${icon('right', 14)}</a>` : ''}</section>`
         : ''
     }
-    ${experience ? `<section><h3>关联经验 · 已采纳</h3><p>${esc(experience.result)}</p><button class="feed-ref" data-feed="experience" data-exp="${experience.id}">${esc(experience.title)} ${icon('right', 14)}</button></section>` : ''}
-    ${related.length ? `<section class="feed-related"><h3>${group ? '接着读' : '同主题原文'}</h3>${related.map((v) => `<button data-feed="related" data-doc="${v.id}"><span>${esc(title(v))}</span><small>${esc(author(v))} · ${esc(type(v))}</small></button>`).join('')}</section>` : ''}
+    ${experience ? `<section><h3>${tr('关联经验 · 已采纳')}</h3><p>${esc(experience.result)}</p><button class="feed-ref" data-feed="experience" data-exp="${experience.id}">${esc(experience.title)} ${icon('right', 14)}</button></section>` : ''}
+    ${related.length ? `<section class="feed-related"><h3>${group ? tr('接着读') : tr('同主题原文')}</h3>${related.map((v) => `<button data-feed="related" data-doc="${v.id}"><span>${esc(title(v))}</span><small>${esc(author(v))} · ${esc(type(v))}</small></button>`).join('')}</section>` : ''}
     </div>`;
 }
 
@@ -138,11 +139,11 @@ async function editNote(d, selection, onSave) {
   const before = await reading('read', { id: d.id });
   if ($('#modal').open || !onSave.active()) return;
   const win = openModal(
-    `<div class="modal-h"><h2 id="modal-title">随手记</h2>${closeButton()}</div>
+    `<div class="modal-h"><h2 id="modal-title">${tr('随手记')}</h2>${closeButton()}</div>
     <form class="feed-note"><strong>${esc(title(d))}</strong>
-      <div data-quote></div><textarea maxlength="4000" aria-label="我的想法" placeholder="记下自己的想法…" rows="6">${esc(before.text)}</textarea>
-      <small>仅保存在本机，不参与检索、模型处理或审批。</small>
-      <div class="feed-note-footer">${before.text ? '<button class="quiet" type="button" data-delete-note>删除笔记</button>' : ''}<button class="primary" type="submit">保存笔记</button></div>
+      <div data-quote></div><textarea maxlength="4000" aria-label="${tr('我的想法')}" placeholder="${tr('记下自己的想法…')}" rows="6">${esc(before.text)}</textarea>
+      <small>${tr('仅保存在本机，不参与检索、模型处理或审批。')}</small>
+      <div class="feed-note-footer">${before.text ? `<button class="quiet" type="button" data-delete-note>${tr('删除笔记')}</button>` : ''}<button class="primary" type="submit">${tr('保存笔记')}</button></div>
       <small role="alert"></small>
     </form>`,
     'feed-editor',
@@ -154,7 +155,7 @@ async function editNote(d, selection, onSave) {
   function showQuote() {
     const ref = $('[data-quote]', form);
     ref.innerHTML = quote
-      ? `<blockquote>第 ${part} 段　${esc(quote)}</blockquote><button type="button" class="quiet">移除引文</button>`
+      ? `<blockquote>${tr('第 {0} 段', part)}　${esc(quote)}</blockquote><button type="button" class="quiet">${tr('移除引文')}</button>`
       : '';
     if (quote)
       $('button', ref).onclick = () => {
@@ -176,14 +177,14 @@ async function editNote(d, selection, onSave) {
         return;
       }
       remove.dataset.confirm = 'yes';
-      remove.textContent = '确认删除这条笔记';
+      remove.textContent = tr('确认删除这条笔记');
     };
   form.onsubmit = async (e) => {
     e.preventDefault();
     const text = field.value.trim(),
       warn = $('[role=alert]', form);
     if (!text && !remove?.dataset.confirm) {
-      warn.textContent = before.text ? '如需清除，请点击删除笔记。' : '请先写下想法。';
+      warn.textContent = before.text ? tr('如需清除，请点击删除笔记。') : tr('请先写下想法。');
       return;
     }
     const submit = $('[type=submit]', form);
@@ -193,7 +194,7 @@ async function editNote(d, selection, onSave) {
       const saved = await reading('note', { id: d.id, text, revision: before.revision, quote, part });
       if (form.isConnected) win.close();
       onSave.done(!!saved.text);
-      toast(saved.text ? '笔记已保存在本机' : '笔记已删除');
+      toast(saved.text ? tr('笔记已保存在本机') : tr('笔记已删除'));
     } catch (err) {
       warn.textContent = err.message;
       submit.disabled = false;
@@ -239,20 +240,20 @@ export function readingFeed(main, host, saved) {
     expandedSide = false;
   main.className = 'feed-view';
   main.innerHTML = `<div class="feed-grid">
-    <section class="feed-center" aria-label="原文阅读流">
-      <nav class="feed-tabs" aria-label="阅读范围">${Object.entries(tabs)
+    <section class="feed-center" aria-label="${tr('原文阅读流')}">
+      <nav class="feed-tabs" aria-label="${tr('阅读范围')}">${Object.entries(tabs)
         .map(
           ([k, v]) =>
             `<button data-feed="tab" data-tab="${k}" aria-pressed="${k === tab}">${v}<small></small></button>`,
         )
         .join('')}</nav>
-      <div class="feed-scroll" tabindex="0" aria-label="连续阅读"><div class="feed-top"></div>
+      <div class="feed-scroll" tabindex="0" aria-label="${tr('连续阅读')}"><div class="feed-top"></div>
         <div class="feed-posts">${spin()}</div><div class="feed-end"></div></div>
-      <div class="feed-quote" role="toolbar" aria-label="选中文段" hidden>
-        <span hidden>请选择 600 字以内的原文</span><button data-feed="quote">${icon('spark', 16)} 问选段</button><button data-feed="highlight">${icon('pen', 16)} 记想法</button>
+      <div class="feed-quote" role="toolbar" aria-label="${tr('选中文段')}" hidden>
+        <span hidden>${tr('请选择 600 字以内的原文')}</span><button data-feed="quote">${icon('spark', 16)} ${tr('问选段')}</button><button data-feed="highlight">${icon('pen', 16)} ${tr('记想法')}</button>
       </div>
     </section>
-    <aside class="feed-side" aria-label="随文研读"></aside></div>`;
+    <aside class="feed-side" aria-label="${tr('随文研读')}"></aside></div>`;
   const pane = $('.feed-scroll', main),
     top = $('.feed-top', main),
     posts = $('.feed-posts', main),
@@ -347,23 +348,23 @@ export function readingFeed(main, host, saved) {
         for (const t of all) areas.set(t, (areas.get(t) || 0) + 1);
       }
       if (!areas.has(topic)) topic = '';
-      top.innerHTML = `<div class="feed-filter">${icon('folder', 17)}<select aria-label="选择阅读主题" data-topic>
-        <option value="">全部主题 · ${ordinary.length}</option>
+      top.innerHTML = `<div class="feed-filter">${icon('folder', 17)}<select aria-label="${tr('选择阅读主题')}" data-topic>
+        <option value="">${tr('全部主题')} · ${ordinary.length}</option>
         ${[...areas]
-          .sort(([a], [b]) => a.localeCompare(b, 'zh'))
+          .sort(([a], [b]) => a.localeCompare(b, locale))
           .map(([t, n]) => `<option value="${esc(t)}">${esc(t.split('/').join(' / '))} · ${n}</option>`)
           .join('')}</select>
-        ${topic ? `<a href="#wiki/${encodeURIComponent(topic)}" class="feed-ref">主题 Wiki ${icon('next', 14)}</a>` : ''}</div>`;
+        ${topic ? `<a href="#wiki/${encodeURIComponent(topic)}" class="feed-ref">${tr('主题 Wiki')} ${icon('next', 14)}</a>` : ''}</div>`;
     }
     if (batch)
       top.innerHTML = `<div class="feed-batch">
-      <button data-feed="tab" data-tab="research">${icon('prev', 16)}全部调研</button>
+      <button data-feed="tab" data-tab="research">${icon('prev', 16)}${tr('全部调研')}</button>
       <h2>${esc(batch.topic.split('/').join(' / '))}</h2>
-      <small>${day(batch.at, true)} · ${batch.items.length} 份原文 · ${batch.links.length} 条线索</small>${origins(batch)}</div>`;
+      <small>${day(batch.at, true)} · ${batch.items.length} ${tr('份原文 · {0} 条线索', batch.links.length)}</small>${origins(batch)}</div>`;
     if (query)
       top.insertAdjacentHTML(
         'beforeend',
-        `<div class="feed-query">搜索 “${esc(shorten(query, 44))}”<button data-do="clear">清除搜索 ${icon('close', 14)}</button></div>`,
+        `<div class="feed-query">${tr('搜索 “{0}”', esc(shorten(query, 44)))}<button data-do="clear">${tr('清除搜索')} ${icon('close', 14)}</button></div>`,
       );
     updateCount();
   }
@@ -379,16 +380,16 @@ export function readingFeed(main, host, saved) {
     }
     return clip
       ? `<div class="feed-text" dir="auto">${clip.html}</div>`
-      : '<p class="feed-gone">原件已移出，请刷新资料。</p>';
+      : `<p class="feed-gone">${tr('原件已移出，请刷新资料。')}</p>`;
   }
 
   function laterButton(id) {
     const on = later.has(id);
-    return `<button class="feed-later" data-feed="later" aria-pressed="${on}" title="${on ? '移出稍后读' : '加入稍后读'}">${icon(on ? 'checkCircle' : 'clock', 17)}<span>${on ? '移出稍后读' : '稍后读'}</span></button>`;
+    return `<button class="feed-later" data-feed="later" aria-pressed="${on}" title="${on ? tr('移出稍后读') : tr('加入稍后读')}">${icon(on ? 'checkCircle' : 'clock', 17)}<span>${on ? tr('移出稍后读') : tr('稍后读')}</span></button>`;
   }
   function noteButton(id) {
     const on = noted.has(id);
-    return `<button class="feed-write" data-feed="write" title="${on ? '查看和修改笔记' : '添加笔记'}">${icon('pen', 16)}<span>${on ? '我的笔记' : '记想法'}</span></button>`;
+    return `<button class="feed-write" data-feed="write" title="${on ? tr('查看和修改笔记') : tr('添加笔记')}">${icon('pen', 16)}<span>${on ? tr('我的笔记') : tr('记想法')}</span></button>`;
   }
   function body(d) {
     const { id } = d;
@@ -396,45 +397,45 @@ export function readingFeed(main, host, saved) {
       wide = opened.has(id);
     const media =
       cover && (!wide || cover.kind === 'cover')
-        ? `<button class="feed-image" data-feed="image" data-num="${cover.n}" aria-label="查看原图">
+        ? `<button class="feed-image" data-feed="image" data-num="${cover.n}" aria-label="${tr('查看原图')}">
       <img src="${assetURL(d, cover.n)}" loading="lazy" alt="${esc(d.title)}"></button>`
         : '';
     const canExpand = previews.has(id) && preview(d, previews.get(id)).more;
     const more = canExpand
-      ? `<button class="feed-more" data-feed="toggle" aria-expanded="${wide}">${wide ? '收起原文' : d.reading ? '展开阅读副本与选摘' : d.clipping ? '展开全部选摘' : '展开原文'} ${icon(wide ? 'up' : 'down', 14)}</button>`
+      ? `<button class="feed-more" data-feed="toggle" aria-expanded="${wide}">${wide ? tr('收起原文') : d.reading ? tr('展开阅读副本与选摘') : d.clipping ? tr('展开全部选摘') : tr('展开原文')} ${icon(wide ? 'up' : 'down', 14)}</button>`
       : '';
     const hit = host.found.get(id);
-    const hitLabel = hit?.via ? '查看匹配依据' : hit?.n ? '查看匹配段落' : '';
-    return `${wide ? `<div class="feed-fold">${more}<button data-feed="read">专注阅读 ${icon('expand', 14)}</button></div>` : ''}
+    const hitLabel = hit?.via ? tr('查看匹配依据') : hit?.n ? tr('查看匹配段落') : '';
+    return `${wide ? `<div class="feed-fold">${more}<button data-feed="read">${tr('专注阅读')} ${icon('expand', 14)}</button></div>` : ''}
       ${wide ? media : ''}${footprint(id)}${!wide ? more + media : more}
       ${hitLabel ? `<div>${partLink(d, hit.n, hitLabel)}</div>` : ''}`;
   }
   function postView(d, i) {
     const { id } = d,
-      name = author(d) || '未署名';
+      name = author(d) || tr('未署名');
     const m = batch?.items.find((row) => row.id === id);
     const before = batch?.items.find((row) => row.id === rows[i - 1]?.id);
     const step = m && m.role !== before?.role ? `<h3 class="feed-step">${esc(roles[m.role])}</h3>` : '';
     const label = d.topics[0];
     const stamp = d.page?.published || d.clipping?.published || d.source?.published || d.video?.published;
     const source = d.href
-      ? `<a class="post-source" href="${esc(d.href)}" title="原始出处 · ${esc(d.href)}" rel="noreferrer noopener">${esc(type(d))} ${icon('link', 13)}</a>`
+      ? `<a class="post-source" href="${esc(d.href)}" title="${tr('原始出处')} · ${esc(d.href)}" rel="noreferrer noopener">${esc(type(d))} ${icon('link', 13)}</a>`
       : `<span class="post-source">${esc(type(d))}</span>`;
     return `${step}<article class="feed-post" data-feed-id="${id}" data-doc="${id}" tabindex="-1">
       ${avatar(d, name)}
       <div class="post-main">
         <div class="post-byline"><strong title="${esc(name)}">${esc(name)}</strong>
         ${d.handle ? `<span class="post-handle">@${esc(d.handle.replace(/^@/, ''))}</span>` : ''}
-        <span>·</span>${source}<span>·</span><time title="${esc(day(d.created, true))} 收录">${esc(localDate(stamp || d.created))}${stamp ? '' : ' 收录'}</time>
-        <button class="post-reader" data-feed="read" aria-label="专注阅读" title="专注阅读">${icon('expand', 16)}</button></div>
+        <span>·</span>${source}<span>·</span><time title="${tr('{0} 收录', esc(day(d.created, true)))}">${stamp ? esc(localDate(stamp)) : tr('{0} 收录', esc(localDate(d.created)))}</time>
+        <button class="post-reader" data-feed="read" aria-label="${tr('专注阅读')}" title="${tr('专注阅读')}">${icon('expand', 16)}</button></div>
         <h2><button data-feed="read" dir="auto">${esc(d.title)}</button></h2>
-        ${d.superseded ? '<small class="post-version">历史版本 · 以最新原文为准</small>' : ''}
-        ${m?.kind === 'local' ? partLink(d, m.part, '库内依据 · 第 ' + m.part + ' 段') : ''}
+        ${d.superseded ? `<small class="post-version">${tr('历史版本 · 以最新原文为准')}</small>` : ''}
+        ${m?.kind === 'local' ? partLink(d, m.part, `${tr('库内依据 · 第 {0} 段', m.part)}`) : ''}
         <div class="post-body">${body(d)}</div>
         <div class="post-scope">${label ? `<button data-feed="topic" title="${esc(label)}">${icon('folder', 14)}<span>${esc(leaf(label))}</span></button>` : ''}
-        ${!batch && batches.some((b) => b.items.some((v) => v.id === id)) ? `<button data-feed="batch" data-batch="${batches.find((b) => b.items.some((v) => v.id === id)).id}">${icon('layers', 13)}调研合集</button>` : ''}
-        <button class="post-side ${d.reviewState === 'pending' && !d.parked && !d.superseded ? 'post-review' : ''}" data-feed="side">${d.reviewState === 'pending' && !d.parked && !d.superseded ? '研读与待审稿' : '随文研读'} ${icon('next', 13)}</button></div>
-        <footer class="post-actions"><button class="post-discuss" data-feed="ask">${icon('spark', 17)}<span>问这篇</span></button>
+        ${!batch && batches.some((b) => b.items.some((v) => v.id === id)) ? `<button data-feed="batch" data-batch="${batches.find((b) => b.items.some((v) => v.id === id)).id}">${icon('layers', 13)}${tr('调研合集')}</button>` : ''}
+        <button class="post-side ${d.reviewState === 'pending' && !d.parked && !d.superseded ? 'post-review' : ''}" data-feed="side">${d.reviewState === 'pending' && !d.parked && !d.superseded ? tr('研读与待审稿') : tr('随文研读')} ${icon('next', 13)}</button></div>
+        <footer class="post-actions"><button class="post-discuss" data-feed="ask">${icon('spark', 17)}<span>${tr('问这篇')}</span></button>
           ${laterButton(id)}${noteButton(id)}${itemActions(d, 'source')}</footer>
       </div></article>`;
   }
@@ -464,15 +465,15 @@ export function readingFeed(main, host, saved) {
       visited = start + more.length;
       end.innerHTML =
         visited < rows.length
-          ? '<button data-feed="more" class="quiet">继续阅读</button>'
+          ? `<button data-feed="more" class="quiet">${tr('继续阅读')}</button>`
           : rows.length
-            ? `<span>已读到最后一份 · 共 ${rows.length} 份</span>`
+            ? `<span>${tr('已读到最后一份 · 共 {0} 份', rows.length)}</span>`
             : '';
       if (visited < rows.length) observer?.observe(end);
       else observer?.unobserve(end);
     } catch (err) {
       if (active() && version === revision)
-        end.innerHTML = `<button data-feed="more" class="quiet">${esc(err.message)} · 重试</button>`;
+        end.innerHTML = `<button data-feed="more" class="quiet">${esc(err.message)} · ${tr('重试')}</button>`;
     } finally {
       if (version === revision) loading = false;
     }
@@ -481,29 +482,29 @@ export function readingFeed(main, host, saved) {
     if (query)
       return empty(
         'search',
-        '没有匹配的原文',
-        '可以更换关键词或清除搜索。',
-        '<button data-do="clear" class="secondary">清除搜索</button>',
+        tr('没有匹配的原文'),
+        tr('可以更换关键词或清除搜索。'),
+        `<button data-do="clear" class="secondary">${tr('清除搜索')}</button>`,
       );
     if (tab === 'later')
       return empty(
         'clock',
-        '稍后读是空的',
-        '在原文下方点一下时钟，就能把想细读的文章留在这里。',
-        '<button class="secondary" data-feed="tab" data-tab="latest">浏览最新原文</button>',
+        tr('稍后读是空的'),
+        tr('在原文下方点一下时钟，就能把想细读的文章留在这里。'),
+        `<button class="secondary" data-feed="tab" data-tab="latest">${tr('浏览最新原文')}</button>`,
       );
     if (tab === 'research')
       return empty(
         'layers',
-        batch ? '本次没有可读原件' : batchId ? '找不到这次调研' : '还没有调研合集',
-        batch ? '仅有链接的线索保留在上方。' : '确认调研计划时开启原文收录，查证后就能在这里连读。',
-        '<button class="secondary" data-agent="research">领域调研</button>',
+        batch ? tr('本次没有可读原件') : batchId ? tr('找不到这次调研') : tr('还没有调研合集'),
+        batch ? tr('仅有链接的线索保留在上方。') : tr('确认调研计划时开启原文收录，查证后就能在这里连读。'),
+        `<button class="secondary" data-agent="research">${tr('领域调研')}</button>`,
       );
     return empty(
       'book',
-      '还没有普通原文',
-      '导入文章、文件或对话后，即可在这里连续阅读。',
-      '<button data-do="add" class="secondary">添加资料</button>',
+      tr('还没有普通原文'),
+      tr('导入文章、文件或对话后，即可在这里连续阅读。'),
+      `<button data-do="add" class="secondary">${tr('添加资料')}</button>`,
     );
   }
   async function render(place) {
@@ -531,7 +532,7 @@ export function readingFeed(main, host, saved) {
           );
       posts.innerHTML = list.length ? list.map(batchLine).join('') : emptyView();
       if (list.length)
-        side.innerHTML = `<div class="feed-companion"><div class="feed-side-title">${icon('layers', 18)}<strong>调研合集</strong></div><p>每次查证的原件按学习顺序放在一起。重复引用同一份原文，不会多存一份。</p><button class="feed-question" data-agent="research">${icon('spark', 16)} 领域调研</button></div>`;
+        side.innerHTML = `<div class="feed-companion"><div class="feed-side-title">${icon('layers', 18)}<strong>${tr('调研合集')}</strong></div><p>${tr('每次查证的原件按学习顺序放在一起。重复引用同一份原文，不会多存一份。')}</p><button class="feed-question" data-agent="research">${icon('spark', 16)} ${tr('领域调研')}</button></div>`;
       pane.scrollTop = place?.scroll || 0;
       host.changed();
       return;
@@ -561,7 +562,7 @@ export function readingFeed(main, host, saved) {
       side.classList.add('side-open');
       side.insertAdjacentHTML(
         'afterbegin',
-        `<button class="side-back" data-feed="back">${icon('prev', 16)} 返回原文</button>`,
+        `<button class="side-back" data-feed="back">${icon('prev', 16)} ${tr('返回原文')}</button>`,
       );
       expandedSide = true;
       $('.side-back', side).focus({ preventScroll: true });
@@ -673,7 +674,7 @@ export function readingFeed(main, host, saved) {
           }
         } else b.outerHTML = laterButton(id);
         updateCount();
-        toast(on ? '已加入稍后读' : '已移出稍后读');
+        toast(on ? tr('已加入稍后读') : tr('已移出稍后读'));
       } finally {
         b.disabled = false;
       }
@@ -722,9 +723,9 @@ export function readingFeed(main, host, saved) {
       if (active())
         posts.innerHTML = empty(
           'refresh',
-          '暂时无法打开阅读流',
+          tr('暂时无法打开阅读流'),
           err.message,
-          '<button data-do="sync" class="secondary">重新载入</button>',
+          `<button data-do="sync" class="secondary">${tr('重新载入')}</button>`,
         );
     }
   }

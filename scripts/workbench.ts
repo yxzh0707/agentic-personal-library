@@ -1,3 +1,4 @@
+import { tr } from '../src/locale.ts';
 // A private pipe keeps child-process privileges out of the HTTP reader.
 // Only defined tasks, index operations and existing X requests cross this pipe.
 import { encoder, type Encoder } from '../src/retrieval.ts';
@@ -17,11 +18,13 @@ if (!offline) {
     executable(process.env.LIBRARY_AGENT);
   } catch {
     offline = true;
-    console.error('本机 Agent 不可用，工作台以离线模式启动。');
+    console.error(tr('本机 Agent 不可用，工作台以离线模式启动。'));
   }
 }
 const env: NodeJS.ProcessEnv = {
   LIBRARY_HOME: vault,
+  LIBRARY_LANG: process.env.LIBRARY_LANG,
+  LIBRARY_REPLY_LANG: process.env.LIBRARY_REPLY_LANG,
   LIBRARY_NAV_PIPE: '1',
   LIBRARY_X_PIPE: offline ? '' : '1',
   LIBRARY_AGENT_PIPE: offline ? '' : '1',
@@ -82,7 +85,7 @@ function refresh() {
   refreshing.on('error', () => {});
   refreshing.on('close', (code) => {
     refreshing = undefined;
-    if (code !== 0) console.error('本地导航索引未完成。可用 ./library embed 重新检查。');
+    if (code !== 0) console.error(tr('本地导航索引未完成。可用 ./library embed 重新检查。'));
     if (rerun && app.connected) {
       rerun = false;
       refresh();

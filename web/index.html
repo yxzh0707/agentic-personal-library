@@ -7,6 +7,7 @@
     <title>Agentic Personal Library · 阅读工作台</title>
     <link rel="icon" type="image/svg+xml" href="/mark.svg" />
     <script src="/theme.js"></script>
+    <script type="module" src="/i18n.js"></script>
     <link rel="stylesheet" href="/palette.css" />
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/wiki.css" />
@@ -26,7 +27,9 @@
           data-icon="menu"
         ></button>
         <a href="#library" title="Agentic Personal Library · 个人知识库首页"
-          ><img width="35" height="35" src="/mark.svg" alt="" /><span class="library-name">Agentic <small>Personal Library</small></span></a
+          ><img width="35" height="35" src="/mark.svg" alt="" /><span class="library-name"
+            >Agentic <small>Personal Library</small></span
+          ></a
         >
       </div>
       <button id="open-search" data-action="global" aria-label="搜索资料、作者或正文">
@@ -37,6 +40,15 @@
           <span data-icon="stack"></span><span>Wiki</span>
         </button>
         <span id="mode" class="mode"><i></i>本地只读</span>
+        <button
+          type="button"
+          class="icon-button language-button"
+          data-language
+          aria-haspopup="dialog"
+          title="语言 · Language"
+          aria-label="语言 · Language"
+          data-icon="globe"
+        ></button>
         <button
           class="icon-button"
           data-action="refresh"

@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 // Only a host can mount a directory. Tool input carries individual files or
 // requests the pre-bound folder. No path from a prompt is ever opened.
 import type { DatabaseSync } from 'node:sqlite';
@@ -251,7 +252,7 @@ export async function syncProject(db: DatabaseSync, project: string, input: unkn
       ...report,
       applied: false,
       token,
-      next: '核对变化后，原样提交参数并附 token。缺失不删除历史，已撤回或放弃的内容不会恢复。',
+      next: tr('核对变化后，原样提交参数并附 token。缺失不删除历史，已撤回或放弃的内容不会恢复。'),
     };
   const stale = '文件或项目版本已变化，请重新预览同步';
   ensure(v.token === token, stale);

@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { IncomingMessage } from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -61,12 +62,12 @@ export function workbench(dir: string, db: DatabaseSync) {
         if (result.requestId !== requestId) return;
         finish();
         if (!result.id || !requests(db, requestId)[0].sources.some((s) => s.id === result.id)) {
-          reject(new Error('没有取得可核对的原帖。请检查公开范围、登录和链接，采集要求已保留。'));
+          reject(new Error(tr('没有取得可核对的原帖。请检查公开范围、登录和链接，采集要求已保留。')));
         } else resolve(result);
       }
       const timer = setTimeout(() => {
         finish();
-        reject(new Error('本次读取超时，请刷新采集任务查看进度。'));
+        reject(new Error(tr('本次读取超时，请刷新采集任务查看进度。')));
       }, 425000);
       process.on('message', receive);
       process.send!({ requestId, summarize }, (err) => {

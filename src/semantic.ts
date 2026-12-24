@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 import { readFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { clusters, digest, fold, lineage, type Entry } from './knowledge.ts';
@@ -75,9 +76,9 @@ function closest(a: Sample[], b: Sample[]) {
 export function describePlan(plan: Plan) {
   if (!plan.evidence) return '';
   return (
-    '\n  原文相似度 ' +
+    tr('\n  原文相似度 ') +
     plan.similarity +
-    ' · 仅建议归类，立场可能不同' +
+    tr(' · 仅建议归类，立场可能不同') +
     plan.evidence.map((r) => '\n  ' + r.id + '#' + r.part + '  ' + r.role + '  ' + r.quote).join('')
   );
 }

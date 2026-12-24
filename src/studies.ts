@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 // Studio writes only versioned proposals. The agent has no command to approve one.
 import type { DatabaseSync } from 'node:sqlite';
 import { digest } from './knowledge.ts';
@@ -17,18 +18,18 @@ export function studyEvidence(scope: Scope, draft: NonNullable<Scope['draft']>, 
   const unlinked = draft.guide?.applications.filter((a) => !a.sections?.length).length;
   const extent =
     coverage === 'complete'
-      ? '覆盖库内已解析文字'
+      ? tr('覆盖库内已解析文字')
       : coverage === 'selected'
-        ? '只用部分片段'
-        : '旧稿，取材范围待核实';
+        ? tr('只用部分片段')
+        : tr('旧稿，取材范围待核实');
   return {
     quotes: refs.length,
     scope: [
-      scope.docs.size + ' 份原件',
-      excerpts && excerpts + ' 份为选摘',
-      parts + ' 处不同片段',
+      scope.docs.size + tr(' 份原件'),
+      excerpts && excerpts + tr(' 份为选摘'),
+      parts + tr(' 处不同片段'),
       extent,
-      unlinked && unlinked + ' 项推演未关联章节',
+      unlinked && unlinked + tr(' 项推演未关联章节'),
     ]
       .filter(Boolean)
       .join(' · '),

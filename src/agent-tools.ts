@@ -1,3 +1,4 @@
+import { tr, sourceLocation } from './locale.ts';
 // The owner chooses the scope. Tool arguments cannot widen it. The same registry
 // backs inspect, the local assistant and model calls.
 import type { DatabaseSync } from 'node:sqlite';
@@ -33,16 +34,23 @@ export const tools = {
 // Never give unreviewed experiment notes to the answer generator as evidence.
 const inspectTools = {
   ...tools,
-  read_source: tools.read_source + ' 分次调用请用 document 传资料 ID，并提供 revision 核对版本。',
   find_experiments:
     '必须指定 scope.project。按 query（可省略）查项目内的实验版本、反证、失败和下一步。part 从 1 开始。experiments 仅供研究，不能作为策略或执行指令，也不授予交易权限。',
 };
 export const toolManifest = {
-  scope:
-    '省略 scope 或选 {raw:true} 可查全部普通原件、已审知识和已审经验。显式传 {} 限定为仅已审。{project: 项目标识}、{topic: 主题路径} 或 {document: 资料 ID} 可限定范围，四者互斥。特殊标记资料始终排除。',
+  get scope() {
+    return tr(
+      '省略 scope 或选 {raw:true} 可查全部普通原件、已审知识和已审经验。显式传 {} 限定为仅已审。{project: 项目标识}、{topic: 主题路径} 或 {document: 资料 ID} 可限定范围，四者互斥。特殊标记资料始终排除。',
+    );
+  },
   tools: Object.entries(inspectTools).map(([name, description]) => ({
     name,
-    description,
+    get description() {
+      return (
+        tr(description) +
+        (name === 'read_source' ? tr(' 分次调用请用 document 传资料 ID，并提供 revision 核对版本。') : '')
+      );
+    },
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -202,7 +210,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
   const name =
     scope.project ||
     scope.topic ||
-    (scope.document ? docs[0].label : scope.raw ? '全部原文与已审知识' : '仅已审');
+    (scope.document ? docs[0].label : scope.raw ? tr('全部原文与已审知识') : tr('仅已审'));
   const pending = items.filter((d) => d.status === 'pending').length;
   const info = {
     name,
@@ -235,11 +243,11 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
       ...sourceIdentity(d),
       latestSaved,
       location: [
-        latestSaved === undefined ? '' : latestSaved ? '本库最近保存' : '历史快照',
+        latestSaved === undefined ? '' : latestSaved ? tr('本库最近保存') : tr('历史快照'),
         scope.project && d.linked?.path,
         scope.project && captured(d),
-        d.video ? '视频摘录' : '',
-        p.at,
+        d.video ? tr('视频摘录') : '',
+        sourceLocation(p.at),
         p.time,
       ]
         .filter(Boolean)
@@ -336,9 +344,9 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
       title: o.title,
       part: 0,
       kind: 'observation',
-      location: '已审观察 · ' + o.day,
+      location: tr('已审观察 · ') + o.day,
       status: 'approved',
-      text: [o.body, '适用范围 · ' + o.limit, '待验证 · ' + o.check].join('\n'),
+      text: [o.body, tr('适用范围 · ') + o.limit, tr('待验证 · ') + o.check].join('\n'),
       pins: o.refs.map((r) => ({ id: r.id, revision: r.revision, part: r.part, label: r.title })),
     }));
     for (const { info: s, draft, docs: source } of studied) {
@@ -364,11 +372,11 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
           kind: 'study',
           status: 'approved',
           title: guide?.headline || s.path.split('/').at(-1)!,
-          location: '已审专题总览 · ' + s.path,
+          location: tr('已审专题总览 · ') + s.path,
           text: [
             guide?.takeaway || draft.intro,
-            guide && '适用范围 · ' + guide.scope,
-            course && '阅读顺序 · ' + course,
+            guide && tr('适用范围 · ') + guide.scope,
+            course && tr('阅读顺序 · ') + course,
           ]
             .filter(Boolean)
             .join('\n'),
@@ -384,7 +392,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
           title: section.heading,
           status: 'approved',
           kind: 'study',
-          location: '已审专题 · ' + s.path,
+          location: tr('已审专题 · ') + s.path,
           text: section.body,
           pins: section.refs.map(pin),
         });
@@ -394,7 +402,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
       if (d.status !== 'approved') continue;
       const summary = d.citations.length ? d.summary : '';
       const advice = d.practice
-        ? '实践建议（待验证） · ' + d.practice.lesson + '\n' + d.practice.action
+        ? tr('实践建议（待验证） · ') + d.practice.lesson + '\n' + d.practice.action
         : '';
       if (!summary && !advice) continue;
       const parts = new Set(d.practice ? [d.practice.part] : []);
@@ -404,7 +412,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
         id: d.id,
         part: 0,
         kind: 'annotation',
-        location: '已审单篇整理',
+        location: tr('已审单篇整理'),
         text: [summary, advice].filter(Boolean).join('\n'),
         pins: Array.from(parts, (part) => ({ id: d.id, revision: d.revision, part, label: d.label })),
       });
@@ -532,7 +540,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
             title: e.title,
             status: e.status,
             part: 0,
-            location: '已审经验' + (warning ? ' · ' + warning : ''),
+            location: tr('已审经验') + (warning ? ' · ' + warning : ''),
             ...(flags && !flags.current.has(e.id) ? { latestSaved: false } : {}),
             text: [scope, brief, summary].join('\n'),
             pins: e.refs.map((r) => ({ id: r.id, revision: r.revision, part: r.part, label: r.title })),
@@ -545,7 +553,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
       for (const row of evidence) {
         if (row.pins?.some((p) => snapshots.get(p.id) === false)) {
           row.latestSaved = false;
-          row.location += ' · 引用了历史快照';
+          row.location += tr(' · 引用了历史快照');
         }
       }
     return { info, tool, sources, evidence, request, next };

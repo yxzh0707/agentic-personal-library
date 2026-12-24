@@ -1,3 +1,4 @@
+import { tr, sourceLocation } from './locale.ts';
 // Wiki pages are a read-only projection. A short introduction can guide navigation but never replaces a source.
 import { localData } from './local.ts';
 import type { DatabaseSync } from 'node:sqlite';
@@ -224,7 +225,7 @@ export function compile(db: DatabaseSync, sheet: Sheet | undefined, path: string
         id,
         part,
         role: String(row.role),
-        location: String(row.location),
+        location: sourceLocation(String(row.location)),
         ...(row.time ? { time: String(row.time) } : {}),
         text: String(row.text),
       });
@@ -476,8 +477,8 @@ export function reviewTopic(
       kind: 'application',
       workbench: target + '&use=' + encodeURIComponent(use),
       notice: application.sections?.length
-        ? '由资料推导的应用设想，不能据此认定已经验证或本人实践'
-        : '这项推演未关联章节，仅供练习，尚无可定位的推演依据。',
+        ? tr('由资料推导的应用设想，不能据此认定已经验证或本人实践')
+        : tr('这项推演未关联章节，仅供练习，尚无可定位的推演依据。'),
       takeaway: draft.guide.takeaway,
       evidence: application.sections?.map((n) => ({ part: n, heading: draft.sections[n - 1].heading })),
       application,

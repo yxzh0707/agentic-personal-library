@@ -1,3 +1,4 @@
+import { tr, language, sourceLocation, sourceWarning } from './locale.ts';
 import type { preview } from './storage.ts';
 import type { topicTree } from './knowledge.ts';
 import { clean } from './review.ts';
@@ -42,17 +43,17 @@ export function inboxHtml(items: ReturnType<typeof preview>[], topics: ReturnTyp
     .map((i) => {
       const d = i.content;
       const origin = i.url
-        ? '<details><summary>查看来源网址</summary><p>' + esc(i.url) + '</p></details>'
+        ? tr('<details><summary>查看来源网址</summary><p>') + esc(i.url) + '</p></details>'
         : '';
       const refs = i.citations
         .map(
           (c) =>
             '<li><small>' +
-            esc(c.kind) +
+            esc(tr(c.kind)) +
             ' · ' +
-            esc(c.role === 'author' ? '作者' : c.role) +
+            esc(c.role === 'author' ? tr('作者') : c.role) +
             ' · ' +
-            esc(c.location) +
+            esc(sourceLocation(c.location)) +
             (i.video && c.time ? ' · ' + esc(c.time) : '') +
             ' · #' +
             c.part +
@@ -63,13 +64,13 @@ export function inboxHtml(items: ReturnType<typeof preview>[], topics: ReturnTyp
         .join('');
       const author = i.clipping
         ? esc(i.clipping.author) +
-          ' · 网页选摘 · ' +
-          (i.clipping.published ? esc(i.clipping.published) + ' 发布' : '发布日期未注明') +
+          tr(' · 网页选摘 · ') +
+          (i.clipping.published ? esc(i.clipping.published) + tr(' 发布') : tr('发布日期未注明')) +
           ' · ' +
           esc(i.clipping.accessed) +
-          ' 查阅'
+          tr(' 查阅')
         : i.video
-          ? esc(i.video.creator) + ' · ' + esc(i.video.published) + ' · 视频摘录'
+          ? esc(i.video.creator) + ' · ' + esc(i.video.published) + tr(' · 视频摘录')
           : i.source
             ? '@' + esc(i.source.handle) + '  ·  ' + esc(i.source.published.slice(0, 10))
             : esc(i.kind);
@@ -82,9 +83,9 @@ export function inboxHtml(items: ReturnType<typeof preview>[], topics: ReturnTyp
         author +
         ' · ' +
         i.parts +
-        (i.reviewState === 'raw' ? ' 段 · 原文已入库 · 第 ' : ' 段 · 整理待审 · 第 ') +
+        (i.reviewState === 'raw' ? tr(' 段 · 原文已入库 · 第 ') : tr(' 段 · 整理待审 · 第 ')) +
         i.revision +
-        ' 版</div>' +
+        tr(' 版</div>') +
         '<h2>' +
         esc(d.brief) +
         '</h2><small>' +
@@ -95,58 +96,60 @@ export function inboxHtml(items: ReturnType<typeof preview>[], topics: ReturnTyp
         d.topics.map((t) => '<span>' + esc(t) + '</span>').join('') +
         '</aside>' +
         '<p>' +
-        esc(d.summary || '当前仅为自动摘录，尚未生成摘要。') +
+        esc(d.summary || tr('当前仅为自动摘录，尚未生成摘要。')) +
         '</p>' +
         (d.practice
-          ? '<div class="practice"><b>我们能学到什么 · 第 ' +
+          ? tr('<div class="practice"><b>我们能学到什么 · 第 ') +
             d.practice.part +
-            ' 段</b><p>' +
+            tr(' 段</b><p>') +
             esc(d.practice.lesson) +
-            '</p><b>我们可以做什么 · AI 建议</b><p>' +
+            tr('</p><b>我们可以做什么 · AI 建议</b><p>') +
             esc(d.practice.action) +
             '</p></div>'
           : '') +
-        '<details><summary>核对 ' +
+        tr('<details><summary>核对 ') +
         i.citations.length +
-        ' 条引文与来源</summary><ul>' +
+        tr(' 条引文与来源</summary><ul>') +
         refs +
         '</ul>' +
-        '<small>标签　' +
-        esc(d.tags.join('、')) +
+        tr('<small>标签　') +
+        esc(d.tags.join(tr('、'))) +
         '</small>' +
         (i.source
-          ? '<small>下载来源　' +
+          ? tr('<small>下载来源　') +
             esc(i.source.provider) +
-            ' · 原始文本区块 ' +
+            tr(' · 原始文本区块 ') +
             i.source.textBlocks +
-            ' 个</small>'
+            tr(' 个</small>')
           : '') +
-        (i.note ? '<small>随附说明　' + esc(i.note) + '</small>' : '') +
-        i.warnings.map((s) => '<small>' + esc(s) + '</small>').join('') +
-        '<small>本机审阅　<code>./library review ' +
+        (i.note ? tr('<small>随附说明　') + esc(i.note) + '</small>' : '') +
+        i.warnings.map((s) => '<small>' + esc(sourceWarning(s)) + '</small>').join('') +
+        tr('<small>本机审阅　<code>./library review ') +
         i.id +
         '</code></small></details></article>'
       );
     })
     .join('\n');
   return (
-    '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<!doctype html><html lang="' +
+    language() +
+    '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">" +
-    '<title>原文与整理稿 · Agentic Personal Library</title><style>' +
+    tr('<title>原文与整理稿 · Agentic Personal Library</title><style>') +
     css +
     '</style></head><body><header><small>Agentic Personal Library　/　' +
-    esc(new Date().toLocaleString('zh-CN', { hour12: false })) +
-    ' 生成的快照</small><h1>原文已入库 · ' +
+    esc(new Date().toLocaleString(language(), { hour12: false })) +
+    tr(' 生成的快照</small><h1>原文已入库 · ') +
     items.length +
-    ' 份</h1>' +
-    '<p>其中 ' +
+    tr(' 份</h1>') +
+    tr('<p>其中 ') +
     items.filter((i) => i.reviewState === 'pending').length +
-    ' 份整理稿待审。本人可直接研读原件。认同与个人原则需另行确认。</p>' +
-    (nav ? '<nav aria-label="拟议交叉主题">' + nav + '</nav>' : '') +
+    tr(' 份整理稿待审。本人可直接研读原件。认同与个人原则需另行确认。</p>') +
+    (nav ? tr('<nav aria-label="拟议交叉主题">') + nav + '</nav>' : '') +
     '</header><main>' +
     cards +
     '</main>' +
-    '<footer><p>在项目目录运行 <code>./library review</code> 查看单篇整理稿。原件无需逐篇审批。</p>' +
-    '<p>此页仅供阅读，最新记录以 <code>./library inbox</code> 为准。</p></footer></body></html>'
+    tr('<footer><p>在项目目录运行 <code>./library review</code> 查看单篇整理稿。原件无需逐篇审批。</p>') +
+    tr('<p>此页仅供阅读，最新记录以 <code>./library inbox</code> 为准。</p></footer></body></html>')
   );
 }

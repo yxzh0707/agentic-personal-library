@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 import {
   guardReading,
   readingKey,
@@ -621,8 +622,8 @@ export function archiveReading(db: DatabaseSync, input: Pick<Input, 'name' | 'by
       id,
       title: prior?.title ?? title,
       status: 'personal',
-      tag: readingLabel,
-      policy: readingPolicy,
+      tag: tr(readingLabel),
+      policy: tr(readingPolicy),
       duplicate: !!prior,
     };
   });

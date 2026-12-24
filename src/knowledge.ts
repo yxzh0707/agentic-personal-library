@@ -80,21 +80,31 @@ export type Draft = {
   claims: Citation[];
   practice?: { lesson: string; action: string; part: number } | null;
 };
-export const kinds = [
-  '提问',
-  '观点',
-  '假设',
-  '理论',
-  '计划',
-  '决策',
-  '行动',
-  '状态',
-  '结果',
-  '修正',
-  '偏好',
-  '建议',
-  '参考',
-] as const;
+// Canonical storage remains compatible with existing drafts and citations.
+// Accept English spellings at intake and when filtering from the CLI.
+const aliases: Record<string, string> = {
+  question: '提问',
+  opinion: '观点',
+  hypothesis: '假设',
+  theory: '理论',
+  plan: '计划',
+  decision: '决策',
+  action: '行动',
+  status: '状态',
+  result: '结果',
+  correction: '修正',
+  preference: '偏好',
+  suggestion: '建议',
+  reference: '参考',
+};
+export const kinds = Object.values(aliases);
+export const englishKinds = Object.keys(aliases);
+export function claimKind(kind: unknown) {
+  if (typeof kind !== 'string') return;
+  if (kinds.includes(kind)) return kind;
+  const key = kind.toLowerCase();
+  return Object.hasOwn(aliases, key) ? aliases[key] : undefined;
+}
 
 function labels(values: unknown, topic: boolean) {
   ensure(Array.isArray(values) && values.length <= 20, '主题和标签都需要数组，最多 20 项');
@@ -152,13 +162,14 @@ export function checkDraft(value: unknown, parts: Part[]): Draft {
     tags: labels(input.tags, false),
     topics: labels(input.topics, true),
     claims: claims.map((c) => {
+      const kind = claimKind(c?.kind);
       ensure(
         c &&
           typeof c === 'object' &&
           Object.keys(c).every((k) => ['part', 'quote', 'kind'].includes(k)) &&
           Number.isSafeInteger(c.part) &&
           c.part > 0 &&
-          kinds.includes(c.kind),
+          kind,
         '摘录只接受 part、quote、kind，请核对分类',
       );
       const p = parts[c.part - 1];
@@ -167,7 +178,7 @@ export function checkDraft(value: unknown, parts: Part[]): Draft {
       const key = JSON.stringify([p.n, quote]);
       ensure(!unique.has(key), '请去除重复的原文引文');
       unique.add(key);
-      return { part: p.n, quote, kind: c.kind };
+      return { part: p.n, quote, kind };
     }),
   };
   return result;

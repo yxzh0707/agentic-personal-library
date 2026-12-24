@@ -40,6 +40,7 @@
 !/src/connection.ts
 !/src/desk.ts
 !/src/download.ts
+!/src/en.ts
 !/src/evidence.ts
 !/src/experience.ts
 !/src/experiment-format.ts
@@ -51,6 +52,7 @@
 !/src/knowledge.ts
 !/src/launch-workbench.ts
 !/src/local.ts
+!/src/locale.ts
 !/src/mcp.ts
 !/src/navigation.ts
 !/src/online.ts
@@ -84,6 +86,8 @@
 !/test/diagrams.test.ts
 !/test/feed.test.ts
 !/test/framework.test.ts
+!/test/language.browser.ts
+!/test/language.test.ts
 !/test/research.test.ts
 !/test/text-fixtures.ts
 !/tsconfig.json
@@ -100,12 +104,14 @@
 !/web/diagram-frame.js
 !/web/diagram.css
 !/web/diagrams.js
+!/web/en.js
 !/web/experiments.css
 !/web/experiments.js
 !/web/feed.css
 !/web/feed.js
 !/web/graph.js
 !/web/guide.js
+!/web/i18n.js
 !/web/icons.js
 !/web/index.html
 !/web/intake.js

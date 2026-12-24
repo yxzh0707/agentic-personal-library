@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 // Owner workbench only. A preview never writes. Confirmation can consume only one
 // short-lived, server-bound decision and rechecks the pinned state in the transaction.
 import type { DatabaseSync } from 'node:sqlite';
@@ -44,7 +45,8 @@ export function reviewHistory(db: DatabaseSync) {
     .all();
   const lessons = [...parkedLessons(db), ...experiences(db, true)];
   for (const row of log)
-    if (row.type === 'experience') row.title = lessons.find((l) => l.id === row.id)?.title ?? '实践经验';
+    if (row.type === 'experience')
+      row.title = lessons.find((l) => l.id === row.id)?.title ?? tr('实践经验');
   return { parked: [...parked, ...lessons.filter((l) => 'type' in l)], log };
 }
 type Commit = (writer: DatabaseSync, feedback?: string) => unknown;
@@ -63,7 +65,11 @@ function impact(db: DatabaseSync, raw: unknown) {
       id,
     );
     return lessons || labs
-      ? `直接引用此原件的可见经验有 ${lessons} 条，历史实验有 ${labs} 条。恢复后会产生新版本，旧引用需要重新核对。`
+      ? tr(
+          '直接引用此原件的可见经验有 {0} 条，历史实验有 {1} 条。恢复后会产生新版本，旧引用需要重新核对。',
+          lessons,
+          labs,
+        )
       : '';
   }
   if (type === 'experiment') {
@@ -81,7 +87,7 @@ function impact(db: DatabaseSync, raw: unknown) {
       project,
       id,
     );
-    return `有 ${refs} 条历史实验使用本版作为上游或对照，${policies} 个策略版本直接引用了它。`;
+    return tr('有 {0} 条历史实验使用本版作为上游或对照，{1} 个策略版本直接引用了它。', refs, policies);
   }
   return '';
 }
@@ -104,7 +110,9 @@ function plan(db: DatabaseSync, dir: string, input: unknown) {
           row.result,
           row.limitations,
           ...row.warnings,
-          '本次仅审阅这条研究判断，不影响原件、正式知识或经验。不能作为策略或执行指令，不授予交易权限。',
+          tr(
+            '本次仅审阅这条研究判断，不影响原件、正式知识或经验。不能作为策略或执行指令，不授予交易权限。',
+          ),
         ]
           .filter(Boolean)
           .join('\n'),
@@ -167,7 +175,7 @@ function plan(db: DatabaseSync, dir: string, input: unknown) {
     observationTransition(o.status, action);
     return prepare(o.title, (w, f) => reviewObservation(w, id, o.revision, action, f), {
       brief: o.body,
-      summary: '适用范围 · ' + o.limit + '\n待验证 · ' + o.check,
+      summary: tr('适用范围 · ') + o.limit + tr('\n待验证 · ') + o.check,
       topics: o.topics,
       quotes: o.refs.length,
     });
@@ -237,15 +245,21 @@ function plan(db: DatabaseSync, dir: string, input: unknown) {
           summary: [
             summary,
             practice &&
-              '实践建议 · ' + practice.lesson + '\n' + practice.action + '（第 ' + practice.part + ' 段）',
+              tr('实践建议 · ') +
+                practice.lesson +
+                '\n' +
+                practice.action +
+                tr('（第 ') +
+                practice.part +
+                tr(' 段）'),
           ]
             .filter(Boolean)
             .join('\n\n'),
           scope:
             summary && !claims.length
-              ? '缺少逐字引文。原文已可检索，摘要只供阅读，不进入助手的已审判断。'
+              ? tr('缺少逐字引文。原文已可检索，摘要只供阅读，不进入助手的已审判断。')
               : practice
-                ? '实践建议有原文依据，仍需实际结果才能沉淀为经验。'
+                ? tr('实践建议有原文依据，仍需实际结果才能沉淀为经验。')
                 : undefined,
         }
       : undefined,

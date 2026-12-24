@@ -1,3 +1,4 @@
+import { tr, sourceLocation, sourceWarning } from './locale.ts';
 import { createInterface } from 'node:readline/promises';
 import type { DatabaseSync } from 'node:sqlite';
 import { readingRow } from './personal.ts';
@@ -26,14 +27,14 @@ export async function reviewStudy(db: DatabaseSync, dir: string, path: string, p
   ensure(first.draft, '专题尚无有效草稿，请先整理或更新专题');
   print(
     [
-      '专题  ' + path,
+      tr('专题  ') + path,
       first.draft.intro,
       first.draft.guide?.takeaway,
       first.info.status === 'approved'
-        ? '本次仅查看或撤回已审综合。'
-        : '本次共有 ' +
+        ? tr('本次仅查看或撤回已审综合。')
+        : tr('本次共有 ') +
           first.info.pending +
-          ' 份原文的整理稿尚未确认。这里只审核专题综合，不会批准单篇整理。',
+          tr(' 份原文的整理稿尚未确认。这里只审核专题综合，不会批准单篇整理。'),
     ]
       .filter(Boolean)
       .join('\n'),
@@ -49,8 +50,8 @@ export async function reviewStudy(db: DatabaseSync, dir: string, path: string, p
   const g = draft.guide;
   print(
     [
-      '\n综合 v' + info.revision + ' · ' + path,
-      info.coverage === 'selected' ? '仅使用部分原文片段，请复核覆盖范围。' : '',
+      tr('\n综合 v') + info.revision + ' · ' + path,
+      info.coverage === 'selected' ? tr('仅使用部分原文片段，请复核覆盖范围。') : '',
       g?.headline,
       draft.intro,
       g?.takeaway,
@@ -74,13 +75,13 @@ export async function reviewStudy(db: DatabaseSync, dir: string, path: string, p
       ]) ?? []),
       ...(g?.reading?.map((r) => r.label + ' ' + r.url) ?? []),
       ...draft.sections.flatMap((s, i) => [
-        '\n第 ' + (i + 1) + ' 节 ' + s.heading,
+        tr('\n第 ') + (i + 1) + tr(' 节 ') + s.heading,
         s.body,
         ...s.refs.map(
           (r) => docs.get(r.id)!.label + ' · ' + r.location + ' ' + (r.time || '') + '  ' + r.text,
         ),
       ]),
-      '\n审阅通过的综合仅供导航。它不成为新证据、个人偏好或执行授权。',
+      tr('\n审阅通过的综合仅供导航。它不成为新证据、个人偏好或执行授权。'),
     ]
       .filter(Boolean)
       .join('\n'),
@@ -89,7 +90,9 @@ export async function reviewStudy(db: DatabaseSync, dir: string, path: string, p
   try {
     const approved = info.status === 'approved';
     const answer = (
-      await rl.question((approved ? '[x] 撤回已审综合' : '[a] 确认这版综合') + '  回车保留原状\n> ')
+      await rl.question(
+        (approved ? tr('[x] 撤回已审综合') : tr('[a] 确认这版综合')) + tr('  回车保留原状\n> '),
+      )
     )
       .trim()
       .toLowerCase();
@@ -116,34 +119,36 @@ export function card(p: ReturnType<typeof preview>) {
       '. [' +
       e.role +
       ' · ' +
-      e.kind +
+      tr(e.kind) +
       ' · ' +
-      e.location +
+      sourceLocation(e.location) +
       (e.time ? ' · ' + e.time : '') +
       '] ' +
       e.quote,
   );
   const state = {
-    pending: p.reviewState === 'raw' ? '原文已入库' : '整理待审',
-    approved: '已收录',
-    source: '只收原文',
-    withdrawn: '已撤回',
-    rejected: '已搁置',
+    pending: p.reviewState === 'raw' ? tr('原文已入库') : tr('整理待审'),
+    approved: tr('已收录'),
+    source: tr('只收原文'),
+    withdrawn: tr('已撤回'),
+    rejected: tr('已搁置'),
   }[p.status];
   return [
-    '《' + p.title + '》  ' + state + '  v' + p.revision,
-    p.id + '  ·  ' + p.kind + '  ·  ' + p.parts + ' 段  ·  ' + p.filename,
+    tr('《{0}》', p.title) + '  ' + state + '  v' + p.revision,
+    p.id + '  ·  ' + p.kind + '  ·  ' + tr('{0} 段  ·  ', p.parts) + p.filename,
     p.url,
     p.clipping
-      ? '网页选摘  ' +
+      ? tr('网页选摘  ') +
         p.clipping.author +
         ' · ' +
-        (p.clipping.published ? p.clipping.published + ' 发布' : '发布日期未注明') +
+        (p.clipping.published ? p.clipping.published + tr(' 发布') : tr('发布日期未注明')) +
         ' · ' +
         p.clipping.accessed +
-        ' 查阅'
+        tr(' 查阅')
       : '',
-    p.video ? 'B 站视频摘录  ' + p.video.creator + ' · ' + p.video.published + ' · ' + p.video.bvid : '',
+    p.video
+      ? tr('B 站视频摘录  ') + p.video.creator + ' · ' + p.video.published + ' · ' + p.video.bvid
+      : '',
     p.source
       ? '@' +
         p.source.handle +
@@ -151,39 +156,40 @@ export function card(p: ReturnType<typeof preview>) {
         p.source.published.slice(0, 10) +
         '  ·  ' +
         p.source.textBlocks +
-        ' 个文本区块  ·  ' +
+        tr(' 个文本区块  ·  ') +
         p.source.provider
       : '',
-    p.assets?.length ? '附件  ' + p.assets.map((f) => f.number + '. ' + f.name).join('，') : '',
-    p.note ? '随附说明  ' + p.note : '',
-    ...p.warnings.map((x: string) => '注意  ' + x),
+    p.assets?.length ? tr('附件  ') + p.assets.map((f) => f.number + '. ' + f.name).join(tr('，')) : '',
+    p.note ? tr('随附说明  ') + p.note : '',
+    ...p.warnings.map((x: string) => tr('注意  ') + sourceWarning(x)),
     ...(c.brief
       ? [
-          '\n简报\n' + c.brief,
-          '\n摘要\n' + (c.summary || '尚未由 Agent 提炼。当前简报为自动摘录。'),
-          '\n详解\n' + (refs.length ? refs.join('\n') : '尚无逐字摘录。可用 read 查看原文。'),
-          '\n主题  ' + ((p.status === 'approved' ? p.filed : c.topics).join('，') || '暂不归类'),
-          '标签  ' + (c.tags.join('，') || '无'),
+          tr('\n简报\n') + c.brief,
+          tr('\n摘要\n') + (c.summary || tr('尚未由 Agent 提炼。当前简报为自动摘录。')),
+          tr('\n详解\n') + (refs.length ? refs.join('\n') : tr('尚无逐字摘录。可用 read 查看原文。')),
+          tr('\n主题  ') +
+            ((p.status === 'approved' ? p.filed : c.topics).join(tr('，')) || tr('暂不归类')),
+          tr('标签  ') + (c.tags.join(tr('，')) || tr('无')),
           c.practice
-            ? '\n我们能学到什么 · 第 ' +
+            ? tr('\n我们能学到什么 · 第 ') +
               c.practice.part +
-              ' 段\n' +
+              tr(' 段\n') +
               c.practice.lesson +
-              '\n我们可以做什么 · AI 建议\n' +
+              tr('\n我们可以做什么 · AI 建议\n') +
               c.practice.action
             : '',
           ...p.stances.map(
             (r) =>
-              '摘录 ' +
+              tr('摘录 ') +
               r.claim +
               ' · ' +
               r.scope +
               ' · ' +
-              { principle: '当前原则', agree: '已认同', retired: '已撤销' }[String(r.status)],
+              { principle: tr('当前原则'), agree: tr('已认同'), retired: tr('已撤销') }[String(r.status)],
           ),
         ]
-      : ['此版本未发布摘要、摘录与主题。']),
-    '\n提案版本  ' + p.token,
+      : [tr('此版本未发布摘要、摘录与主题。')]),
+    tr('\n提案版本  ') + p.token,
   ]
     .filter(Boolean)
     .join('\n');
@@ -197,17 +203,19 @@ export async function review(db: DatabaseSync, args: string[], scope?: string) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
     const ask = async (options: string) =>
-      (await rl.question('\n' + options + '  回车保留原状\n> ')).trim().toLowerCase();
+      (await rl.question('\n' + options + tr('  回车保留原状\n> '))).trim().toLowerCase();
     let [id, key, value] = args;
     if (id === 'promote') {
       ensure(args.length === 2, '请指定一篇特殊标记原文');
       const row = readingRow(db, key);
       ensure(row, '未找到指定的个人阅读文章');
-      print(row.title + '\n' + row.id + ' · 特殊标记');
+      print(row.title + '\n' + row.id + tr(' · 特殊标记'));
       if (
         (await ask(
-          '升格将解除仅本人阅读限制，允许整理并送审。原文可由助手检索和总结，采纳整理稿仍需另行审核。确认请输入 升格',
-        )) === '升格'
+          tr(
+            '升格将解除仅本人阅读限制，允许整理并送审。原文可由助手检索和总结，采纳整理稿仍需另行审核。确认请输入 升格',
+          ),
+        )) === tr('升格')
       )
         return promoteReading(db, row.id, row.fingerprint);
       return;
@@ -218,18 +226,18 @@ export async function review(db: DatabaseSync, args: string[], scope?: string) {
       print(
         [
           e.title,
-          e.id + ' · ' + e.topics.join('、'),
-          '适用条件  ' + e.when,
-          '行动建议  ' + e.action,
-          '观察结果  ' + e.result,
-          '不适用或未知  ' + e.exception,
+          e.id + ' · ' + e.topics.join(tr('、')),
+          tr('适用条件  ') + e.when,
+          tr('行动建议  ') + e.action,
+          tr('观察结果  ') + e.result,
+          tr('不适用或未知  ') + e.exception,
           ...e.refs.map(
             (r) =>
               '[' +
               r.id +
               '#' +
               r.part +
-              ' · 提案 v' +
+              tr(' · 提案 v') +
               r.revision +
               ' · ' +
               r.role +
@@ -240,7 +248,7 @@ export async function review(db: DatabaseSync, args: string[], scope?: string) {
           ),
         ].join('\n'),
       );
-      const a = await ask(e.status === 'pending' ? '[a] 收录经验  [x] 搁置' : '[x] 撤回经验');
+      const a = await ask(e.status === 'pending' ? tr('[a] 收录经验  [x] 搁置') : tr('[x] 撤回经验'));
       if (a === 'x') return decideExperience(db, key, e.status === 'pending' ? 'rejected' : 'withdrawn');
       if (a === 'a' && e.status === 'pending') return decideExperience(db, key, 'approved');
       return;
@@ -249,7 +257,7 @@ export async function review(db: DatabaseSync, args: string[], scope?: string) {
       const plan = groupPlans(db, entries(db)).find((c) => c.token === key);
       ensure(plan, '找不到该分组提案，请刷新 clusters');
       print(
-        '新增归属  ' +
+        tr('新增归属  ') +
           plan.path +
           '\n' +
           plan.members
@@ -257,34 +265,35 @@ export async function review(db: DatabaseSync, args: string[], scope?: string) {
             .join('\n') +
           describePlan(plan),
       );
-      if ((await ask('[a] 确认添加主题关联')) === 'a') return applyCluster(db, plan.token);
+      if ((await ask(tr('[a] 确认添加主题关联'))) === 'a') return applyCluster(db, plan.token);
       return;
     }
     if (id === 'stance' || id === 'withdraw' || id === 'reopen') {
       const item = preview(db, key);
       print(card(item));
       if (id === 'reopen') {
-        if ((await ask('[a] 将已搁置或已撤回资料重新送审')) === 'a') return reopen(db, item.id, item.token);
+        if ((await ask(tr('[a] 将已搁置或已撤回资料重新送审'))) === 'a')
+          return reopen(db, item.id, item.token);
         return;
       }
       if (id === 'withdraw') {
-        if ((await ask('[x] 退出检索和当前原则，保留历史')) === 'x')
+        if ((await ask(tr('[x] 退出检索和当前原则，保留历史'))) === 'x')
           return withdraw(db, item.id, item.token);
         return;
       }
       const c = item.citations[Number(value) - 1];
       ensure(c && scope && scope.trim(), '需要有效摘录编号和 --scope 适用范围');
       print(
-        '原文片段  ' +
+        tr('原文片段  ') +
           viewParts(db, key, c.part, 1)[0].text +
-          '\n适用范围  ' +
+          tr('\n适用范围  ') +
           scope +
-          '\n本人要标记的原话  [' +
+          tr('\n本人要标记的原话  [') +
           c.role +
           '] ' +
           c.quote,
       );
-      const a = await ask('[y] 认同   [p] 升格为该范围内的原则   [r] 撤销标记');
+      const a = await ask(tr('[y] 认同   [p] 升格为该范围内的原则   [r] 撤销标记'));
       if (['y', 'p', 'r'].includes(a))
         return stance(
           db,
@@ -299,25 +308,25 @@ export async function review(db: DatabaseSync, args: string[], scope?: string) {
     if (!id) {
       const queue = pendingItems(db).filter((d) => d.reviewState === 'pending');
       if (!queue.length) {
-        print('没有待审的单篇整理。原文已直接入库。');
+        print(tr('没有待审的单篇整理。原文已直接入库。'));
         return;
       }
       print(queue.map((x, i) => i + 1 + '. ' + x.title).join('\n'));
-      const pos = await ask('输入要查看的编号');
+      const pos = await ask(tr('输入要查看的编号'));
       if (!pos) return;
       id = String(queue[Number(pos) - 1]?.id ?? '');
     }
     const item = preview(db, id);
     ensure(item.status === 'pending', '该资料不在待审区');
     print(card(item));
-    print('\n原文已可检索和总结。此处决定是否采纳整理。认同和升格需另行确认。');
+    print(tr('\n原文已可检索和总结。此处决定是否采纳整理。认同和升格需另行确认。'));
     for (;;) {
       const choice = await ask(
         (item.parked
-          ? '[r] 恢复整理'
+          ? tr('[r] 恢复整理')
           : item.reviewState === 'raw'
-            ? '[a] 发布原文和归类'
-            : '[a] 批准整理  [p] 搁置整理') + '  [s] 仅核对原文  [v] 查看全部片段  [x] 移出资料',
+            ? tr('[a] 发布原文和归类')
+            : tr('[a] 批准整理  [p] 搁置整理')) + tr('  [s] 仅核对原文  [v] 查看全部片段  [x] 移出资料'),
       );
       if (choice === 'p' || choice === 'r') return parkDraft(db, id, item.token, choice === 'p');
       if (choice === 'v') {
@@ -330,7 +339,7 @@ export async function review(db: DatabaseSync, args: string[], scope?: string) {
               ' · ' +
               p.role +
               ' · ' +
-              p.location +
+              sourceLocation(String(p.location)) +
               (p.time ? ' · ' + p.time : '') +
               '] ' +
               p.text,

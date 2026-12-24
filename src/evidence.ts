@@ -113,7 +113,10 @@ export function studyOverview(query: string, path: string, selected?: string, he
     (label) => label.length >= 2 && mentions(q, key(label)),
   );
   return (
-    (named && /入门|是什么|什么是|做什么|怎么学/u.test(q)) ||
+    (named &&
+      /入门|是什么|什么是|做什么|怎么学|\b(?:what (?:is|are|does)|introduction to|how (?:can|do) I (?:learn|start))\b/iu.test(
+        query,
+      )) ||
     ((named || selected === path) && overviewRequested(q))
   );
 }
@@ -183,7 +186,9 @@ export function passages(
   const focused =
     targets.length > 0 &&
     targets.length <= cap &&
-    !/其他|别的|相似|类似|另一|另一个|独立来源|反例|other sources/i.test(q);
+    !/其他|别的|相似|类似|另一|另一个|独立来源|反例|\b(?:other|similar|independent|another) sources?\b|counterexamples?/i.test(
+      q,
+    );
   const pool = focused ? targets : docs;
   const byId = new Map(pool.map((d) => [d.id, d]));
   // A scoped learning path can navigate by chapter without sending the
@@ -210,7 +215,10 @@ export function passages(
   }
   // A selection is an address, never evidence by itself. Re-read only
   // from the explicitly scoped original and include its neighbours.
-  const selected = single && docs.length === 1 && /〔原文第 (\d{1,7}) 段〕/.exec(query);
+  const selected =
+    single &&
+    docs.length === 1 &&
+    (/〔原文第 (\d{1,7}) 段〕/u.exec(query) ?? /\[Passage (\d{1,7})\]/iu.exec(query));
   if (selected) {
     const d = docs[0],
       part = Number(selected[1]);
@@ -251,7 +259,13 @@ export function passages(
 // the cited author, named work or exact metric is the one in the sentence.
 // An absent anchor is not proof of error. Semantic review remains human.
 export function attributionConflict(text: string, refs: number[], evidence: Evidence[]) {
-  if (!evidence.length || (!refs.length && /无法|不确定|无依据|缺少|待核对|未知|没有|不能确认/.test(text)))
+  if (
+    !evidence.length ||
+    (!refs.length &&
+      /无法|不确定|无依据|缺少|待核对|未知|没有|不能确认|\b(?:cannot (?:confirm|verify)|unknown|unclear|no (?:direct )?evidence|insufficient evidence|not enough evidence)\b/i.test(
+        text,
+      ))
+  )
     return false;
   const sentence = key(text);
   const cited = refs.map((n) => evidence[n - 1]);

@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 // A deterministic handoff over one complete project. Nothing here executes
 // recorded prose, grants approval or advances a workflow in the source system.
 import { createHash } from 'node:crypto';
@@ -51,7 +52,7 @@ export function experimentFrontier(project: string, records: readonly unknown[])
   const active = (r: Snapshot) => !['withdrawn', 'invalid'].includes(r.review);
   const refs = (r: Snapshot) => unique((r.evidence ?? []).map((v) => v.sha));
   for (const r of rows) {
-    if (r.baseline) ensure(byId.has(r.baseline), '缺少同项目对照');
+    if (r.baseline) ensure(byId.has(r.baseline), tr('缺少同项目对照'));
     for (const p of r.parents ?? []) add(children, p, r.id);
     if (r.supersedes) add(replacements, r.supersedes, r.id);
     for (const p of r.contradicts ?? []) add(challenges, p, r.id);
@@ -161,7 +162,8 @@ export function experimentFrontier(project: string, records: readonly unknown[])
         supersededBy,
       }),
     ),
-    policy:
+    policy: tr(
       '用于研究交接。按编号回查完整指标与依据，回领域系统核对是否已运行。新指纹只能说明文件不同，同一观测的不同导出仍要去重。下一步文字不授权执行。所有实验仅供研究，即使已复核也不授予策略调用权。',
+    ),
   };
 }

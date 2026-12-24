@@ -1,3 +1,4 @@
+import { tr } from './i18n.js';
 import { diagramText } from './diagrams.js';
 import { icon, esc } from './icons.js';
 import { author, roleLabel, day, thumbnail, topicPreview } from './reader.js';
@@ -108,20 +109,20 @@ function renderReferences(items, refs) {
   const sourceRows = items
     .map((d) => {
       const refsForDoc = refs.filter((q) => q.id === d.id);
-      const status = d.status === 'pending' ? '原文可查' : '已核对';
+      const status = d.status === 'pending' ? tr('原文可查') : tr('已核对');
       return `<div class="wiki-source">
       <a class="relative" data-source href="${original(d.path, d)}" title="${esc(d.title)}">${thumbnail(d)}<span>
-      <strong>${esc(d.label)}</strong><small>${esc(author(d))} · ${day(d.published) || '日期未注明'} · ${status}</small></span>${icon('jump', 15)}</a>
+      <strong>${esc(d.label)}</strong><small>${esc(author(d))} · ${day(d.published) || tr('日期未注明')} · ${status}</small></span>${icon('jump', 15)}</a>
       ${
         refsForDoc.length
-          ? `<details><summary>${icon('next', 14)}查看 ${refsForDoc.length} 处原文</summary>
-        ${refsForDoc.map((ref) => `<a class="ref-fragment" data-source href="${original(ref.path, d, ref.part)}"><small>${ref.number} · ${esc(roleLabel(ref.role))} · ${d.video && ref.time ? esc(ref.time) : d.kind === 'code' ? esc(ref.location) : '第 ' + ref.part + ' 段'} ${icon('jump', 12)}</small>${esc(ref.text)}</a>`).join('')}
+          ? `<details><summary>${icon('next', 14)}${tr('查看 {0} 处原文', refsForDoc.length)}</summary>
+        ${refsForDoc.map((ref) => `<a class="ref-fragment" data-source href="${original(ref.path, d, ref.part)}"><small>${ref.number} · ${esc(roleLabel(ref.role))} · ${d.video && ref.time ? esc(ref.time) : d.kind === 'code' ? esc(ref.location) : `${tr('第 {0} 段', ref.part)}`} ${icon('jump', 12)}</small>${esc(ref.text)}</a>`).join('')}
       </details>`
           : ''
       }</div>`;
     })
     .join('');
-  return `<section class="wiki-sources"><h3>原始资料 ${count(items.length)}</h3>${sourceRows}</section>`;
+  return `<section class="wiki-sources"><h3>${tr('原始资料')} ${count(items.length)}</h3>${sourceRows}</section>`;
 }
 function article(page, refs) {
   const { path, draft } = page;
@@ -138,15 +139,15 @@ function article(page, refs) {
         const info =
           doc.label +
           ' · ' +
-          (doc.video && r.time ? r.time : doc.kind === 'code' ? r.location : '第 ' + r.part + ' 段');
-        return `<a class="footnote" data-source href="${original(path, doc, r.part)}" aria-label="${esc('查看原文 ' + ref.number + ' ' + info)}" data-number="${ref.number}">${ref.number}</a>`;
+          (doc.video && r.time ? r.time : doc.kind === 'code' ? r.location : `${tr('第 {0} 段', r.part)}`);
+        return `<a class="footnote" data-source href="${original(path, doc, r.part)}" aria-label="${esc(`${tr('查看原文')} ` + ref.number + ' ' + info)}" data-number="${ref.number}">${ref.number}</a>`;
       })
       .join('');
   const g = draft?.guide;
   const guide = g
     ? `<section class="wiki-guide">
     <h3>${esc(g.headline)}</h3><p>${esc(g.takeaway)}</p>
-    ${root.dataset.readerBase ? `<a class="study-link" href="#study/${encodeURIComponent(path)}">阅读专题与应用 ${icon('next', 14)}</a>` : ''}
+    ${root.dataset.readerBase ? `<a class="study-link" href="#study/${encodeURIComponent(path)}">${tr('阅读专题与应用')} ${icon('next', 14)}</a>` : ''}
     <ol>${
       g.course
         ? g.course
@@ -174,13 +175,13 @@ function article(page, refs) {
         .join('');
   return `<article class="wiki-sheet" data-topic="${esc(path)}">
     <h2 title="${esc(path)}">${esc(leaf(path))}</h2>
-    <div class="wiki-meta">${draft ? (page.info.reviewOnly ? '综合草稿' : '已审核综合') + (page.info.coverage === 'selected' ? ' · 依据选段' : '') : page.info.status === 'stale' ? '来源已变化 · 待更新' : '按主题汇集'} · ${items.length} 篇资料</div>
+    <div class="wiki-meta">${draft ? (page.info.reviewOnly ? tr('综合草稿') : tr('已审核综合')) + (page.info.coverage === 'selected' ? ` · ${tr('依据选段')}` : '') : page.info.status === 'stale' ? tr('来源已变化 · 待更新') : tr('按主题汇集')} · ${items.length} ${tr('篇资料')}</div>
     ${body}
   </article>`;
 }
 function renderTopics(topics) {
   if (!topics.length) {
-    panel.innerHTML = '<div class="empty mini">这篇资料还没有关联主题</div>';
+    panel.innerHTML = `<div class="empty mini">${tr('这篇资料还没有关联主题')}</div>`;
     return;
   }
   const refs = [],
@@ -207,7 +208,7 @@ function showTip(anchor, ref) {
     pos = anchor.getBoundingClientRect(),
     doc = docs.get(ref.id);
   tip.className = 'ref-tip';
-  tip.innerHTML = `<strong>${esc(doc.label)}</strong><small>${esc(author(doc))} · ${esc(roleLabel(ref.role))} · ${doc.kind === 'code' || doc.clipping ? esc(ref.location) : '第 ' + ref.part + ' 段'}</small><p>${esc(ref.text)}</p>`;
+  tip.innerHTML = `<strong>${esc(doc.label)}</strong><small>${esc(author(doc))} · ${esc(roleLabel(ref.role))} · ${doc.kind === 'code' || doc.clipping ? esc(ref.location) : `${tr('第 {0} 段', ref.part)}`}</small><p>${esc(ref.text)}</p>`;
   tip.hidden = false;
   tip.style.left =
     Math.max(10, Math.min(pos.x - tip.offsetWidth / 2, innerWidth - tip.offsetWidth - 10)) + 'px';

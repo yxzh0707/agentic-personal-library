@@ -1,3 +1,4 @@
+import { tr } from './i18n.js';
 import { esc, icon } from './icons.js';
 
 const definition =
@@ -48,7 +49,7 @@ export function diagramBlocks(card, blocks) {
     )
   )
     return blocks;
-  const turn = (b) => (b.location || b.at || '').match(/^(?:轮次|消息) \d+/)?.[0];
+  const turn = (b) => (b.location || b.at || '').match(/^(?:轮次|消息|Turn|Message) \d+/)?.[0];
   const output = [];
   for (let start = 0; start < blocks.length;) {
     const key = turn(blocks[start]);
@@ -111,7 +112,7 @@ function pixels(data) {
     frame = document.createElement('iframe');
     frame.className = 'diagram-engine';
     frame.sandbox = 'allow-scripts';
-    frame.title = '本机图表渲染';
+    frame.title = tr('本机图表渲染');
     frame.tabIndex = -1;
     frame.setAttribute('aria-hidden', 'true');
     ready = new Promise((resolve) => {
@@ -126,7 +127,7 @@ function pixels(data) {
     const timer = setTimeout(() => {
       port1.close();
       target.remove();
-      resolve({ error: '图表渲染超时，已保留源码。' });
+      resolve({ error: tr('图表渲染超时，已保留源码。') });
     }, 8000);
     port1.onmessage = (event) => {
       clearTimeout(timer);
@@ -159,13 +160,13 @@ if (typeof customElements !== 'undefined') {
           <div class="chart">
             <div class="bar">
               <span class="kind">Mermaid</span>
-              <button type="button" data-code aria-expanded="false">源码</button>
-              <button type="button" data-copy aria-label="复制图表代码" title="复制图表代码">${icon('copy', 15)}</button>
-              <button type="button" data-png disabled aria-label="下载 PNG" title="下载 PNG">${icon('download', 15)} PNG</button>
-              <button type="button" data-open disabled aria-label="放大图表" title="放大图表">${icon('expand', 16)}</button>
+              <button type="button" data-code aria-expanded="false">${tr('源码')}</button>
+              <button type="button" data-copy aria-label="${tr('复制图表代码')}" title="${tr('复制图表代码')}">${icon('copy', 15)}</button>
+              <button type="button" data-png disabled aria-label="${tr('下载 PNG')}" title="${tr('下载 PNG')}">${icon('download', 15)} PNG</button>
+              <button type="button" data-open disabled aria-label="${tr('放大图表')}" title="${tr('放大图表')}">${icon('expand', 16)}</button>
             </div>
-            <span role="status">正在本机绘制…</span>
-            <button class="picture" type="button" data-open hidden aria-label="查看大图"><img alt="Mermaid 图表"></button>
+            <span role="status">${tr('正在本机绘制…')}</span>
+            <button class="picture" type="button" data-open hidden aria-label="${tr('查看大图')}"><img alt="${tr('Mermaid 图表')}"></button>
             <div class="code" hidden><slot></slot></div>
           </div>`;
           view.addEventListener('click', (e) => {
@@ -207,9 +208,9 @@ if (typeof customElements !== 'undefined') {
         const old = message.textContent;
         try {
           await navigator.clipboard.writeText(this.code);
-          message.textContent = '已复制代码';
+          message.textContent = tr('已复制代码');
           setTimeout(() => {
-            if (message.textContent === '已复制代码') message.textContent = old;
+            if (message.textContent === tr('已复制代码')) message.textContent = old;
           }, 1500);
         } catch {
           this.source();
@@ -234,7 +235,7 @@ if (typeof customElements !== 'undefined') {
             const view = this.shadowRoot,
               msg = view.querySelector('[role=status]');
             const ok = typeof png === 'string' && png.startsWith('data:image/png;base64,');
-            msg.textContent = ok ? '' : error || '无法绘制，已保留源码。';
+            msg.textContent = ok ? '' : error ? tr(error) : tr('无法绘制，已保留源码。');
             for (const b of view.querySelectorAll('[data-open], [data-png]')) b.disabled = !ok;
             view.querySelector('.picture').hidden = !ok;
             if (!ok) return this.source();
@@ -245,7 +246,7 @@ if (typeof customElements !== 'undefined') {
           })
           .catch(() => {
             if (this.pending !== request) return;
-            this.shadowRoot.querySelector('[role=status]').textContent = '绘制失败，已保留源码。';
+            this.shadowRoot.querySelector('[role=status]').textContent = tr('绘制失败，已保留源码。');
             this.source();
           });
       }
@@ -253,11 +254,11 @@ if (typeof customElements !== 'undefined') {
         const view = this.shadowRoot,
           img = view.querySelector('img');
         const dialog = document.createElement('dialog');
-        dialog.setAttribute('aria-label', '放大图表');
+        dialog.setAttribute('aria-label', tr('放大图表'));
         dialog.innerHTML = `<div class="bar"><span class="kind">Mermaid</span>
-        <button type="button" data-fit aria-pressed="false">原始尺寸</button>
+        <button type="button" data-fit aria-pressed="false">${tr('原始尺寸')}</button>
         <button type="button" data-png>${icon('download', 15)} PNG</button>
-        <button type="button" data-close aria-label="关闭大图">${icon('close', 18)}</button></div>
+        <button type="button" data-close aria-label="${tr('关闭大图')}">${icon('close', 18)}</button></div>
         <div class="stage" tabindex="0"></div>`;
         const stage = dialog.querySelector('.stage'),
           zoom = dialog.querySelector('[data-fit]');
@@ -268,7 +269,7 @@ if (typeof customElements !== 'undefined') {
         zoom.onclick = stage.onclick = () => {
           const full = stage.classList.toggle('full');
           zoom.setAttribute('aria-pressed', String(full));
-          zoom.textContent = full ? '适应窗口' : '原始尺寸';
+          zoom.textContent = full ? tr('适应窗口') : tr('原始尺寸');
         };
         dialog.addEventListener('keydown', (e) => {
           if (e.key === 'Escape') e.stopPropagation();

@@ -1,26 +1,27 @@
+import { tr } from './i18n.js';
 import { diagramText } from './diagrams.js';
 import { displayBlocks, tableView, headingText, localReferences } from './prose.js';
 import { icon, esc } from './ui.js';
 import { readingText, frameView, timeLink, roleLabel, assetURL, author } from './reader.js';
 const extent = (d) =>
   d.reading
-    ? '网页正文'
+    ? tr('网页正文')
     : d.clipping
-      ? '网页选摘'
+      ? tr('网页选摘')
       : d.video
-        ? '视频摘录'
+        ? tr('视频摘录')
         : d.handle
-          ? '原帖正文'
+          ? tr('原帖正文')
           : d.kind === 'conversation'
-            ? '对话原文'
+            ? tr('对话原文')
             : d.kind === 'code'
-              ? '代码原文'
-              : '原文';
+              ? tr('代码原文')
+              : tr('原文');
 function sourceActions(d) {
   const origin = d.href
-    ? `<a class="source-web" href="${esc(d.href)}" rel="noopener noreferrer">${d.video ? '原片链接' : d.handle ? '原帖链接' : '来源链接'} ${icon('link', 14)}</a>`
+    ? `<a class="source-web" href="${esc(d.href)}" rel="noopener noreferrer">${d.video ? tr('原片链接') : d.handle ? tr('原帖链接') : tr('来源链接')} ${icon('link', 14)}</a>`
     : '';
-  const download = `<a href="/api/items/${d.id}/original" download title="${esc(d.filename)}">${icon('download', 15)} ${d.clipping || d.video ? '下载选摘文件' : '下载原文件'}</a>`;
+  const download = `<a href="/api/items/${d.id}/original" download title="${esc(d.filename)}">${icon('download', 15)} ${d.clipping || d.video ? tr('下载选摘文件') : tr('下载原文件')}</a>`;
   return `<div class="source-actions">${origin}${download}</div>`;
 }
 function sourceRow(d, mode = 'atlas', hint = '') {
@@ -29,12 +30,12 @@ function sourceRow(d, mode = 'atlas', hint = '') {
     author(d),
     extent(d),
     d.reviewState === 'raw'
-      ? '原文已入库'
+      ? tr('原文已入库')
       : d.status === 'pending'
-        ? '整理待审'
+        ? tr('整理待审')
         : d.status === 'source'
-          ? '仅原文'
-          : '已审',
+          ? tr('仅原文')
+          : tr('已审'),
   ]
     .filter(Boolean)
     .join(' · ');
@@ -49,7 +50,7 @@ function sourceText(doc) {
       const ids = b.positions.map((p) => p.n);
       if (!ids.length || !b.text.trim()) {
         if (b.media && d.assets.some((a) => a.n === b.media && a.kind === 'image'))
-          return `<img src="${assetURL(d, b.media)}" alt="原文插图" loading="lazy">`;
+          return `<img src="${assetURL(d, b.media)}" alt="${tr('原文插图')}" loading="lazy">`;
         return '';
       }
       const anchor = `class="original-passage" data-anchor="${ids.join(' ')}"`;
@@ -67,10 +68,10 @@ function sourceText(doc) {
   return `<article class="source-body"><h2>${esc(d.clipping ? d.title : d.label)}</h2>${!d.clipping && d.title !== d.label ? `<p class="original-heading">${esc(d.title)}</p>` : ''}
    <p class="original-meta">${esc(author(d))} · ${extent(d)}${d.published ? ' · ' + esc(d.published.slice(0, 10)) : ''}</p>
    ${sourceActions(d)}
-   ${d.clipping && !d.reading ? '<p class="copy-info">本地保存的是选摘。可以复制来源链接核对全文。</p>' : ''}
-   ${d.video ? '<p class="copy-info">本地保存音视频摘录与选定关键帧，点击时间可复制原片链接。</p>' : ''}
+   ${d.clipping && !d.reading ? `<p class="copy-info">${tr('本地保存的是选摘。可以复制来源链接核对全文。')}</p>` : ''}
+   ${d.video ? `<p class="copy-info">${tr('本地保存音视频摘录与选定关键帧，点击时间可复制原片链接。')}</p>` : ''}
    ${readingText(doc)}<div class="original-parts${d.kind === 'code' ? ' codes' : ''}" dir="auto">${body}</div>
-   ${d.reviewState !== 'raw' && (d.summary || d.brief) ? `<details class="source-brief"><summary>查看本篇整理${d.status === 'pending' ? '草稿' : ''}</summary><p>${esc(d.brief)}</p><p>${esc(d.summary)}</p></details>` : ''}</article>`;
+   ${d.reviewState !== 'raw' && (d.summary || d.brief) ? `<details class="source-brief"><summary>${d.status === 'pending' ? tr('查看本篇整理草稿') : tr('查看本篇整理')}</summary><p>${esc(d.brief)}</p><p>${esc(d.summary)}</p></details>` : ''}</article>`;
 }
 
 export { sourceActions, extent, sourceText, sourceRow };

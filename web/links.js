@@ -1,3 +1,4 @@
+import { tr } from './i18n.js';
 import { icon, esc } from './icons.js';
 
 // Only local fragments, reader selections and explicit downloads are actionable.
@@ -6,12 +7,12 @@ function linkDetails(url, sources, read, caption) {
   const local = sources.find((d) => d.status !== 'personal' && d.href === url.href);
   const win = document.createElement('dialog');
   win.className = 'link-details';
-  win.setAttribute('aria-label', '来源与链接');
-  win.innerHTML = `<header><strong>来源与链接</strong><button type="button" aria-label="关闭来源" data-dismiss>${icon('close', 18)}</button></header>
+  win.setAttribute('aria-label', tr('来源与链接'));
+  win.innerHTML = `<header><strong>${tr('来源与链接')}</strong><button type="button" aria-label="${tr('关闭来源')}" data-dismiss>${icon('close', 18)}</button></header>
    <h3>${esc(local?.title || caption || url.hostname)}</h3>
-   <p>${local ? (local.reading ? '库内有网页文字副本，可直接阅读。' : local.clipping ? '本机有逐段选摘，完整页面保留原网址。' : local.video ? '库内可核对视频摘录与关键帧。' : '可以在本页查看已保存的正文。') : '外部内容未载入。复制链接后可自行在外部查看。'}</p>
-   <label>${esc(url.hostname)}<input aria-label="来源网址" type="text" readonly></label>
-   <footer><span role="status"></span>${local ? '<button type="button" data-local>库内阅读</button>' : ''}<button data-copy type="button">${icon('copy', 16)}复制链接</button></footer>`;
+   <p>${local ? (local.reading ? tr('库内有网页文字副本，可直接阅读。') : local.clipping ? tr('本机有逐段选摘，完整页面保留原网址。') : local.video ? tr('库内可核对视频摘录与关键帧。') : tr('可以在本页查看已保存的正文。')) : tr('外部内容未载入。复制链接后可自行在外部查看。')}</p>
+   <label>${esc(url.hostname)}<input aria-label="${tr('来源网址')}" type="text" readonly></label>
+   <footer><span role="status"></span>${local ? `<button type="button" data-local>${tr('库内阅读')}</button>` : ''}<button data-copy type="button">${icon('copy', 16)}${tr('复制链接')}</button></footer>`;
   const field = win.querySelector('input');
   field.value = url.href;
   field.onclick = () => field.select();
@@ -25,11 +26,11 @@ function linkDetails(url, sources, read, caption) {
       const status = win.querySelector('[role=status]');
       try {
         await navigator.clipboard.writeText(url.href);
-        status.textContent = '已复制';
+        status.textContent = tr('已复制');
       } catch {
         field.focus();
         field.select();
-        status.textContent = '已选中网址';
+        status.textContent = tr('已选中网址');
       }
     }
   };
@@ -55,9 +56,9 @@ export function installLinks(catalogue, read, move) {
       const image = a.querySelector('img')?.cloneNode();
       if (!image) return;
       win.innerHTML =
-        '<header><strong>片段 ' +
+        `<header><strong>${tr('片段')} ` +
         esc(a.dataset.stamp) +
-        '</strong><button aria-label="关闭画面">' +
+        `</strong><button aria-label="${tr('关闭画面')}">` +
         icon('close', 18) +
         '</button></header>';
       win.append(image);

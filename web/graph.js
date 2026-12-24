@@ -1,3 +1,4 @@
+import { tr, locale, unit } from './i18n.js';
 import { esc, $, $$, icon, button } from './ui.js';
 
 // Project keys start with an empty path component, which cannot be a topic.
@@ -9,10 +10,10 @@ export const groupURL = (g) =>
 export function groupStats(groups) {
   const records = groups.reduce((n, g) => n + g.total, 0);
   const originals = new Set(groups.flatMap((g) => g.originals)).size;
-  return `${records} 条记录 · ${originals} 份引用原件`;
+  return tr('{0} 条记录 · {1} 份引用原件', records, originals);
 }
 const contains = (path, parent) => path === parent || path.startsWith(parent + '/');
-const bySize = (a, b) => b.ids.length - a.ids.length || a.label.localeCompare(b.label, 'zh-CN');
+const bySize = (a, b) => b.ids.length - a.ids.length || a.label.localeCompare(b.label, locale);
 export function atlasDirectory(docs, data = {}) {
   const { projects = [], titles = {}, icons = {}, home, mentions = [], groups = [] } = data;
   const domains = new Map(),
@@ -176,7 +177,7 @@ export function buildGraph(pages, docs, directory) {
   const home = byPath.get(projectKey(directory.home || ''));
   const all = {
     path: '',
-    label: '全部领域',
+    label: tr('全部领域'),
     children: roots,
     page: { ids: [...new Set(roots.flatMap((v) => v.page.ids))] },
   };
@@ -288,18 +289,22 @@ const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 const num = (n) => String(n).padStart(2, '0');
 function centerNode(v, count, search) {
   const tag = v.path ? 'button' : 'div';
-  return `<${tag} class="map-core" ${v.path ? 'data-center aria-label="查看' + esc(v.label) + '全部资料"' : ''}>
+  return `<${tag} class="map-core" ${v.path ? `data-center aria-label="${tr('查看')}` + esc(v.label) + `${tr('全部资料')}"` : ''}>
     <span class="map-art">${(mark ??= engraving())}</span><strong>${esc(v.label)}</strong>
-    <span class="core-info">${v.page.ids.length} 份资料${count ? '　·　' + count + (search || v.path ? ' 个主题' : ' 个领域') : ''}</span>
+    <span class="core-info">${tr('{0} 份资料', v.page.ids.length)}${count ? '　·　' + count + (search || v.path ? ` ${unit('个主题', count)}` : ` ${unit('个领域', count)}`) : ''}</span>
   </${tag}>`;
 }
 function node(v, i, center, search) {
-  const title = v === center ? '全部原文' : v.label;
+  const title = v === center ? tr('全部原文') : v.label;
   const hint =
     v.hint ||
-    (search && v.parent ? v.parent.label : v.children.length ? v.children.length + ' 个子主题' : '');
+    (search && v.parent
+      ? v.parent.label
+      : v.children.length
+        ? v.children.length + ` ${tr('个子主题')}`
+        : '');
   const glyph = v === center ? 'stack' : v.icon || (v.page.draft?.guide ? 'book' : 'folder');
-  return `<button class="map-joint" data-node="${i}" data-topic="${esc(v.path)}" aria-label="${esc([title, hint, v.page.ids.length + ' 份资料'].filter(Boolean).join('，'))}" title="${esc(v.project ? v.label : v.path)}">
+  return `<button class="map-joint" data-node="${i}" data-topic="${esc(v.path)}" aria-label="${esc([title, hint, v.page.ids.length + ` ${unit('份资料', v.page.ids.length)}`].filter(Boolean).join('，'))}" title="${esc(v.project ? v.label : v.path)}">
     <span class="joint-icon">${icon(glyph, 22)}</span>
     <span class="joint-text"><b>${esc(title)}</b>${hint ? '<small>' + esc(hint) + '</small>' : ''}</span>
     <span class="joint-count">${num(v.page.ids.length)}</span>
@@ -378,7 +383,7 @@ export function mountGraph(el, graph, state, { pick, flip }) {
       const hits = [...state.matches].map((t) => graph.visual(t, '')).filter(Boolean);
       center = {
         path: '',
-        label: '搜索结果',
+        label: tr('搜索结果'),
         children: hits,
         page: { ids: [...new Set(hits.flatMap((v) => v.page.ids))] },
       };
@@ -404,9 +409,9 @@ export function mountGraph(el, graph, state, { pick, flip }) {
         <div class="map-joints${children.length > 3 ? ' many' : ''}">${nodes.map((v, i) => node(v, i, center, search)).join('')}</div>`;
       pager.hidden = total <= 1;
       pager.innerHTML =
-        button('prev', '上一组', 'data-map="prev"') +
+        button('prev', tr('上一组'), 'data-map="prev"') +
         `<span aria-live="polite">${state.slice + 1} / ${total}</span>` +
-        button('next', '下一组', 'data-map="next"');
+        button('next', tr('下一组'), 'data-map="next"');
       $('[data-map=prev]', pager).disabled = !state.slice;
       $('[data-map=next]', pager).disabled = state.slice >= total - 1;
       if (focused)

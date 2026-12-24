@@ -1,44 +1,46 @@
+import { tr, locale, unit } from './i18n.js';
 import { $, esc, icon, api, post, copy, empty, openModal, closeButton, toast, spin } from './ui.js';
 import { reviewButtons, experimentActions } from './decisions.js';
 import { itemActions } from './collection.js';
 import { projectURL } from './graph.js';
 
 const statuses = {
-  planned: '已计划',
-  running: '进行中',
-  completed: '已完成',
-  failed: '失败',
-  blocked: '受阻',
-  inconclusive: '暂无定论',
-  retest: '待复验',
+  planned: tr('已计划'),
+  running: tr('进行中'),
+  completed: tr('已完成'),
+  failed: tr('失败'),
+  blocked: tr('受阻'),
+  inconclusive: tr('暂无定论'),
+  retest: tr('待复验'),
 };
 const reviews = {
-  pending: '待本人复核',
-  approved: '研究已复核',
-  withdrawn: '已撤回',
-  weakened: '可信度降低',
-  invalid: '已失效',
+  pending: tr('待本人复核'),
+  approved: tr('研究已复核'),
+  withdrawn: tr('已撤回'),
+  weakened: tr('可信度降低'),
+  invalid: tr('已失效'),
 };
 const origins = {
-  external: '项目原件',
-  pending: '原文已存',
-  approved: '整理已审',
-  source: '仅原文',
-  withdrawn: '原文已撤回',
-  rejected: '原文已移出',
-  missing: '原文缺失',
+  external: tr('项目原件'),
+  pending: tr('原文已存'),
+  approved: tr('整理已审'),
+  source: tr('仅原文'),
+  withdrawn: tr('原文已撤回'),
+  rejected: tr('原文已移出'),
+  missing: tr('原文缺失'),
 };
 const questionOf = (r) => r.group || r.question;
 const unique = (items) => [...new Set(items)];
 const groupBy = (items, key) => Map.groupBy(items, key);
-const ordering = new Intl.Collator('zh-CN', { numeric: true });
-const display = (value) => (value === true ? '是' : value === false ? '否' : (value ?? '未记录'));
+const ordering = new Intl.Collator(locale, { numeric: true });
+const display = (value) =>
+  value === true ? tr('是') : value === false ? tr('否') : (value ?? tr('未记录'));
 const nameOf = (r) => [r.branch, r.version].filter(Boolean).join(' · ');
 const valueOf = (value, unit, signed = false) =>
   Number.isFinite(value)
     ? `<span class="exp-number">${signed && value > 0 ? '+' : ''}${esc(value)}</span><span class="exp-unit">${esc(unit)}</span>`
     : '—';
-const timeOf = (t) => new Date(t).toLocaleString('zh-CN', { hour12: false });
+const timeOf = (t) => new Date(t).toLocaleString(locale, { hour12: false });
 const stamp = (value) =>
   String(value).replace(
     /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)(?::\d\d(?:\.\d+)?)?(Z|[+-]\d\d:\d\d)$/,
@@ -54,19 +56,20 @@ const options = (items, selected) =>
     .join('');
 const choose = (field, title, items, selected) =>
   `<select aria-label="${esc(title)}" data-exp-choose="${field}">${options(items, selected)}</select>`;
-const reviewName = (r) => (r.review === 'approved' && !r.effective ? '已审 · 暂停生效' : reviews[r.review]);
+const reviewName = (r) =>
+  r.review === 'approved' && !r.effective ? tr('已审 · 暂停生效') : reviews[r.review];
 const statusTag = (r) =>
   `<span class="exp-status ${['failed', 'blocked'].includes(r.status) ? 'exp-alert' : ''}">${statuses[r.status]}</span>`;
 const reviewTag = (r) =>
   `<span class="badge ${r.effective ? '' : r.review === 'pending' ? 'pending' : 'exp-off'}">${reviewName(r)}</span>`;
 const nextSteps = {
-  resolve: '排查失败或受阻原因',
-  recheck: '重新核对判断',
-  check_run: '核对运行进度',
-  plan: '核对实验计划',
-  replicate: '复验',
-  check_controls: '核对比较条件',
-  follow_up: '继续验证',
+  resolve: tr('排查失败或受阻原因'),
+  recheck: tr('重新核对判断'),
+  check_run: tr('核对运行进度'),
+  plan: tr('核对实验计划'),
+  replicate: tr('复验'),
+  check_controls: tr('核对比较条件'),
+  follow_up: tr('继续验证'),
 };
 const recordPath = (project, id) =>
   `#experiments/${encodeURIComponent(project)}${id ? '/' + encodeURIComponent(id) : ''}`;
@@ -99,50 +102,51 @@ function timeline(records, active, branch, filter, address) {
   );
   const branches = unique(records.map((r) => r.branch));
   return `<div class="exp-filters">
-    ${choose('branch', '筛选分支', [['', '共 ' + branches.length + ' 条分支'], ...branches.map((b) => [b, b])], branch)}
+    ${choose('branch', tr('筛选分支'), [['', `${tr('共')} ` + branches.length + ` ${tr('条分支')}`], ...branches.map((b) => [b, b])], branch)}
     ${choose(
       'filter',
-      '筛选实验状态',
+      tr('筛选实验状态'),
       [
-        ['', '全部状态'],
-        ['pending', '待复核'],
-        ['effective', '研究已复核'],
-        ['paused', '已停用'],
-        ['counter', '涉及反证'],
-        ['failed', '失败或受阻'],
+        ['', tr('全部状态')],
+        ['pending', tr('待复核')],
+        ['effective', tr('研究已复核')],
+        ['paused', tr('已停用')],
+        ['counter', tr('涉及反证')],
+        ['failed', tr('失败或受阻')],
       ],
       filter,
     )}
-  </div><nav class="exp-tree" aria-label="版本脉络">${
+  </div><nav class="exp-tree" aria-label="${tr('版本脉络')}">${
     items
       .map(
         ({ r, depth }) =>
           `<a class="exp-node exp-indent-${Math.min(depth, 3)}" href="${esc(address(r.id))}" ${r.id === active.id ? 'aria-current="step"' : ''}>
       <span class="exp-stem" aria-hidden="true"></span>
       <strong>${esc(r.title)}</strong>
-      <small title="${esc(nameOf(r))}">${esc(branches.length > 1 ? nameOf(r) : r.version)}${r.parents.length > 1 ? ' · ' + r.parents.length + ' 个父版' : ''}</small>
+      <small title="${esc(nameOf(r))}">${esc(branches.length > 1 ? nameOf(r) : r.version)}${r.parents.length > 1 ? ' · ' + r.parents.length + ` ${tr('个父版')}` : ''}</small>
       <span class="exp-meta">${statusTag(r)}<span class="${r.effective ? 'exp-good' : ''}">${reviewName(r)}</span>
-      ${r.counteredBy.length ? '<span class="exp-alert">有反证</span>' : r.supersededBy.length ? '<span>已有新版</span>' : ''}</span>
+      ${r.counteredBy.length ? `<span class="exp-alert">${tr('有反证')}</span>` : r.supersededBy.length ? `<span>${tr('已有新版')}</span>` : ''}</span>
     </a>`,
       )
-      .join('') || '<div class="exp-muted">没有符合筛选条件的版本。</div>'
+      .join('') || `<div class="exp-muted">${tr('没有符合筛选条件的版本。')}</div>`
   }
-    ${branch || filter ? '<button class="quiet" data-exp="reset">清除筛选</button>' : ''}
+    ${branch || filter ? `<button class="quiet" data-exp="reset">${tr('清除筛选')}</button>` : ''}
   </nav>`;
 }
 function relations(r, byId) {
-  const links = (ids) => ids.map((id) => (byId.has(id) ? recordLink(byId.get(id)) : esc(id))).join('、');
+  const links = (ids) =>
+    ids.map((id) => (byId.has(id) ? recordLink(byId.get(id)) : esc(id))).join(tr('、'));
   const row = (label, ids, warning = false) =>
     ids.length
       ? `<div class="${warning ? 'exp-alert' : ''}"><b>${label}</b><span>${links(ids)}</span></div>`
       : '';
   const content =
-    row('父版', r.parents) +
-    row('子版', r.children) +
-    row('替代了', r.supersedes ? [r.supersedes] : []) +
-    row('后续替代版', r.supersededBy) +
-    row('本版反驳', r.contradicts, true) +
-    row('来自反例', r.counteredBy, true);
+    row(tr('父版'), r.parents) +
+    row(tr('子版'), r.children) +
+    row(tr('替代了'), r.supersedes ? [r.supersedes] : []) +
+    row(tr('后续替代版'), r.supersededBy) +
+    row(tr('本版反驳'), r.contradicts, true) +
+    row(tr('来自反例'), r.counteredBy, true);
   return content && `<div class="exp-relations">${content}</div>`;
 }
 function differences(r, base) {
@@ -166,18 +170,18 @@ function controlPanel(r, base) {
     )
     .join('');
   const same = `<ul class="exp-vars">${fixed.map(({ key, b }) => `<li><b>${esc(key)}</b>${esc(display(b))}</li>`).join('')}</ul>`;
-  return `<section class="exp-section exp-control"><header><h3>控制变量</h3>
-    ${base ? `<small>相比${r.baseline ? '基线' : '父版'} ${recordLink(base)} · ${changed.length} 项有变动</small>` : '<small>本版设置</small>'}</header>
-    ${note('本次改动', r.change)}
-    ${!vars.length ? '<p class="exp-muted">未记录控制变量，无法核实其他条件是否一致。</p>' : ''}
-    ${changed.length > 1 ? '<p class="exp-caution">多项条件有变动或缺少记录，不能把差异归因于单个变量。</p>' : ''}
+  return `<section class="exp-section exp-control"><header><h3>${tr('控制变量')}</h3>
+    ${base ? `<small>${tr('相比{0} {1} · {2} 项有变动', r.baseline ? tr('基线') : tr('父版'), recordLink(base), changed.length)}</small>` : `<small>${tr('本版设置')}</small>`}</header>
+    ${note(tr('本次改动'), r.change)}
+    ${!vars.length ? `<p class="exp-muted">${tr('未记录控制变量，无法核实其他条件是否一致。')}</p>` : ''}
+    ${changed.length > 1 ? `<p class="exp-caution">${tr('多项条件有变动或缺少记录，不能把差异归因于单个变量。')}</p>` : ''}
     ${body ? `<ul class="exp-vars">${body}</ul>` : ''}
     ${
       !fixed.length
         ? ''
         : !base
           ? same
-          : `<details ${fixed.length <= 3 ? 'open' : ''}><summary>${fixed.length} 项记录一致</summary>${same}</details>`
+          : `<details ${fixed.length <= 3 ? 'open' : ''}><summary>${tr('{0} 项记录一致', fixed.length)}</summary>${same}</details>`
     }
   </section>`;
 }
@@ -197,15 +201,15 @@ function metricPairs(r, base) {
   }));
 }
 function metricCell(m, { showBasis = false, diff, commonDenominator = false } = {}) {
-  if (!m) return '<td class="exp-muted">未记录</td>';
+  if (!m) return `<td class="exp-muted">${tr('未记录')}</td>`;
   return `<td><strong>${valueOf(m.value, m.unit)}</strong>
-    ${commonDenominator ? '' : `<small>分母 / 样本 ${esc(m.denominator)}</small>`}
-    ${showBasis ? `<small>口径 ${esc(m.basis || '未注明')}</small>` : ''}
-    ${diff && !diff.comparable ? `<small class="exp-caution">不可比 · ${esc(diff.reason)}</small>` : ''}</td>`;
+    ${commonDenominator ? '' : `<small>${tr('分母 / 样本')} ${esc(m.denominator)}</small>`}
+    ${showBasis ? `<small>${tr('口径')} ${esc(m.basis || tr('未注明'))}</small>` : ''}
+    ${diff && !diff.comparable ? `<small class="exp-caution">${tr('不可比')} · ${esc(diff.reason)}</small>` : ''}</td>`;
 }
 function deltaCell(diff) {
   if (!diff?.comparable || !Number.isFinite(diff.delta))
-    return `<td class="exp-caution">不可比<small>${esc(diff?.reason || '缺少成对数据')}</small></td>`;
+    return `<td class="exp-caution">${tr('不可比')}<small>${esc(diff?.reason || tr('缺少成对数据'))}</small></td>`;
   return `<td><strong>${valueOf(diff.delta, diff.deltaUnit || diff.unit, true)}</strong>${diff.reason ? `<small>${esc(diff.reason)}</small>` : ''}</td>`;
 }
 function scaleFor(pairs) {
@@ -259,24 +263,24 @@ function measurements(r, base, selection) {
       : null;
   const showName = !selected || rows.every(({ metric }) => !metric.period);
   const rowName = ({ name, period }) => [showName && name, period].filter(Boolean).join(' · ') || name;
-  return `<section class="exp-section exp-values" aria-label="实验指标"><header><h3>${base ? '成对指标' : '实验指标'}</h3>
+  return `<section class="exp-section exp-values" aria-label="${tr('实验指标')}"><header><h3>${base ? tr('成对指标') : tr('实验指标')}</h3>
     ${
       names.length > 1
-        ? choose('metric', '选择指标', [['', '全部指标'], ...names.map((n) => [n, n])], selected)
+        ? choose('metric', tr('选择指标'), [['', tr('全部指标')], ...names.map((n) => [n, n])], selected)
         : `<strong>${esc(names[0])}</strong>`
     }</header>
     <div class="exp-meta">
-      ${base ? `<span>基线 ${recordLink(base)}</span>${reviewTag(base)}` : '<span>本版未指定比较基线</span>'}
-      ${base ? `<span>可比 ${comparable} / ${rows.length} 组</span>` : ''}
-      ${bases.length === 1 ? `<span>口径 ${esc(bases[0] || '未注明')}</span>` : ''}
-      ${commonDenominator ? `<span>各组分母 / 样本 ${esc(data[0].denominator)}</span>` : ''}
+      ${base ? `<span>${tr('基线')} ${recordLink(base)}</span>${reviewTag(base)}` : `<span>${tr('本版未指定比较基线')}</span>`}
+      ${base ? `<span>${tr('可比 {0} / {1} 组', comparable, rows.length)}</span>` : ''}
+      ${bases.length === 1 ? `<span>${tr('口径')} ${esc(bases[0] || tr('未注明'))}</span>` : ''}
+      ${commonDenominator ? `<span>${tr('各组分母 / 样本')} ${esc(data[0].denominator)}</span>` : ''}
     </div>
-    <small class="exp-horizontal-hint" hidden>左右滑动表格查看完整数字。</small>
-    <div class="exp-scroll" tabindex="0" role="region" aria-label="指标表">
-    <table><thead><tr><th scope="col">${showName ? '指标' : '时期/分组'}</th>
-    ${base ? '<th scope="col">基线</th>' : ''}<th scope="col">本版</th>
-    ${base ? '<th scope="col">差值</th>' : ''}
-    ${chart ? `<th class="exp-plot" scope="col">${base ? '<i class="exp-ref-bar"></i>基线 ' : ''}<i class="exp-now-bar"></i>本版</th>` : ''}
+    <small class="exp-horizontal-hint" hidden>${tr('左右滑动表格查看完整数字。')}</small>
+    <div class="exp-scroll" tabindex="0" role="region" aria-label="${tr('指标表')}">
+    <table><thead><tr><th scope="col">${showName ? tr('指标') : tr('时期/分组')}</th>
+    ${base ? `<th scope="col">${tr('基线')}</th>` : ''}<th scope="col">${tr('本版')}</th>
+    ${base ? `<th scope="col">${tr('差值')}</th>` : ''}
+    ${chart ? `<th class="exp-plot" scope="col">${base ? `<i class="exp-ref-bar"></i>${tr('基线')} ` : ''}<i class="exp-now-bar"></i>${tr('本版')}</th>` : ''}
     </tr></thead><tbody>${rows
       .map(
         (pair) =>
@@ -285,7 +289,7 @@ function measurements(r, base, selection) {
       ${base ? deltaCell(pair.diff) : ''}${chart?.(pair) || ''}</tr>`,
       )
       .join('')}</tbody></table></div>
-    ${base && rows.some((p) => !p.diff?.comparable) ? '<small>不可比的条目只列原始值，不计算差值。</small>' : ''}
+    ${base && rows.some((p) => !p.diff?.comparable) ? `<small>${tr('不可比的条目只列原始值，不计算差值。')}</small>` : ''}
   </section>`;
 }
 
@@ -295,7 +299,7 @@ function comparison(records, byId, selection) {
     .filter((r) => r.metrics.length);
   const names = unique(items.flatMap((r) => r.metrics.map((m) => m.name)));
   if (!names.length)
-    return empty('list', '还没有可对照的指标', '记录了数值和单位后，就能按版本与分组查看。');
+    return empty('list', tr('还没有可对照的指标'), tr('记录了数值和单位后，就能按版本与分组查看。'));
   const selected = names.includes(selection) ? selection : names[0];
   const values = items.flatMap((r) => r.metrics.filter((m) => m.name === selected).map((m) => ({ r, m })));
   const groups = groupBy(values, ({ m }) => JSON.stringify([m.unit, m.basis]));
@@ -305,13 +309,13 @@ function comparison(records, byId, selection) {
     const periods = unique(group.map(({ m }) => m.period || '')).sort(ordering.compare);
     const rows = groupBy(group, ({ r }) => r.id);
     return `<section class="exp-section"><header><h3>${esc(selected)}${unit ? ' · ' + esc(unit) : ''}</h3>
-      <small>${rows.size} 个版本</small></header>
-      <p class="exp-muted">口径 ${esc(basis || '未注明')}${commonDenominator ? '　·　各组分母 / 样本 ' + esc(group[0].m.denominator) : ''}</p>
-      <small class="exp-horizontal-hint" hidden>左右滑动表格查看所有分组和控制变量。</small>
-      <div class="exp-scroll" role="region" aria-label="按版本对照" tabindex="0">
-      <table class="exp-matrix"><thead><tr><th scope="col">分支与版本</th>
-        ${periods.map((p) => `<th scope="col">${esc(p || '未分组')}</th>`).join('')}
-        <th scope="col">控制变量变动</th></tr></thead><tbody>${[...rows.values()]
+      <small>${tr('{0} 个版本', rows.size)}</small></header>
+      <p class="exp-muted">${tr('口径')} ${esc(basis || tr('未注明'))}${commonDenominator ? `　·　${tr('各组分母 / 样本')} ` + esc(group[0].m.denominator) : ''}</p>
+      <small class="exp-horizontal-hint" hidden>${tr('左右滑动表格查看所有分组和控制变量。')}</small>
+      <div class="exp-scroll" role="region" aria-label="${tr('按版本对照')}" tabindex="0">
+      <table class="exp-matrix"><thead><tr><th scope="col">${tr('分支与版本')}</th>
+        ${periods.map((p) => `<th scope="col">${esc(p || tr('未分组'))}</th>`).join('')}
+        <th scope="col">${tr('控制变量变动')}</th></tr></thead><tbody>${[...rows.values()]
           .map((series) => {
             const { r } = series[0],
               base = byId.get(r.baseline);
@@ -324,14 +328,14 @@ function comparison(records, byId, selection) {
             return `<tr><th scope="row">${recordLink(r, nameOf(r), selected)}<small>${esc(r.title)}</small>
             <span class="exp-meta">${statusTag(r)}${reviewTag(r)}</span></th>
             ${periods.map((p) => metricCell(lookup.get(p), { commonDenominator, diff: diffs.get(p) })).join('')}
-            <td>${base ? `<small>相对 ${recordLink(base, nameOf(base))}</small>` : ''}
+            <td>${base ? `<small>${tr('相对')} ${recordLink(base, nameOf(base))}</small>` : ''}
             ${
               !base
-                ? '未指定基线'
+                ? tr('未指定基线')
                 : !vars.length
-                  ? '未记录'
+                  ? tr('未记录')
                   : !changed.length
-                    ? '已记录项相同'
+                    ? tr('已记录项相同')
                     : changed
                         .map((v) => `<div>${esc(v.key)}　${esc(display(v.a))} → ${esc(display(v.b))}</div>`)
                         .join('')
@@ -341,13 +345,13 @@ function comparison(records, byId, selection) {
           .join('')}</tbody></table></div>
     </section>`;
   };
-  return `<article class="exp-wide"><header><h2>多版对照</h2>${choose(
+  return `<article class="exp-wide"><header><h2>${tr('多版对照')}</h2>${choose(
     'compare',
-    '对照指标',
+    tr('对照指标'),
     names.map((n) => [n, n]),
     selected,
   )}</header>
-    <p class="exp-muted">按单位和口径分表，保留各版原值。样本和控制变量可能不同，点击版本核对与指定基线的差值。</p>
+    <p class="exp-muted">${tr('按单位和口径分表，保留各版原值。样本和控制变量可能不同，点击版本核对与指定基线的差值。')}</p>
     ${[...groups.values()].map(table).join('')}</article>`;
 }
 
@@ -356,28 +360,28 @@ function proofPanel(r, sources) {
     const d = sources.get(e.item);
     const accessible = d && ['pending', 'approved', 'source'].includes(e.status);
     const href = accessible ? `#read/${d.id}${e.part ? '/text/' + Number(e.part) : ''}` : '';
-    return `<li><div>${href ? `<a href="${esc(href)}">${icon('book', 15)} ${esc(d.label)}${e.part ? ' · 第 ' + e.part + ' 段' : ''}</a>` : `<strong>${esc(e.path)}</strong>`}
+    return `<li><div>${href ? `<a href="${esc(href)}">${icon('book', 15)} ${esc(d.label)}${e.part ? ` · ${tr('第 {0} 段', e.part)}` : ''}</a>` : `<strong>${esc(e.path)}</strong>`}
       <small>${esc(origins[e.status])}</small></div>
       ${e.locator ? `<p>${esc(e.locator)}</p>` : ''}
-      ${!accessible && e.item && !d && !['withdrawn', 'rejected', 'missing'].includes(e.status) ? '<small>原文不在当前视图，请刷新后重试。</small>' : ''}
-      <details><summary>核对原件</summary>${href ? `<p>${esc(e.path)}</p>` : ''}
+      ${!accessible && e.item && !d && !['withdrawn', 'rejected', 'missing'].includes(e.status) ? `<small>${tr('原文不在当前视图，请刷新后重试。')}</small>` : ''}
+      <details><summary>${tr('核对原件')}</summary>${href ? `<p>${esc(e.path)}</p>` : ''}
         <code>SHA-256　${esc(e.sha)}</code></details></li>`;
   });
-  return `<section class="exp-section exp-proof"><header><h3>原始实验</h3>
-      <small>${evidence.length} 条引用 · ${r.independentEvidence} 份不同原件</small></header>
-      ${evidence.length ? `<ul>${evidence.join('')}</ul>` : '<p class="exp-muted">没有关联原件。</p>'}
-      ${r.evidence.some((e) => e.status === 'external') ? '<small>项目原件只保留位置和指纹，需回原项目核对。</small>' : ''}
+  return `<section class="exp-section exp-proof"><header><h3>${tr('原始实验')}</h3>
+      <small>${tr('{0} 条引用 · {1} 份不同原件', evidence.length, r.independentEvidence)}</small></header>
+      ${evidence.length ? `<ul>${evidence.join('')}</ul>` : `<p class="exp-muted">${tr('没有关联原件。')}</p>`}
+      ${r.evidence.some((e) => e.status === 'external') ? `<small>${tr('项目原件只保留位置和指纹，需回原项目核对。')}</small>` : ''}
   </section>`;
 }
 function auditPanel(r) {
-  return `<section class="exp-section exp-review"><header><h3>本人审核 ${reviewTag(r)}</h3>${reviewButtons(r, 'experiment')}</header>
-    <p class="exp-muted">${r.effective ? '本版研究判断已由本人复核。' : '本版仅供核对，不能作为当前有效判断。'}
-    ${!r.actions.includes('approve') && r.review === 'pending' ? '复核前需有结果、判断和可核对的原件。' : ''}
-    复核实验不授权 Agent 使用策略，策略须在策略库单独审核。
-    <a href="#strategies/${encodeURIComponent(r.project)}?evidence=${encodeURIComponent(r.id)}">查看关联策略</a></p>
+  return `<section class="exp-section exp-review"><header><h3>${tr('本人审核')} ${reviewTag(r)}</h3>${reviewButtons(r, 'experiment')}</header>
+    <p class="exp-muted">${r.effective ? tr('本版研究判断已由本人复核。') : tr('本版仅供核对，不能作为当前有效判断。')}
+    ${!r.actions.includes('approve') && r.review === 'pending' ? tr('复核前需有结果、判断和可核对的原件。') : ''}
+    ${tr('复核实验不授权 Agent 使用策略，策略须在策略库单独审核。')}
+    <a href="#strategies/${encodeURIComponent(r.project)}?evidence=${encodeURIComponent(r.id)}">${tr('查看关联策略')}</a></p>
     ${
       r.history.length
-        ? `<details open><summary>审核记录 · ${r.history.length}</summary>
+        ? `<details open><summary>${tr('审核记录')} · ${r.history.length}</summary>
     ${r.history
       .map(
         (h) => `<div><small>${esc(timeOf(h.time))} · ${esc(experimentActions[h.action] || h.action)}</small>
@@ -396,56 +400,58 @@ function record(r, byId, sources, selection, atlas) {
   const related = relations(r, byId);
   return `<article class="exp-record">
     <header><div class="exp-meta">${statusTag(r)}${reviewTag(r)}<span>${esc(r.stage)}</span><span class="record-version" title="${esc(nameOf(r))}">${esc(r.version)}</span></div>
-      <div class="exp-meta">${itemActions(r, 'experiment')}<button class="quiet" data-exp="copy">${icon('link', 15)}复制链接</button></div></header>
+      <div class="exp-meta">${itemActions(r, 'experiment')}<button class="quiet" data-exp="copy">${icon('link', 15)}${tr('复制链接')}</button></div></header>
     <h2>${esc(r.title)}</h2><p class="exp-question">${esc(r.question)}</p>
     <div class="exp-meta">
       ${r.at ? `<time title="${esc(r.at)}">${esc(stamp(r.at))}</time>` : ''}${r.author ? `<span>${esc(r.author)}</span>` : ''}
       ${place ? `<a href="${projectURL(place.id)}">${icon('network', 14)}${esc(place.label)}</a>` : ''}
       ${r.topic ? `<a title="${esc(r.topic)}" href="#wiki/${encodeURIComponent(r.topic)}">${esc(topic?.branch.label || r.topic.split('/').join(' / '))}</a>` : ''}
-      ${mentions.map((m) => `<a href="#study/${encodeURIComponent(m.path)}">${icon('book', 14)}反馈中的研读稿 · ${esc(m.path.split('/').at(-1))}</a>`).join('')}
+      ${mentions.map((m) => `<a href="#study/${encodeURIComponent(m.path)}">${icon('book', 14)}${tr('反馈中的研读稿')} · ${esc(m.path.split('/').at(-1))}</a>`).join('')}
     </div>
-    <nav class="exp-shortcuts" aria-label="实验内容">
-      ${r.metrics.length || baseline?.metrics.length ? '<button class="quiet" data-exp="values">实验指标</button>' : ''}
-      <button class="quiet" data-exp="control">控制变量</button>
-      ${related ? '<button class="quiet" data-exp="links">版本关系</button>' : ''}
-      <button class="quiet" data-exp="proof">${icon('book', 14)}原始实验 · ${r.evidence.length}</button>
-      <button class="quiet" data-exp="review">审核记录</button>
-      <a class="quiet" href="#strategies/${encodeURIComponent(r.project)}?from=${encodeURIComponent(r.id)}">${icon('target', 14)}提议升格为策略</a>
+    <nav class="exp-shortcuts" aria-label="${tr('实验内容')}">
+      ${r.metrics.length || baseline?.metrics.length ? `<button class="quiet" data-exp="values">${tr('实验指标')}</button>` : ''}
+      <button class="quiet" data-exp="control">${tr('控制变量')}</button>
+      ${related ? `<button class="quiet" data-exp="links">${tr('版本关系')}</button>` : ''}
+      <button class="quiet" data-exp="proof">${icon('book', 14)}${tr('原始实验')} · ${r.evidence.length}</button>
+      <button class="quiet" data-exp="review">${tr('审核记录')}</button>
+      <a class="quiet" href="#strategies/${encodeURIComponent(r.project)}?from=${encodeURIComponent(r.id)}">${icon('target', 14)}${tr('提议升格为策略')}</a>
     </nav>
     ${r.warnings.length ? `<ul class="exp-warnings">${r.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
     <div class="exp-findings">
-      ${note('结果', r.result)}
-      ${note('阶段性判断' + (r.effective ? '' : '\n' + reviewName(r)), r.conclusion)}
-      ${note('反馈', r.feedback)}
-      ${note('限制与反例', r.limitations)}
-      ${note('下一步', r.next)}
+      ${note(tr('结果'), r.result)}
+      ${note(tr('阶段性判断') + (r.effective ? '' : '\n' + reviewName(r)), r.conclusion)}
+      ${note(tr('反馈'), r.feedback)}
+      ${note(tr('限制与反例'), r.limitations)}
+      ${note(tr('下一步'), r.next)}
     </div>
     ${measurements(r, baseline, selection)}
     ${controlPanel(r, reference)}
-    ${r.hypothesis || r.method ? `<section class="exp-section"><h3>实验设计</h3>${note('假设', r.hypothesis)}${note('方法', r.method)}</section>` : ''}
-    ${related ? `<section class="exp-section exp-links"><h3>版本关系</h3>${related}</section>` : ''}
+    ${r.hypothesis || r.method ? `<section class="exp-section"><h3>${tr('实验设计')}</h3>${note(tr('假设'), r.hypothesis)}${note(tr('方法'), r.method)}</section>` : ''}
+    ${related ? `<section class="exp-section exp-links"><h3>${tr('版本关系')}</h3>${related}</section>` : ''}
     ${proofPanel(r, sources)}
     ${auditPanel(r)}
-    <footer class="exp-meta">记录于 ${esc(timeOf(r.created))}</footer>
+    <footer class="exp-meta">${tr('记录于')} ${esc(timeOf(r.created))}</footer>
   </article>`;
 }
 function followUps(items, queue, byId) {
-  return `<article class="exp-wide"><h2>后续验证</h2>
-    <p class="exp-muted">只列出仍需推进的实验，按记录回原项目核对进度。已撤回、失效或被替代的版本仍可从版本脉络查看。</p>
-    ${queue.length ? `<section class="exp-section"><h3>等待本人复核</h3><p>${queue.map((r) => recordLink(r)).join('、')}</p></section>` : ''}
+  return `<article class="exp-wide"><h2>${tr('后续验证')}</h2>
+    <p class="exp-muted">${tr('只列出仍需推进的实验，按记录回原项目核对进度。已撤回、失效或被替代的版本仍可从版本脉络查看。')}</p>
+    ${queue.length ? `<section class="exp-section"><h3>${tr('等待本人复核')}</h3><p>${queue.map((r) => recordLink(r)).join(tr('、'))}</p></section>` : ''}
     ${
       items
         .map((task) => {
           const r = byId.get(task.id);
           return `<section class="exp-section"><div class="exp-meta"><strong>${esc(nextSteps[task.action])}</strong>${statusTag(r)}${reviewTag(r)}${esc(nameOf(r))}</div>
-        <h3>${recordLink(r)} ${icon('next', 15)}</h3>${note('问题', r.question)}
-        ${note('限制与反例', r.limitations)}${note('下一步', task.next)}
-        ${note('可比性缺口', task.comparisonGaps.join('、'))}
-        ${task.counteredBy.length ? `<p>反证　${task.counteredBy.map((id) => recordLink(byId.get(id))).join('、')}</p>` : ''}
-        ${task.sourceHashes.length ? `<small>${task.sourceHashes.length} 份原件 · 相比前版有 ${task.newSourceHashes.length} 份不同文件，同一观测仍需去重</small>` : ''}</section>`;
+        <h3>${recordLink(r)} ${icon('next', 15)}</h3>${note(tr('问题'), r.question)}
+        ${note(tr('限制与反例'), r.limitations)}${note(tr('下一步'), task.next)}
+        ${note(tr('可比性缺口'), task.comparisonGaps.join(tr('、')))}
+        ${task.counteredBy.length ? `<p>${tr('反证')}　${task.counteredBy.map((id) => recordLink(byId.get(id))).join(tr('、'))}</p>` : ''}
+        ${task.sourceHashes.length ? `<small>${tr('{0} 份原件 · 相比前版有 {1} 份不同文件，同一观测仍需去重', task.sourceHashes.length, task.newSourceHashes.length)}</small>` : ''}</section>`;
         })
         .join('') ||
-      (!queue.length ? empty('checkCircle', '暂未记录后续验证', '从版本脉络查看各版结果及反例。') : '')
+      (!queue.length
+        ? empty('checkCircle', tr('暂未记录后续验证'), tr('从版本脉络查看各版结果及反例。'))
+        : '')
     }
   </article>`;
 }
@@ -455,9 +461,9 @@ function followUps(items, queue, byId) {
 // assistant APIs and does not put a private query into the shareable URL.
 function findRecord(records) {
   const modal = openModal(
-    `<div class="modal-h"><h2 id="modal-title">查找实验记录</h2>${closeButton()}</div>
-    <div class="modal-body"><label>在当前项目中搜索<input type="search" placeholder="问题、标题、分支或版本" maxlength="180" autocomplete="off"></label>
-    <small aria-live="polite"></small><nav aria-label="匹配的实验"></nav></div>`,
+    `<div class="modal-h"><h2 id="modal-title">${tr('查找实验记录')}</h2>${closeButton()}</div>
+    <div class="modal-body"><label>${tr('在当前项目中搜索')}<input type="search" placeholder="${tr('问题、标题、分支或版本')}" maxlength="180" autocomplete="off"></label>
+    <small aria-live="polite"></small><nav aria-label="${tr('匹配的实验')}"></nav></div>`,
     'exp-search',
   );
   const field = $('input', modal),
@@ -469,8 +475,8 @@ function findRecord(records) {
       return terms.every((term) => text.includes(term));
     });
     $('small', modal).textContent = matches.length
-      ? '共 ' + matches.length + ' 条记录'
-      : '没有匹配的记录，请更换关键词。';
+      ? `${tr('共')} ` + matches.length + ` ${tr('条记录')}`
+      : tr('没有匹配的记录，请更换关键词。');
     results.innerHTML = matches
       .map(
         (r) => `<a href="${esc(recordPath(r.project, r.id))}"><strong>${esc(r.title)}</strong>
@@ -509,13 +515,13 @@ function findRecord(records) {
 
 function importRecords(move) {
   const modal = openModal(
-    `<div class="modal-h"><h2 id="modal-title">导入实验记录</h2>${closeButton()}</div>
-    <div class="modal-body exp-import"><p>选择项目导出的 JSON，或直接粘贴内容。预览不会写入资料库，新增记录仍需本人审核。</p>
-      <label>本地文件<input type="file" accept=".json,application/json"></label>
-      <label>实验记录<textarea rows="6" spellcheck="false" maxlength="8388608"></textarea></label>
+    `<div class="modal-h"><h2 id="modal-title">${tr('导入实验记录')}</h2>${closeButton()}</div>
+    <div class="modal-body exp-import"><p>${tr('选择项目导出的 JSON，或直接粘贴内容。预览不会写入资料库，新增记录仍需本人审核。')}</p>
+      <label>${tr('本地文件')}<input type="file" accept=".json,application/json"></label>
+      <label>${tr('实验记录')}<textarea rows="6" spellcheck="false" maxlength="8388608"></textarea></label>
       <div data-exp-preview aria-live="polite"></div><p class="exp-alert" role="alert"></p>
-    </div><div class="modal-foot"><button class="secondary" data-do="close">取消</button>
-    <button type="button" class="primary" data-submit>预览记录</button></div>`,
+    </div><div class="modal-foot"><button class="secondary" data-do="close">${tr('取消')}</button>
+    <button type="button" class="primary" data-submit>${tr('预览记录')}</button></div>`,
     'exp-modal',
   );
   const file = $('input', modal),
@@ -539,9 +545,9 @@ function importRecords(move) {
       ? spin()
       : pending
         ? pending.added.length
-          ? '确认追加 ' + pending.added.length + ' 条'
-          : '没有新增记录'
-        : '预览记录';
+          ? `${tr('确认追加')} ` + pending.added.length + ` ${unit('条', pending.added.length)}`
+          : tr('没有新增记录')
+        : tr('预览记录');
   }
   function clear() {
     pending = null;
@@ -555,7 +561,7 @@ function importRecords(move) {
     if (!choice) return;
     lock(true);
     try {
-      if (choice.size > 8388608) throw Error('单次文件不能超过 8 MiB。');
+      if (choice.size > 8388608) throw Error(tr('单次文件不能超过 8 MiB。'));
       field.value = await choice.text();
     } catch (err) {
       error.textContent = err.message;
@@ -578,8 +584,8 @@ function importRecords(move) {
         modal.close();
         toast(
           saved.added.length
-            ? '已追加 ' + saved.added.length + ' 条记录，研究判断待复核。'
-            : '这些记录已保存，无需重复追加。',
+            ? `${tr('已追加')} ` + saved.added.length + ` ${tr('条记录，研究判断待复核。')}`
+            : tr('这些记录已保存，无需重复追加。'),
         );
         move(recordPath(data.project, added.at(-1)).slice(1));
         return;
@@ -588,7 +594,7 @@ function importRecords(move) {
       try {
         data = JSON.parse(field.value.trim());
       } catch {
-        throw Error('无法解析 JSON，请检查文件或粘贴内容。');
+        throw Error(tr('无法解析 JSON，请检查文件或粘贴内容。'));
       }
       const { token, added, duplicates, project, projectLabel, records } = await post(
         'experiment-preview',
@@ -596,15 +602,15 @@ function importRecords(move) {
       );
       pending = { token, added, data };
       const fresh = new Set(added);
-      preview.innerHTML = `<strong>${esc(projectLabel || project)} · 新增 ${added.length} 条 · 重复 ${duplicates.length} 条</strong>
+      preview.innerHTML = `<strong>${esc(projectLabel || project)} · ${tr('新增 {0} 条 · 重复 {1} 条', added.length, duplicates.length)}</strong>
         <ul>${records
           .map(
             (
               r,
-            ) => `<li><small>${fresh.has(r.id) ? '新增' : '跳过重复'} · ${esc(nameOf(r))} · ${esc(statuses[r.status])}
-        · ${r.metrics.length} 个数值 · ${r.evidence.length} 条依据</small><details><summary>${esc(r.title)}</summary>
-          ${note('问题', r.question)}${note('改动', r.change)}${note('结果', r.result)}
-          ${note('注意', r.warnings.join(' '))}</details></li>`,
+            ) => `<li><small>${fresh.has(r.id) ? tr('新增') : tr('跳过重复')} · ${esc(nameOf(r))} · ${esc(statuses[r.status])}
+        · ${r.metrics.length} ${tr('个数值 · {0} 条依据', r.evidence.length)}</small><details><summary>${esc(r.title)}</summary>
+          ${note(tr('问题'), r.question)}${note(tr('改动'), r.change)}${note(tr('结果'), r.result)}
+          ${note(tr('注意'), r.warnings.join(' '))}</details></li>`,
           )
           .join('')}</ul>`;
       preview.scrollIntoView({ block: 'nearest' });
@@ -642,17 +648,17 @@ function excerpt(rows, byId) {
   const paired = !!base && hasPair(r);
   const items = metricPairs(r, base).filter((p) => (paired ? p.diff?.comparable : p.b));
   const picked = items.slice(0, 3);
-  return `<section class="exp-section exp-sample"><header><h3>${paired ? '基线对照' : '测量记录'}</h3>
-    <a class="quiet" href="${recordPath(r.project, r.id)}?metric=">查看全部指标 ${icon('next', 14)}</a></header>
-   <div class="exp-meta"><span>${paired ? '本版' : '记录'} · ${recordLink(r)}</span>${paired ? `<span>基线 · ${recordLink(base)}</span>` : ''}</div>
-   ${base && !paired ? '<p class="exp-caution">基线口径不一致，仅显示本版原值。</p>' : ''}
-   <small class="exp-horizontal-hint" hidden>左右滑动查看完整数字。</small>
-   <div class="exp-scroll" role="region" tabindex="0" aria-label="测量摘录"><table>
-    <thead><tr><th scope="col">指标${items.length > picked.length ? ` · 前 ${picked.length} / ${items.length} 项` : ''}</th>${paired ? '<th scope="col">基线</th>' : ''}<th scope="col">本版</th>${paired ? '<th scope="col">差值</th>' : ''}</tr></thead>
+  return `<section class="exp-section exp-sample"><header><h3>${paired ? tr('基线对照') : tr('测量记录')}</h3>
+    <a class="quiet" href="${recordPath(r.project, r.id)}?metric=">${tr('查看全部指标')} ${icon('next', 14)}</a></header>
+   <div class="exp-meta"><span>${paired ? tr('本版') : tr('记录')} · ${recordLink(r)}</span>${paired ? `<span>${tr('基线')} · ${recordLink(base)}</span>` : ''}</div>
+   ${base && !paired ? `<p class="exp-caution">${tr('基线口径不一致，仅显示本版原值。')}</p>` : ''}
+   <small class="exp-horizontal-hint" hidden>${tr('左右滑动查看完整数字。')}</small>
+   <div class="exp-scroll" role="region" tabindex="0" aria-label="${tr('测量摘录')}"><table>
+    <thead><tr><th scope="col">${tr('指标')}${items.length > picked.length ? ` · ${tr('前 {0} / {1} 项', picked.length, items.length)}` : ''}</th>${paired ? `<th scope="col">${tr('基线')}</th>` : ''}<th scope="col">${tr('本版')}</th>${paired ? `<th scope="col">${tr('差值')}</th>` : ''}</tr></thead>
     <tbody>${picked
       .map(
         ({ metric: m, a, b, diff }) => `<tr>
-      <th scope="row">${esc([m.name, m.period].filter(Boolean).join(' · '))}<small>分母 / 样本 ${esc(m.denominator)}${m.basis ? ' · ' + esc(m.basis) : ''}</small></th>
+      <th scope="row">${esc([m.name, m.period].filter(Boolean).join(' · '))}<small>${tr('分母 / 样本')} ${esc(m.denominator)}${m.basis ? ' · ' + esc(m.basis) : ''}</small></th>
       ${paired ? metricCell(a, { commonDenominator: true }) : ''}${metricCell(b, { commonDenominator: true })}${paired ? deltaCell(diff) : ''}</tr>`,
       )
       .join('')}</tbody></table></div></section>`;
@@ -664,8 +670,8 @@ function brief(rows, byId, sources, atlas) {
   const place = atlas.projects.find((p) => p.projects.includes(last.project));
   const related = atlas.groups.find((g) => g.project === last.project && g.name === questionOf(last));
   return `<article class="exp-brief">
-   <header><div class="exp-meta">${statusTag(last)}${reviewTag(last)}<span>${rows.length} 条记录</span></div>
-     <a class="secondary" data-open-record href="${recordPath(last.project, last.id)}">查看记录 ${icon('next', 15)}</a></header>
+   <header><div class="exp-meta">${statusTag(last)}${reviewTag(last)}<span>${tr('{0} 条记录', rows.length)}</span></div>
+     <a class="secondary" data-open-record href="${recordPath(last.project, last.id)}">${tr('查看记录')} ${icon('next', 15)}</a></header>
    <h2>${esc(questionOf(last))}</h2>
    ${
      place
@@ -673,21 +679,21 @@ function brief(rows, byId, sources, atlas) {
     ${related ? `<a href="#wiki/${encodeURIComponent(related.path)}">${icon('book', 14)}${esc(atlas.locate(related.path)?.branch.label || related.path)}</a>` : ''}</div>`
        : ''
    }
-   ${first.question !== questionOf(last) ? note('最初的问题', first.question) : ''}
-   <section class="exp-observation"><div class="exp-meta">最近收录 · ${recordLink(last)}</div>
-     <p>${esc(last.result || '尚未记录结果。')}</p>
-     ${note(last.effective ? '已审判断' : '记录中的判断 · ' + reviewName(last), last.conclusion)}
-     ${note('局限', last.limitations)}${note('下一步', last.next)}
-     ${last.warnings.length ? `<p class="exp-muted">依据状态 · ${esc(last.warnings.join(' '))}</p>` : ''}</section>
-   ${files('相关原文与数据', refs)}
+   ${first.question !== questionOf(last) ? note(tr('最初的问题'), first.question) : ''}
+   <section class="exp-observation"><div class="exp-meta">${tr('最近收录')} · ${recordLink(last)}</div>
+     <p>${esc(last.result || tr('尚未记录结果。'))}</p>
+     ${note(last.effective ? tr('已审判断') : `${tr('记录中的判断')} · ` + reviewName(last), last.conclusion)}
+     ${note(tr('局限'), last.limitations)}${note(tr('下一步'), last.next)}
+     ${last.warnings.length ? `<p class="exp-muted">${tr('依据状态')} · ${esc(last.warnings.join(' '))}</p>` : ''}</section>
+   ${files(tr('相关原文与数据'), refs)}
    ${excerpt(rows, byId)}
-   <section class="exp-section exp-milestones"><header><h3>研究经过</h3>
-   <a class="quiet" href="${recordPath(last.project, last.id)}?view=compare">多版对照 ${icon('next', 14)}</a></header>
+   <section class="exp-section exp-milestones"><header><h3>${tr('研究经过')}</h3>
+   <a class="quiet" href="${recordPath(last.project, last.id)}?view=compare">${tr('多版对照')} ${icon('next', 14)}</a></header>
    ${rows
      .toReversed()
      .map(
        (r) => `<a href="${recordPath(r.project, r.id)}">
-      <div class="exp-meta">${statusTag(r)}<span>${esc(r.stage || r.version)}</span>${r.counteredBy.length ? '<span class="exp-alert">有反证</span>' : ''}${r.supersededBy.length ? '<span>已有新版</span>' : ''}<span>${reviewName(r)}</span></div>
+      <div class="exp-meta">${statusTag(r)}<span>${esc(r.stage || r.version)}</span>${r.counteredBy.length ? `<span class="exp-alert">${tr('有反证')}</span>` : ''}${r.supersededBy.length ? `<span>${tr('已有新版')}</span>` : ''}<span>${reviewName(r)}</span></div>
       <strong>${esc(r.title)}</strong>${r.result && r !== last ? `<p>${esc(r.result)}</p>` : ''}${icon('next', 16)}
     </a>`,
      )
@@ -697,32 +703,35 @@ function overview(project, records, groups, selected, byId, sources, atlas) {
   const all = originals(records, sources);
   const cited = new Set(records.flatMap((r) => r.evidence.map((e) => e.item)));
   const extra = [...sources.values()].filter((d) => d.linked?.project === project && !cited.has(d.id));
-  return `<section class="exp-summary" aria-label="项目总览">
+  return `<section class="exp-summary" aria-label="${tr('项目总览')}">
     <div class="exp-totals">${[
-      [groups.size, '个问题'],
-      [records.length, '条记录'],
-      [all.length, '份引用原件'],
-      [records.filter(filters.failed).length, '条失败或无定论'],
-      [records.filter(filters.effective).length, '条已审生效'],
+      [groups.size, tr('个问题')],
+      [records.length, tr('条记录')],
+      [all.length, tr('份引用原件')],
+      [records.filter(filters.failed).length, tr('条失败或无定论')],
+      [records.filter(filters.effective).length, tr('条已审生效')],
     ]
       .map(([n, t]) => `<span><b>${n}</b> ${t}</span>`)
       .join('')}</div>
-    <a class="quiet" href="#library?project=${encodeURIComponent(project)}">项目资料 ${icon('next', 14)}</a></section>
+    <a class="quiet" href="#library?project=${encodeURIComponent(project)}">${tr('项目资料')} ${icon('next', 14)}</a></section>
     <div class="exp-index"><aside>
-    ${files('配套数据', extra, '保存在这个项目中，未被当前实验直接引用。')}
-    <header><strong>研究问题</strong><small>最近收录在前</small></header>
-    ${groups.size > 6 ? `<label class="exp-narrow">${icon('search', 16)}<input type="search" placeholder="筛选研究问题" aria-label="筛选研究问题"></label>` : ''}
-    <nav aria-label="研究问题">${[...groups]
+    ${files(tr('配套数据'), extra, tr('保存在这个项目中，未被当前实验直接引用。'))}
+    <header><strong>${tr('研究问题')}</strong><small>${tr('最近收录在前')}</small></header>
+    ${groups.size > 6 ? `<label class="exp-narrow">${icon('search', 16)}<input type="search" placeholder="${tr('筛选研究问题')}" aria-label="${tr('筛选研究问题')}"></label>` : ''}
+    <nav aria-label="${tr('研究问题')}">${[...groups]
       .map(([name, items]) => {
         const count = items.filter(filters.failed).length;
         return `<button data-exp="group" data-id="${esc(items[0].id)}" aria-pressed="${name === questionOf(selected)}"><strong>${esc(name)}</strong>
-      <small>${items.length} 条记录 · ${originals(items, sources).length} 份原件${count ? ' · ' + count + ' 条失败或无定论' : ''}</small></button>`;
+      <small>${tr('{0} 条记录 · {1} 份原件', items.length, originals(items, sources).length)}${count ? ' · ' + count + ` ${tr('条失败或无定论')}` : ''}</small></button>`;
       })
-      .join('')}<p class="exp-muted" hidden>没有匹配的问题</p></nav>
+      .join('')}<p class="exp-muted" hidden>${tr('没有匹配的问题')}</p></nav>
     ${choose(
       'overview',
-      '研究问题',
-      [...groups].map(([q, items]) => [items[0].id, q + ' · ' + items.length + ' 条']),
+      tr('研究问题'),
+      [...groups].map(([q, items]) => [
+        items[0].id,
+        q + ' · ' + items.length + ` ${unit('条', items.length)}`,
+      ]),
       groups.get(questionOf(selected))[0].id,
     )}
     </aside><div class="exp-detail">${brief(groups.get(questionOf(selected)), byId, sources, atlas)}</div></div>`;
@@ -744,9 +753,9 @@ export async function experiments(main, hash, move, docs, atlas) {
   ) {
     main.innerHTML = empty(
       'info',
-      '找不到这个实验',
-      '请核对项目和版本是否还在本机资料库中。',
-      '<a href="#experiments" class="secondary">查看现有项目</a>',
+      tr('找不到这个实验'),
+      tr('请核对项目和版本是否还在本机资料库中。'),
+      `<a href="#experiments" class="secondary">${tr('查看现有项目')}</a>`,
     );
     return;
   }
@@ -786,43 +795,50 @@ export async function experiments(main, hash, move, docs, atlas) {
   function render() {
     frame.classList.remove('exp-open');
     const views = [
-      ['line', '版本脉络'],
-      ['compare', '多版对照'],
-      ['follow', '后续验证 ' + (next.length + queue.length)],
+      ['line', tr('版本脉络')],
+      ['compare', tr('多版对照')],
+      ['follow', `${tr('后续验证')} ` + (next.length + queue.length)],
     ];
-    frame.innerHTML = `<header class="exp-top"><h1>实验研究</h1>
+    frame.innerHTML = `<header class="exp-top"><h1>${tr('实验研究')}</h1>
       ${
         projects.length
           ? choose(
               'project',
-              '研究项目',
-              projects.map((p) => [p.project, (p.projectLabel || p.project) + ' · ' + p.total + ' 条']),
+              tr('研究项目'),
+              projects.map((p) => [
+                p.project,
+                (p.projectLabel || p.project) + ' · ' + p.total + ` ${unit('条', p.total)}`,
+              ]),
               project,
             )
           : ''
       }
       <span class="spacer"></span>
-      ${records.length > 1 ? `<button class="quiet" title="查找实验记录" aria-label="查找实验记录" data-exp="find">${icon('search', 16)}<span>查找记录</span></button>` : ''}
-      <button class="secondary" data-exp="import" aria-label="导入实验记录">${icon('tray', 16)}导入记录</button></header>
+      ${records.length > 1 ? `<button class="quiet" title="${tr('查找实验记录')}" aria-label="${tr('查找实验记录')}" data-exp="find">${icon('search', 16)}<span>${tr('查找记录')}</span></button>` : ''}
+      <button class="secondary" data-exp="import" aria-label="${tr('导入实验记录')}">${icon('tray', 16)}${tr('导入记录')}</button></header>
       ${
         !current
-          ? empty('flask', '还没有实验记录', '导入一个研究项目，按问题查看各个版本的改动、结果和原始依据。')
+          ? empty(
+              'flask',
+              tr('还没有实验记录'),
+              tr('导入一个研究项目，按问题查看各个版本的改动、结果和原始依据。'),
+            )
           : index
             ? (projects.length <= 5
-                ? `<nav class="exp-projects" aria-label="切换项目">${projects.map((p) => `<a href="${recordPath(p.project)}" ${p.project === project ? 'aria-current="page"' : ''}>${esc(p.projectLabel || p.project)} <small>${p.total}</small></a>`).join('')}</nav>`
+                ? `<nav class="exp-projects" aria-label="${tr('切换项目')}">${projects.map((p) => `<a href="${recordPath(p.project)}" ${p.project === project ? 'aria-current="page"' : ''}>${esc(p.projectLabel || p.project)} <small>${p.total}</small></a>`).join('')}</nav>`
                 : '') + overview(project, records, groups, current, byId, sources, atlas)
             : `<div class="exp-nav">
-         <label><a class="exp-back" href="${recordPath(project)}?group=${encodeURIComponent(current.id)}">${icon('prev', 14)}项目总览</a>${choose(
+         <label><a class="exp-back" href="${recordPath(project)}?group=${encodeURIComponent(current.id)}">${tr('{0}项目总览', icon('prev', 14))}</a>${choose(
            'question',
-           '研究问题',
-           [...groups].map(([q, items]) => [items[0].id, q + ' · ' + items.length + ' 版']),
+           tr('研究问题'),
+           [...groups].map(([q, items]) => [items[0].id, q + ' · ' + items.length + ` ${tr('版')}`]),
            scope[0].id,
          )}</label>
-         <div class="seg" role="group" aria-label="研究视图">${views.map(([v, label]) => `<button aria-pressed="${mode === v}" data-view="${v}">${label}</button>`).join('')}</div>
+         <div class="seg" role="group" aria-label="${tr('研究视图')}">${views.map(([v, label]) => `<button aria-pressed="${mode === v}" data-view="${v}">${label}</button>`).join('')}</div>
         </div>
         ${
           mode === 'line'
-            ? `<button class="exp-browse" data-exp="browse" aria-expanded="false" aria-controls="exp-sidebar">${icon('list', 16)}查看版本 · ${scope.length} 版 · ${unique(scope.map((r) => r.branch)).length} 条分支 ${icon('down', 14)}</button>
+            ? `<button class="exp-browse" data-exp="browse" aria-expanded="false" aria-controls="exp-sidebar">${icon('list', 16)}${tr('查看版本 · {0} 版 · {1} 条分支', scope.length, unique(scope.map((r) => r.branch)).length)} ${icon('down', 14)}</button>
         <div class="exp-body"><aside id="exp-sidebar">${timeline(scope, current, branch, filter, address)}</aside>
           <div class="exp-detail">${record(current, byId, sources, metric, atlas)}</div></div>`
             : `<div class="exp-detail">${mode === 'compare' ? comparison(scope, byId, metric) : followUps(next, queue, byId)}</div>`

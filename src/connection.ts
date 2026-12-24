@@ -1,3 +1,4 @@
+import { language } from './locale.ts';
 import { dirname, join, resolve } from 'node:path';
 import { projectId } from './projects.ts';
 import { ensure } from './parse.ts';
@@ -28,7 +29,11 @@ export function connection(dir: string, options: { mode?: unknown; project?: unk
       library: {
         command: join(project, 'library'),
         args,
-        env: { LIBRARY_HOME: dir, PATH: dirname(process.execPath) + ':/usr/bin:/bin' },
+        env: {
+          LIBRARY_LANG: language(),
+          LIBRARY_HOME: dir,
+          PATH: dirname(process.execPath) + ':/usr/bin:/bin',
+        },
       },
     },
   };

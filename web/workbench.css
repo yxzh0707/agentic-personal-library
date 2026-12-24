@@ -2010,3 +2010,71 @@ dialog.frame-modal {
     padding: 9px 4px;
   }
 }
+
+.local .language-button + #theme {
+  margin-left: 0;
+}
+.local {
+  gap: 8px;
+}
+.local #signal {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.local:lang(en) {
+  gap: 6px;
+  font-size: 12px;
+  padding-inline: 20px 10px;
+}
+.local:lang(en) .language-button,
+.local:lang(en) #theme {
+  width: 32px;
+  height: 32px;
+}
+@container desk (width > 930px) {
+  .compact-rail .local {
+    flex-direction: column;
+    gap: 3px;
+  }
+}
+:lang(en) .agent-launch span span {
+  display: none;
+}
+:lang(en) .add-source,
+:lang(en) .agent-launch {
+  white-space: nowrap;
+}
+:lang(en) .agent-head .agent-service {
+  font-size: 11px;
+}
+:lang(en) .agent-controls [data-clear-assistant] span {
+  display: none;
+}
+:lang(en) .agent-head h2 {
+  font-size: 15px;
+  white-space: nowrap;
+}
+:lang(en) .agent-tabs button {
+  font-size: 13px;
+  white-space: nowrap;
+}
+@container assistant (height < 570px) {
+  :lang(en) .agent-tabs {
+    gap: clamp(7px, 3cqi, 16px);
+  }
+  :lang(en) .agent-tabs button {
+    font-size: clamp(12px, 3.6cqi, 13px);
+  }
+  :lang(en) .agent-controls .square {
+    width: 29px;
+  }
+  :lang(en) .agent-controls {
+    gap: 0;
+  }
+  :lang(en) .agent-head h2 {
+    display: none;
+  }
+}
+:lang(en) .agent-box select {
+  text-overflow: ellipsis;
+}

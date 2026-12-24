@@ -1,3 +1,4 @@
+import { tr, sourceLocation, sourceWarning } from './locale.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { codeFilter } from './knowledge.ts';
 import { localData } from './local.ts';
@@ -101,7 +102,7 @@ function cardData(p: ReturnType<typeof preview>, names: Labels, reading: ReturnT
       quote: c.quote,
       role: c.role,
       kind: c.kind,
-      location: c.location,
+      location: sourceLocation(c.location),
       time: c.time,
     })),
     revision: p.revision,
@@ -111,10 +112,10 @@ function cardData(p: ReturnType<typeof preview>, names: Labels, reading: ReturnT
     warnings: reading
       ? p.warnings.map((w) =>
           w.startsWith('仅收录网页选摘')
-            ? '本机留有网页文字副本，供核对上下文。审核和检索范围限于选摘。'
-            : w,
+            ? tr('本机留有网页文字副本，供核对上下文。审核和检索范围限于选摘。')
+            : sourceWarning(w),
         )
-      : p.warnings,
+      : p.warnings.map(sourceWarning),
   };
 }
 export function catalogue(db: DatabaseSync, labels: Labels) {
@@ -176,7 +177,7 @@ export function generic(parts: Part[], kind: string) {
     b.positions.push({ n: p.n, start: 0, end: p.text.length });
     b.role = p.role;
     b.time = p.time;
-    b.location = p.at;
+    b.location = sourceLocation(p.at);
     if (kind === 'code') b.kind = 'code';
     else if (kind === 'conversation' || kind === 'memory') b.kind = 'turn';
     else if (/^#{1,6} /.test(p.text)) b.kind = 'header-two';

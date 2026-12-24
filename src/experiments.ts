@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 // Immutable records and owner decisions share the existing event journal.
 // Events have no item id: neither the original-text index nor the reviewed
 // knowledge, experience and reflection pipelines consume research notes.
@@ -31,8 +32,9 @@ type Decision = { time: string; action: Action; feedback: string; stamp: string 
 type Node = { record: Experiment; created: string; history: Decision[] };
 type Journal = { project: string; projectLabel: string; last: number; nodes: Map<string, Node> };
 const changed = '实验、证据或审阅状态已发生变化，请重新预览';
-export const experimentPolicy =
-  '仅供研究。采纳仅代表本人确认这条研究判断，不能作为策略或执行指令，也不授予交易权限。';
+export const experimentPolicy = tr(
+  '仅供研究。采纳仅代表本人确认这条研究判断，不能作为策略或执行指令，也不授予交易权限。',
+);
 
 // Hold a consistent view of the journal and source versions across the reads.
 // This also works on connections opened with PRAGMA query_only.
@@ -355,17 +357,20 @@ function graph(db: DatabaseSync, state: Journal) {
       refs
         .slice(0, 3)
         .map((ref) => '「' + state.nodes.get(ref)!.record.title + '」')
-        .join('、') + (refs.length > 3 ? '等 ' + refs.length + ' 条' : '');
+        .join('、') + (refs.length > 3 ? tr('等 ') + refs.length + tr(' 条') : '');
     const warnings: string[] = [];
-    if (!pinned.length) warnings.push('尚无可核对的库内原件。');
-    if (pinned.length < evidence.length) warnings.push('外部证据仅保留位置和指纹，内容未核对。');
-    if (pinned.some((e) => unavailable(e.status))) warnings.push('所引原件已撤回、被拒绝或不可用。');
-    if (independentEvidence < evidence.length) warnings.push('同一份材料的不同位置只计一份证据。');
-    if (conflicts.length) warnings.push('出现反证，需核对 ' + titles(conflicts) + '。');
-    if (replacements.length) warnings.push('有后续替代版本 ' + titles(replacements) + '，请复核适用范围。');
-    if (upstreamBlocked) warnings.push('上游实验、基线或所引原件已被削弱、撤回或失效，不能沿用原判断。');
-    else if (upstreamChallenge) warnings.push('上游实验或基线有新的反证、替代或待复核变化，请检查依据。');
-    if (comparisons.some((c) => !c.comparable)) warnings.push('部分指标不具备比较条件，未计算差额。');
+    if (!pinned.length) warnings.push(tr('尚无可核对的库内原件。'));
+    if (pinned.length < evidence.length) warnings.push(tr('外部证据仅保留位置和指纹，内容未核对。'));
+    if (pinned.some((e) => unavailable(e.status))) warnings.push(tr('所引原件已撤回、被拒绝或不可用。'));
+    if (independentEvidence < evidence.length) warnings.push(tr('同一份材料的不同位置只计一份证据。'));
+    if (conflicts.length) warnings.push(tr('出现反证，需核对 ') + titles(conflicts) + '。');
+    if (replacements.length)
+      warnings.push(tr('有后续替代版本 ') + titles(replacements) + tr('，请复核适用范围。'));
+    if (upstreamBlocked)
+      warnings.push(tr('上游实验、基线或所引原件已被削弱、撤回或失效，不能沿用原判断。'));
+    else if (upstreamChallenge)
+      warnings.push(tr('上游实验或基线有新的反证、替代或待复核变化，请检查依据。'));
+    if (comparisons.some((c) => !c.comparable)) warnings.push(tr('部分指标不具备比较条件，未计算差额。'));
     const eligible =
       !!r.conclusion &&
       !!r.result &&
@@ -375,7 +380,7 @@ function graph(db: DatabaseSync, state: Journal) {
       !upstreamBlocked;
     const effective = review === 'approved' && eligible && history.at(-1)?.stamp === stamp;
     if (review === 'approved' && !effective)
-      warnings.push('依据或关联记录有变化，原决定暂停生效，需本人重新核对。');
+      warnings.push(tr('依据或关联记录有变化，原决定暂停生效，需本人重新核对。'));
     const actions: Action[] =
       review === 'trashed'
         ? []
@@ -540,7 +545,7 @@ function select(db: DatabaseSync, name?: string, filters: Filters = {}, history 
       if (!live(row.baseline)) {
         row.comparisons = [];
         row.baseline = '';
-        row.warnings.push('对照记录已移入回收站，暂停比较。');
+        row.warnings.push(tr('对照记录已移入回收站，暂停比较。'));
       }
       if (!live(row.supersedes)) row.supersedes = '';
       for (const key of ['parents', 'contradicts', 'children', 'counteredBy', 'supersededBy'] as const)

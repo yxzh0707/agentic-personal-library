@@ -10,6 +10,7 @@
     <title>Agentic Personal Library · 知识工作台</title>
     <link rel="icon" href="/mark.svg" type="image/svg+xml" />
     <script src="/theme.js"></script>
+    <script type="module" src="/i18n.js"></script>
     <link rel="stylesheet" href="/palette.css" />
     <link rel="stylesheet" href="/workbench.css" />
     <link rel="stylesheet" href="/decisions.css" />
@@ -30,13 +31,24 @@
       <aside class="rail" id="rail">
         <div class="identity">
           <a href="#feed" aria-label="Agentic Personal Library · 个人知识库首页"
-            ><img src="/mark.svg" alt="" width="34" height="34" /><span class="library-name">Agentic <small>Personal Library</small></span></a
+            ><img src="/mark.svg" alt="" width="34" height="34" /><span class="library-name"
+              >Agentic <small>Personal Library</small></span
+            ></a
           >
           <button class="square mobile" data-icon="close" data-do="hide" aria-label="关闭侧栏"></button>
         </div>
         <nav id="navigation" aria-label="工作台导航"></nav>
         <div class="local">
           <span class="status-dot"></span><span id="signal">本机资料库</span>
+          <button
+            type="button"
+            class="square language-button"
+            data-language
+            aria-haspopup="dialog"
+            title="语言 · Language"
+            aria-label="语言 · Language"
+            data-icon="globe"
+          ></button>
           <button
             class="square"
             data-do="theme"

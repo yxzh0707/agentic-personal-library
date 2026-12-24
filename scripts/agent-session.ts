@@ -1,3 +1,4 @@
+import { tr, errorMessage } from '../src/locale.ts';
 // Launch one local, tool-based conversation without editing any client config.
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
@@ -43,8 +44,8 @@ try {
 } catch (e) {
   console.error(
     e instanceof Error && /[\u4e00-\u9fff]/u.test(e.message)
-      ? e.message
-      : '请核对参数和资料目录。参考 ./library --help',
+      ? errorMessage(e.message)
+      : tr('请核对参数和资料目录。参考 ./library --help'),
   );
   process.exitCode = 1;
 }

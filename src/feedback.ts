@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 // A task report is an event, never a source, an approval, or a training example.
 // Only explicit task records in this local project participate in handoff.
 import type { DatabaseSync } from 'node:sqlite';
@@ -81,10 +82,10 @@ export function lessonWarnings(db: DatabaseSync, project: string) {
   for (const r of records(db, project)) {
     if (reportStatus(state, r) !== 'current') continue;
     for (const use of r.used)
-      if (use.verdict === 'challenges') warnings.set(use.id, '存在待复核的项目反例，先查看交接');
+      if (use.verdict === 'challenges') warnings.set(use.id, tr('存在待复核的项目反例，先查看交接'));
   }
   const current = new Set(state.lessons.map((e) => e.id));
-  for (const e of state.related) if (!current.has(e.id)) warnings.set(e.id, '依据已换版，需重新核对');
+  for (const e of state.related) if (!current.has(e.id)) warnings.set(e.id, tr('依据已换版，需重新核对'));
   return { warnings, current };
 }
 
@@ -179,7 +180,7 @@ export function handoff(db: DatabaseSync, project: string, input: unknown) {
     context: state.context,
     recheck: recheckItems.length,
     recheckItems: page(recheckItems),
-    policy: '文件为上次同步状态。经验已审，反馈和效果判断仅供复核。历史依据不要沿用，缺失不代表删除。',
+    policy: tr('文件为上次同步状态。经验已审，反馈和效果判断仅供复核。历史依据不要沿用，缺失不代表删除。'),
     total: {
       files: active.length,
       unavailable: unavailable.length,
@@ -303,7 +304,7 @@ export function feedback(db: DatabaseSync, project: string, input: unknown) {
       duplicate,
       canPropose: kind === 'observed',
       status: 'unreviewed',
-      next: '回传可供交接。仅有实测依据的项目回传可以另行提交经验草稿。',
+      next: tr('回传可供交接。仅有实测依据的项目回传可以另行提交经验草稿。'),
     };
   });
 }
@@ -356,20 +357,20 @@ export async function rehearseFeedback() {
       return [{ id: item.id, revision: item.revision, part: 1, quote: line }];
     };
     const report = feedback(db, project, {
-      task: '版本回退',
+      task: tr('版本回退'),
       kind: 'observed',
-      expected: '恢复 A 后交接 A',
-      action: '比较入库顺序和项目交接',
-      result: '按首次入库取到 B，项目实际恢复到 A。',
-      exception: '只检查了同一路径的回退',
-      next: '交接时核对当前文件绑定。',
-      refs: await step(1, '按首次入库取到 B，项目实际恢复到 A。'),
+      expected: tr('恢复 A 后交接 A'),
+      action: tr('比较入库顺序和项目交接'),
+      result: tr('按首次入库取到 B，项目实际恢复到 A。'),
+      exception: tr('只检查了同一路径的回退'),
+      next: tr('交接时核对当前文件绑定。'),
+      refs: await step(1, tr('按首次入库取到 B，项目实际恢复到 A。')),
     });
     const draft = proposeFromFeedback(db, project, {
       id: report.id,
-      title: '版本核对',
-      when: '回退后交接',
-      topics: ['交接'],
+      title: tr('版本核对'),
+      when: tr('回退后交接'),
+      topics: [tr('交接')],
     });
     ensure(!handoff(db, project, {}).lessons.length, '待审隔离失败');
     decideExperience(db, draft.id, 'approved');
@@ -382,16 +383,16 @@ export async function rehearseFeedback() {
       handoff(db, project, {}).files.some((f) => f.id === x.id),
       '复测失败',
     );
-    const refs = await step(2, '第二份文件恢复到 X，交接也指向 X。');
+    const refs = await step(2, tr('第二份文件恢复到 X，交接也指向 X。'));
     feedback(db, project, {
-      task: '另一份文件复测',
+      task: tr('另一份文件复测'),
       kind: 'observed',
       replyTo: report.id,
-      expected: '恢复到 X',
+      expected: tr('恢复到 X'),
       action: lesson.action,
       result: refs[0].quote,
-      exception: '未验证实际业务效果',
-      next: '继续测缺失和移动',
+      exception: tr('未验证实际业务效果'),
+      next: tr('继续测缺失和移动'),
       context: handoff(db, project, {}).context,
       refs,
       considered: [lesson.id],
@@ -404,13 +405,13 @@ export async function rehearseFeedback() {
       simulation: true,
       persisted: false,
       steps: [
-        '稿件 A 改成 B 再恢复 A，按首次入库时间会误取 B，交接正确返回 A。',
-        '第一个 Agent 回传差异，提交的经验在待审期不可调用。',
-        '模拟本人批准后，第二个 Agent 取得该经验，换另一份文件复测。',
-        '第二份文件恢复到 X，交接指向 X。已记录实际采纳和新证据。',
-        '模拟撤回后，下次交接不再提供这条经验。',
+        tr('稿件 A 改成 B 再恢复 A，按首次入库时间会误取 B，交接正确返回 A。'),
+        tr('第一个 Agent 回传差异，提交的经验在待审期不可调用。'),
+        tr('模拟本人批准后，第二个 Agent 取得该经验，换另一份文件复测。'),
+        tr('第二份文件恢复到 X，交接指向 X。已记录实际采纳和新证据。'),
+        tr('模拟撤回后，下次交接不再提供这条经验。'),
       ],
-      limit: '仅验证软件流程。没有读取当前项目记录，也没有向正式库写入反馈或审核结果。',
+      limit: tr('仅验证软件流程。没有读取当前项目记录，也没有向正式库写入反馈或审核结果。'),
     };
   } finally {
     db.close();
