@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 // Archive only original sources. No report, prompt, task transcript or
 // inferred preference is part of the collection or its searchable text.
 import type { DatabaseSync } from 'node:sqlite';
@@ -72,9 +73,12 @@ async function candidate(o: Options, lead: Lead, role: Role): Promise<Candidate 
   const url = safeURL(lead.url);
   if (!url) return;
   const base = { role, lead, url };
-  if (lead.restricted) return { ...base, reason: '网页限制留存' };
+  if (lead.restricted) return { ...base, reason: tr('网页限制留存') };
   if (!supportedLead(lead))
-    return { ...base, reason: !lead.opened ? '仅有检索结果' : !lead.author ? '缺署名' : '未核对原句' };
+    return {
+      ...base,
+      reason: !lead.opened ? tr('仅有检索结果') : !lead.author ? tr('缺署名') : tr('未核对原句'),
+    };
   const linked = o.project
     ? { project: o.project, path: 'research/' + digest(canonical(url)).slice(0, 24) + '.md' }
     : undefined;
@@ -92,7 +96,7 @@ async function candidate(o: Options, lead: Lead, role: Role): Promise<Candidate 
     try {
       const record = await prepareInput({
         ...common,
-        name: '网页正文.md',
+        name: tr('网页正文.md'),
         title: found.title || lead.title || lead.label,
         bytes: Buffer.from(found.body),
       });
@@ -182,7 +186,7 @@ export async function archiveResearch(db: DatabaseSync, o: Options) {
       const address = canonical(url);
       if (!record) {
         if (!seen.has(address) && !links.some((l) => canonical(l.url) === address))
-          link(reason || '仅有链接');
+          link(reason || tr('仅有链接'));
         continue;
       }
       try {
@@ -210,7 +214,7 @@ export async function archiveResearch(db: DatabaseSync, o: Options) {
       );
       // A new excerpt alone is insufficient evidence to replace an entire page.
       if (!page && !matched && current && !String(current.filename).endsWith('.clip.json')) {
-        link('新选摘与已有正文不符，待核对');
+        link(tr('新选摘与已有正文不符，待核对'));
         continue;
       }
       const id = matched ? String(matched.id) : record.id;

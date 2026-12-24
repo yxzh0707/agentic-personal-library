@@ -1,4 +1,5 @@
 const lines = {
+  globe: '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4.2" ry="9"/><path d="M3 12h18"/>',
   search: '<circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>',
   up: '<path d="M12 20V4m-7 7 7-7 7 7"/>',
   down: '<path d="m6 9 6 6 6-6"/>',

@@ -1,3 +1,4 @@
+import { tr } from './i18n.js';
 import { diagramBlocks } from './diagrams.js';
 import { esc, icon } from './icons.js';
 
@@ -47,7 +48,7 @@ function table(text) {
 function parseTable(blocks, i, cited) {
   const first = blocks[i];
   if (first.diagrams || !first.text?.startsWith('|') || first.kind !== 'paragraph') return;
-  const line = first.location?.match(/^(行 \d+.*?) · 1$/);
+  const line = first.location?.match(/^((?:行|Line) \d+.*?) · 1$/);
   const parts = [];
   const rowNumbers = [];
   let text = '',
@@ -158,10 +159,10 @@ export function tableView(b, render = esc, blockIndex) {
     return `<tr${ids ? ` data-row-parts="${ids}"` : ''}>${values.map((v, i) => `<${tag}>${i ? '' : anchors}${render(v)}</${tag}>`).join('')}</tr>`;
   };
   return `<reading-grid><div class="table-pan" hidden>
-    <span>共 ${b.table[0].length} 列 · 可横向滚动</span>
-    <button type="button" aria-label="查看左侧列">${icon('prev', 16)}</button>
-    <button type="button" aria-label="查看右侧列">${icon('next', 16)}</button>
-  </div><div class="reading-table" tabindex="0" role="region" aria-label="原文表格，可横向滚动"><table>
+    <span>${tr('共 {0} 列 · 可横向滚动', b.table[0].length)}</span>
+    <button type="button" aria-label="${tr('查看左侧列')}">${icon('prev', 16)}</button>
+    <button type="button" aria-label="${tr('查看右侧列')}">${icon('next', 16)}</button>
+  </div><div class="reading-table" tabindex="0" role="region" aria-label="${tr('原文表格，可横向滚动')}"><table>
     <thead>${row(b.table[0], 0)}</thead><tbody>${b.table
       .slice(1)
       .map((values, i) => row(values, i + 1))

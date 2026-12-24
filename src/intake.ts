@@ -1,3 +1,4 @@
+import { tr, sourceLocation, sourceWarning } from './locale.ts';
 import { guardReading } from './personal.ts';
 import { legacyNote, projectLink, projectState } from './projects.ts';
 import type { DatabaseSync } from 'node:sqlite';
@@ -148,7 +149,12 @@ export function textInput(value: unknown): Input {
       '请填写正文，单份不超过 12 MiB',
     );
     ensure(!/^https?:\/\/\S+$/i.test(v.text.trim()), '请粘贴文章正文，把网址放在来源链接一栏。');
-    name = docKind === 'conversation' ? '对话.txt' : docKind === 'code' ? '公式与代码.txt' : '文字资料.md';
+    name =
+      docKind === 'conversation'
+        ? tr('对话.txt')
+        : docKind === 'code'
+          ? tr('公式与代码.txt')
+          : tr('文字资料.md');
     bytes = Buffer.from(v.text);
     autoTitle =
       Array.from(
@@ -160,7 +166,7 @@ export function textInput(value: unknown): Input {
           .trim(),
       )
         .slice(0, 48)
-        .join('') || '文字资料';
+        .join('') || tr('文字资料');
   }
   return { name, bytes, title: title || autoTitle, kind: docKind, url, note, topics };
 }
@@ -206,8 +212,8 @@ function describeInput(db: DatabaseSync, prepared: Awaited<ReturnType<typeof pre
     characters: parsed.parts.reduce((n, p) => n + p.text.length, 0),
     topics: initial.topics,
     tags: initial.tags,
-    warnings: parsed.warnings.slice(0, 6),
-    parts: parsed.parts.slice(0, 10),
+    warnings: parsed.warnings.slice(0, 6).map(sourceWarning),
+    parts: parsed.parts.slice(0, 10).map((p) => ({ ...p, at: sourceLocation(p.at) })),
     brief: initial.brief,
     fingerprint: digest(
       JSON.stringify([

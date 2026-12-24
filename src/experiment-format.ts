@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 // The interchange format contains no domain-specific operations. Relative paths
 // and digests locate artifacts at their source. They never grant file access.
 import { fields } from './intake.ts';
@@ -205,14 +206,14 @@ export function compareExperiments(current: Experiment, baseline?: Experiment) {
   const right = new Map(current.metrics.map((m) => [metricKey(m), m]));
   const guards =
     !Object.keys(current.controls).length || !Object.keys(baseline.controls).length
-      ? '未说明控制变量'
+      ? tr('未说明控制变量')
       : Object.values(current.controls).some(unspecified) ||
           Object.values(baseline.controls).some(unspecified)
-        ? '控制变量未确定'
+        ? tr('控制变量未确定')
         : JSON.stringify(current.controls) !== JSON.stringify(baseline.controls)
-          ? '控制变量不同'
+          ? tr('控制变量不同')
           : current.status !== 'completed' || baseline.status !== 'completed'
-            ? '双方实验须均已完成'
+            ? tr('双方实验须均已完成')
             : '';
   return [...new Set([...right.keys(), ...left.keys()])].map((key) => {
     const b = left.get(key),
@@ -221,19 +222,19 @@ export function compareExperiments(current: Experiment, baseline?: Experiment) {
     const difference = m && b ? m.value - b.value : 0;
     const reason =
       !b || !m
-        ? '缺少同名同区间指标'
+        ? tr('缺少同名同区间指标')
         : [m.name, m.unit, m.basis, m.denominator, m.period, b.unit, b.basis, b.denominator].some(
               unspecified,
             )
-          ? '指标单位、区间、分母或统计口径尚未确定'
+          ? tr('指标单位、区间、分母或统计口径尚未确定')
           : m.unit !== b.unit
-            ? '单位不同'
+            ? tr('单位不同')
             : m.denominator !== b.denominator
-              ? '分母不同'
+              ? tr('分母不同')
               : m.basis !== b.basis
-                ? '统计口径不同'
+                ? tr('统计口径不同')
                 : Math.abs(difference) > Number.MAX_SAFE_INTEGER
-                  ? '差值超过安全计算范围'
+                  ? tr('差值超过安全计算范围')
                   : guards;
     const delta = reason
       ? null
@@ -245,7 +246,7 @@ export function compareExperiments(current: Experiment, baseline?: Experiment) {
       period,
       unit,
       baselineUnit: b?.unit ?? '',
-      deltaUnit: /^(?:%|％|百分比|百分数|percent)$/i.test(unit) ? '百分点' : unit,
+      deltaUnit: /^(?:%|％|百分比|百分数|percent)$/i.test(unit) ? tr('百分点') : unit,
       value: m?.value ?? null,
       baseline: b?.value ?? null,
       comparable: !reason,

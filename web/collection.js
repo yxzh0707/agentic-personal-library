@@ -1,11 +1,12 @@
+import { tr } from './i18n.js';
 import { $, $$, api, post, esc, icon, empty, toast, spin } from './ui.js';
 
 const names = {
-  source: '原始资料',
-  personal: '个人阅读',
-  experience: '经验',
-  experiment: '实验',
-  strategy: '策略',
+  source: tr('原始资料'),
+  personal: tr('个人阅读'),
+  experience: tr('经验'),
+  experiment: tr('实验'),
+  strategy: tr('策略'),
 };
 const symbols = {
   source: 'file',
@@ -25,8 +26,8 @@ export function setBookmarks(rows = []) {
 function favorite(r) {
   const id = key(r),
     active = marked.has(id);
-  const label = active ? '取消收藏' : '收藏';
-  return `<button type="button" class="keep-btn" aria-pressed="${active}" title="${label}" aria-label="${label}" data-save="${esc(id)}">${icon('bookmark', 16)}<span>${active ? '已收藏' : '收藏'}</span></button>`;
+  const label = active ? tr('取消收藏') : tr('收藏');
+  return `<button type="button" class="keep-btn" aria-pressed="${active}" title="${label}" aria-label="${label}" data-save="${esc(id)}">${icon('bookmark', 16)}<span>${active ? tr('已收藏') : tr('收藏')}</span></button>`;
 }
 // The original review ticket remains the only way to withdraw and restore an
 // indexed document or an experience. Never store a second, UI-only deletion.
@@ -40,7 +41,7 @@ function manage(row, restore = false) {
         ? 'discard'
         : 'withdraw'
       : 'trash';
-  const label = restore ? '恢复' : '删除';
+  const label = restore ? tr('恢复') : tr('删除');
   return `<span class="manage-item" data-review-type="${esc(type)}" data-review-id="${esc(id)}" data-review-status="${esc(status)}" data-review-rev="${revision ?? ''}" ${project ? `data-review-project="${esc(project)}" data-review-token="${esc(token)}"` : ''}>
     <button type="button" class="${restore ? 'restore-btn' : 'remove-btn'}" data-decision="${action}" data-manage="${restore ? 'restore' : 'trash'}" title="${label}" aria-label="${label}">${icon(restore ? 'restore' : 'trash', 16)}<span>${label}</span></button></span>`;
 }
@@ -94,7 +95,7 @@ export function installBookmarks(onChange) {
       const r = await post('bookmark', { type, project, id, saved: !marked.has(ref) });
       set(r, r.saved);
       channel?.postMessage('refresh');
-      toast(r.saved ? '已加入收藏' : '已取消收藏');
+      toast(r.saved ? tr('已加入收藏') : tr('已取消收藏'));
     } catch (e) {
       toast(e.message);
     } finally {
@@ -132,7 +133,7 @@ export async function collection(main, page, docs, lessons, parked, query, openL
   const items = trash
     ? [...rows.filter((r) => r.status === 'trashed'), ...parked]
     : saved.map((r) => known.get(key(r))).filter(Boolean);
-  const title = trash ? '回收站' : '我的收藏';
+  const title = trash ? tr('回收站') : tr('我的收藏');
   const types = Object.keys(names).filter((t) => items.some((r) => r.type === t));
   if (!types.includes(activeType)) activeType = '';
   const terms = query.trim().toLowerCase().split(/\s+/);
@@ -155,19 +156,19 @@ export async function collection(main, page, docs, lessons, parked, query, openL
     const status = trash
       ? ''
       : r.status === 'approved' && r.effective === false
-        ? '已暂停'
+        ? tr('已暂停')
         : {
-            raw: '原文已入库',
-            personal: '仅本人',
-            pending: '待审核',
-            approved: '已审核',
-            source: '仅原文',
-            candidate: '候选',
-            suspended: '已暂停',
-            withdrawn: '已撤回',
-            replaced: '已替换',
-            weakened: '已削弱',
-            invalid: '已失效',
+            raw: tr('原文已入库'),
+            personal: tr('仅本人'),
+            pending: tr('待审核'),
+            approved: tr('已审核'),
+            source: tr('仅原文'),
+            candidate: tr('候选'),
+            suspended: tr('已暂停'),
+            withdrawn: tr('已撤回'),
+            replaced: tr('已替换'),
+            weakened: tr('已削弱'),
+            invalid: tr('已失效'),
           }[r.reviewState || r.status];
     const label = `<strong>${esc(r.title)}</strong><small>${esc([names[r.type], r.topics?.[0] || r.projectLabel || r.project, r.version, status].filter(Boolean).join(' · '))}</small>`;
     return `<article class="collection-entry">
@@ -179,10 +180,10 @@ export async function collection(main, page, docs, lessons, parked, query, openL
   function render() {
     const result = list.filter((r) => !activeType || r.type === activeType);
     main.innerHTML = `<section class="collection-page"><header><h1>${title} <small>${items.length}</small></h1>
-     <a class="quiet" href="#${trash ? 'favorites' : 'trash'}">${icon(trash ? 'bookmark' : 'trash', 16)}${trash ? '我的收藏' : '回收站'}</a></header>
-     <p>${trash ? '保留原件和版本记录。恢复后需重新核对，旧审批和授权不会恢复。' : '收藏仅方便你回看，不改变审核状态，也不会让助手把内容当作你的观点。'}</p>
-     ${types.length > 1 ? `<nav aria-label="按类型筛选">${['', ...types].map((t) => `<button type="button" data-collect-type="${t}" aria-pressed="${activeType === t}">${names[t] || '全部'} <small>${list.filter((r) => !t || r.type === t).length}</small></button>`).join('')}</nav>` : ''}
-     ${result.length ? result.map(row).join('') : empty(trash ? 'trash' : 'bookmark', query ? '没有找到匹配的内容' : trash ? '回收站是空的' : '还没有收藏', query ? '试试其他标题或关键词。' : trash ? '移出的原件、经验、实验和策略会出现在这里。' : '在资料、经验、实验或策略的详情里点击收藏，即可在这里集中查看。', `<a class="secondary" href="#library">浏览资料库</a>`)}
+     <a class="quiet" href="#${trash ? 'favorites' : 'trash'}">${icon(trash ? 'bookmark' : 'trash', 16)}${trash ? tr('我的收藏') : tr('回收站')}</a></header>
+     <p>${trash ? tr('保留原件和版本记录。恢复后需重新核对，旧审批和授权不会恢复。') : tr('收藏仅方便你回看，不改变审核状态，也不会让助手把内容当作你的观点。')}</p>
+     ${types.length > 1 ? `<nav aria-label="${tr('按类型筛选')}">${['', ...types].map((t) => `<button type="button" data-collect-type="${t}" aria-pressed="${activeType === t}">${names[t] || tr('全部')} <small>${list.filter((r) => !t || r.type === t).length}</small></button>`).join('')}</nav>` : ''}
+     ${result.length ? result.map(row).join('') : empty(trash ? 'trash' : 'bookmark', query ? tr('没有找到匹配的内容') : trash ? tr('回收站是空的') : tr('还没有收藏'), query ? tr('试试其他标题或关键词。') : trash ? tr('移出的原件、经验、实验和策略会出现在这里。') : tr('在资料、经验、实验或策略的详情里点击收藏，即可在这里集中查看。'), `<a class="secondary" href="#library">${tr('浏览资料库')}</a>`)}
     </section>`;
     for (const b of $$('[data-collect-type]', main))
       b.onclick = () => {

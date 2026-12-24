@@ -1,3 +1,4 @@
+import { tr, languageHeaders } from './i18n.js';
 import { icon as draw, esc } from './icons.js';
 const paths = {
   right: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
@@ -43,7 +44,7 @@ export const chips = (topics = []) =>
   topics.map((t) => `<span class="chip">${esc(t.split('/').join(' / '))}</span>`).join('');
 export const empty = (symbol, title, body, actions = '') =>
   `<section class="empty"><div class="empty-symbol">${icon(symbol, 29)}</div><h3>${esc(title)}</h3><p>${esc(body)}</p>${actions}</section>`;
-export const spin = () => '<span class="spinner" role="status" aria-label="处理中"></span>';
+export const spin = () => `<span class="spinner" role="status" aria-label="${tr('处理中')}"></span>`;
 let token = '',
   timer;
 export const setToken = (t) => {
@@ -53,10 +54,14 @@ export async function api(path, data, reading = data === undefined || data?.type
   const res = await fetch(
     '/api/' + path,
     data === undefined
-      ? { cache: 'no-store', headers: reading ? { 'X-Library-View': 'personal' } : {} }
+      ? {
+          cache: 'no-store',
+          headers: { ...languageHeaders(), ...(reading ? { 'X-Library-View': 'personal' } : {}) },
+        }
       : {
           method: 'POST',
           headers: {
+            ...languageHeaders(),
             'Content-Type': 'application/json',
             'X-Library-Token': token,
             ...(reading ? { 'X-Library-View': 'personal' } : {}),
@@ -68,7 +73,9 @@ export async function api(path, data, reading = data === undefined || data?.type
     const info = await res.json().catch(() => null);
     throw new Error(
       info?.error ||
-        (res.status === 403 ? '会话已变化，请刷新后重试。' : '无法读取资料，请确认本机服务正常运行。'),
+        (res.status === 403
+          ? tr('会话已变化，请刷新后重试。')
+          : tr('无法读取资料，请确认本机服务正常运行。')),
     );
   }
   return res.json();
@@ -84,14 +91,14 @@ export function toast(text) {
 export async function copy(value) {
   try {
     await navigator.clipboard.writeText(value);
-    toast('已复制到剪贴板');
+    toast(tr('已复制到剪贴板'));
   } catch {
     const dialog = document.createElement('dialog');
     dialog.className = 'link-details';
     dialog.innerHTML =
-      '<header><strong>复制内容</strong><button aria-label="关闭">' +
+      `<header><strong>${tr('复制内容')}</strong><button aria-label="${tr('关闭')}">` +
       icon('close', 16) +
-      '</button></header><p>浏览器没有允许自动复制。请复制下方已选文字。</p><textarea readonly rows="5" aria-label="复制内容"></textarea>';
+      `</button></header><p>${tr('浏览器没有允许自动复制。请复制下方已选文字。')}</p><textarea readonly rows="5" aria-label="${tr('复制内容')}"></textarea>`;
     const field = $('textarea', dialog);
     field.value = value;
     $('button', dialog).onclick = () => dialog.close();
@@ -110,7 +117,7 @@ export function openModal(content, cls = '') {
   win.scrollTop = 0;
   return win;
 }
-export const closeButton = () => button('close', '关闭', 'data-do="close"');
+export const closeButton = () => button('close', tr('关闭'), 'data-do="close"');
 export const sectionTitle = (name, label) => `<h3 class="sub">${icon(name, 16)}${esc(label)}</h3>`;
 export const heading = (title, count = '') =>
   `<h1>${esc(title)}${count !== '' ? `<small>${esc(count)}</small>` : ''}</h1>`;

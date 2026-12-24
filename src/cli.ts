@@ -1,3 +1,4 @@
+import { errorMessage, tr, sourceLocation } from './locale.ts';
 import { legacyProject, snapshots } from './projects.ts';
 import { agentInput, agentSource, captureSource, findX, requests, queueRequest } from './agent-input.ts';
 import { uploadLimit } from './intake.ts';
@@ -38,67 +39,84 @@ import {
 import { card, print, review, reviewStudy } from './review.ts';
 
 const usage = [
-  'Agentic Personal Library · 知识工作台',
+  tr('Agentic Personal Library · 知识工作台'),
+  '  ./library [--lang en|zh] [--reply-lang auto|en|zh] COMMAND ...',
   '  ./library init | status | doctor',
-  '  ./library workbench [--port 4178] [--offline | --on-demand]   本机添加、审阅、检索与专题研读',
-  '    --offline 仅本机查阅和操作。--on-demand 可主动调用已配置的助手，打开工作台不会自动运行增量观察。',
-  '  ./library desk [--port 4178]            仅在本机打开只读工作台服务',
-  '  ./library agent [MCP 启动参数] [--json]  启动本机客户端，--json 仅生成 MCP 配置',
-  '  ./library mcp [--project 项目] [--folder 项目资料目录] [--read-only | --owner]   接入本机 Agent，走标准输入输出',
-  '  ./library tools [--project 项目] --json  发现完整的 Agent 工具和参数',
-  '  ./library tool --json                   接收一次工具调用，支持交付原件、交接、反馈、同步与草稿',
-  '  ./library inspect 查询命令               供已在沙箱内的 Agent 只读查询',
-  '  ./library stage 文件 --project 项目标识 --path 相对位置    关联项目的文字快照',
-  '  ./library inspect project 项目标识 --json  列出快照位置、指纹和状态，不返回正文',
-  '  ./library experiment [--token 预览令牌] --json < 实验包.json   预览或原子追加实验',
-  '  ./library inspect experiments [项目] [--id 编号 | --parent 父节点 | --stage 阶段 | --branch 分支 | --topic 主题 | --status 状态 | --approved | --handoff] --json',
-  '  实验的 --approved 仅列当前有效的已审研究判断。采纳研究不授予策略、执行或交易权限。',
-  '  ./library inspect strategies 项目 --json   只看策略与授权数量，不返回策略正文',
-  '  ./library inspect strategy --json           仅按标准输入中的版本、用途和专用授权返回一条策略',
-  '  ./library inspect tools --json            列出只读连接可用的全部操作',
-  '  ./library inspect tool --json             从标准输入读取一次 JSON 工具调用',
-  '  ./library stage 文件 [--kind note|document|conversation|memory|web|code] [--note 说明] [--url 原始网址] [--topic 项目/名称] [--title 标题]',
-  '  ./library intake 文件 [--for 采集编号] [--topic 主题] [--kind 类型] --json  Agent 交付本地资料',
-  '  ./library intake - --json              从标准输入读取一条采集要求、正文、选摘或交付记录',
-  '  ./library intake X原帖链接 --json       核对原帖并整理为待审稿，参数同 ./library x',
-  '  ./library intake - --twitter-json --url 原帖链接 --json   离线导入 twitter-cli 的 JSON 输出',
-  '  ./library intake --ask 要求 [--url 网址] [--topic 主题] --json   登记待查要求，网址可单独提供',
-  '  ./library inspect requests [编号] --json  查询采集任务及其原始资料，不触发联网',
-  '  ./library attach-reading ID < page.html   为待审选摘关联本地网页正文，仅供阅读',
-  '  ./library stage 文章.md --reading-only   特殊标记，仅供本人阅读和检索',
-  '  ./library review promote ID             仅本人升格至待审核，仍需另行审批',
-  '  ./library stage - --name 对话.json     从标准输入读取，网页由 Agent 提供快照',
-  '  ./library x 原帖链接… [--via auto|twitter|public] [--for 采集编号] [--no-organize] --json   X 长文或普通帖',
-  '  ./library fetch 截图或原帖链接... [--url 线索链接] [--media] [--organize]',
-  '  ./library organize ID...                用已接入的 Agent 整理明确指定的待审资料',
-  '  ./library synthesize 主题 [--full] [--replace]  用已接入的 Agent 从该主题原文生成待审综合',
-  '  ./library inbox [--html]                原文入库和整理待审两类预览，含交叉主题',
-  '  ./library inspect study [主题] [--approved] [--brief | --part 章节 | --use 应用 | --history]    专题目录、导读和依据',
-  '  ./library inspect study 主题 --prepare [--full]    只取本轮原文与版本',
-  '  ./library propose study 主题 --token 版本 [--full] < 专题.json    校验后仅保存草稿',
-  '  ./library review study 主题             在本人终端逐份审阅，再独立决定是否采用综合',
-  '  ./library review published 主题         仅查看或撤回正在使用的已审版本',
+  tr('  ./library workbench [--port 4178] [--offline | --on-demand]   本机添加、审阅、检索与专题研读'),
+  tr(
+    '    --offline 仅本机查阅和操作。--on-demand 可主动调用已配置的助手，打开工作台不会自动运行增量观察。',
+  ),
+  tr('  ./library desk [--port 4178]            仅在本机打开只读工作台服务'),
+  tr('  ./library agent [MCP 启动参数] [--json]  启动本机客户端，--json 仅生成 MCP 配置'),
+  tr(
+    '  ./library mcp [--project 项目] [--folder 项目资料目录] [--read-only | --owner]   接入本机 Agent，走标准输入输出',
+  ),
+  tr('  ./library tools [--project 项目] --json  发现完整的 Agent 工具和参数'),
+  tr('  ./library tool --json                   接收一次工具调用，支持交付原件、交接、反馈、同步与草稿'),
+  tr('  ./library inspect 查询命令               供已在沙箱内的 Agent 只读查询'),
+  tr('  ./library stage 文件 --project 项目标识 --path 相对位置    关联项目的文字快照'),
+  tr('  ./library inspect project 项目标识 --json  列出快照位置、指纹和状态，不返回正文'),
+  tr('  ./library experiment [--token 预览令牌] --json < 实验包.json   预览或原子追加实验'),
+  tr(
+    '  ./library inspect experiments [项目] [--id 编号 | --parent 父节点 | --stage 阶段 | --branch 分支 | --topic 主题 | --status 状态 | --approved | --handoff] --json',
+  ),
+  tr('  实验的 --approved 仅列当前有效的已审研究判断。采纳研究不授予策略、执行或交易权限。'),
+  tr('  ./library inspect strategies 项目 --json   只看策略与授权数量，不返回策略正文'),
+  tr('  ./library inspect strategy --json           仅按标准输入中的版本、用途和专用授权返回一条策略'),
+  tr('  ./library inspect tools --json            列出只读连接可用的全部操作'),
+  tr('  ./library inspect tool --json             从标准输入读取一次 JSON 工具调用'),
+  tr(
+    '  ./library stage 文件 [--kind note|document|conversation|memory|web|code] [--note 说明] [--url 原始网址] [--topic 项目/名称] [--title 标题]',
+  ),
+  tr('  ./library intake 文件 [--for 采集编号] [--topic 主题] [--kind 类型] --json  Agent 交付本地资料'),
+  tr('  ./library intake - --json              从标准输入读取一条采集要求、正文、选摘或交付记录'),
+  tr('  ./library intake X原帖链接 --json       核对原帖并整理为待审稿，参数同 ./library x'),
+  tr('  ./library intake - --twitter-json --url 原帖链接 --json   离线导入 twitter-cli 的 JSON 输出'),
+  tr('  ./library intake --ask 要求 [--url 网址] [--topic 主题] --json   登记待查要求，网址可单独提供'),
+  tr('  ./library inspect requests [编号] --json  查询采集任务及其原始资料，不触发联网'),
+  tr('  ./library attach-reading ID < page.html   为待审选摘关联本地网页正文，仅供阅读'),
+  tr('  ./library stage 文章.md --reading-only   特殊标记，仅供本人阅读和检索'),
+  tr('  ./library review promote ID             仅本人升格至待审核，仍需另行审批'),
+  tr('  ./library stage - --name 对话.json     从标准输入读取，网页由 Agent 提供快照'),
+  tr(
+    '  ./library x 原帖链接… [--via auto|twitter|public] [--for 采集编号] [--no-organize] --json   X 长文或普通帖',
+  ),
+  tr('  ./library fetch 截图或原帖链接... [--url 线索链接] [--media] [--organize]'),
+  tr('  ./library organize ID...                用已接入的 Agent 整理明确指定的待审资料'),
+  tr('  ./library synthesize 主题 [--full] [--replace]  用已接入的 Agent 从该主题原文生成待审综合'),
+  tr('  ./library inbox [--html]                原文入库和整理待审两类预览，含交叉主题'),
+  tr(
+    '  ./library inspect study [主题] [--approved] [--brief | --part 章节 | --use 应用 | --history]    专题目录、导读和依据',
+  ),
+  tr('  ./library inspect study 主题 --prepare [--full]    只取本轮原文与版本'),
+  tr('  ./library propose study 主题 --token 版本 [--full] < 专题.json    校验后仅保存草稿'),
+  tr('  ./library review study 主题             在本人终端逐份审阅，再独立决定是否采用综合'),
+  tr('  ./library review published 主题         仅查看或撤回正在使用的已审版本'),
   '  ./library pending | list | archive | topics | clusters',
-  '  ./library show ID | read ID [--part 开始编号] [--limit 段数] | outline ID | history ID',
-  '  ./library original ID [--asset 编号] > 副本      导出原件或附件',
-  '  ./library propose ID --token 版本 < 提案.json',
-  '  ./library search 问题 [--approved] [--lexical|--literal] [--topic 路径] [--role user] [--claim 决策] [--tag 标签] [--id ID] [--limit 数量] [--budget 字符数]',
-  '  ./library search 问题 --layer source|experience|both    按层查看已收录资料与经验',
-  '  ./library grep 原文 [--approved]  直接查普通原件，不加载向量模型。search 与 grep 都可用 --approved 限定已审来源',
-  '  默认混合检索，--lexical 只用全文和字面匹配，--literal 等同 grep',
-  '  ./library embed                         增量索引普通资料的短描述、主题与已审经验',
-  '  ./library embed --passages              另行索引正式来源的原段',
-  '  ./library inspect clusters --navigation 查看导航关联、候选主题和新分组',
-  '  ./library inspect study 主题 --updates   查看当前目录与来源变动',
-  '  ./library principles --scope 项目名称',
-  '  ./library review [ID]                   仅本人在终端审阅',
-  '  ./library review cluster 分组令牌',
-  '  ./library review stance ID 摘录编号 --scope 项目名称',
+  tr('  ./library show ID | read ID [--part 开始编号] [--limit 段数] | outline ID | history ID'),
+  tr('  ./library original ID [--asset 编号] > 副本      导出原件或附件'),
+  tr('  ./library propose ID --token 版本 < 提案.json'),
+  tr(
+    '  ./library search 问题 [--approved] [--lexical|--literal] [--topic 路径] [--role user] [--claim 决策] [--tag 标签] [--id ID] [--limit 数量] [--budget 字符数]',
+  ),
+  tr('  ./library search 问题 --layer source|experience|both    按层查看已收录资料与经验'),
+  tr(
+    '  ./library grep 原文 [--approved]  直接查普通原件，不加载向量模型。search 与 grep 都可用 --approved 限定已审来源',
+  ),
+  tr('  默认混合检索，--lexical 只用全文和字面匹配，--literal 等同 grep'),
+  tr('  ./library embed                         增量索引普通资料的短描述、主题与已审经验'),
+  tr('  ./library embed --passages              另行索引正式来源的原段'),
+  tr('  ./library inspect clusters --navigation 查看导航关联、候选主题和新分组'),
+  tr('  ./library inspect study 主题 --updates   查看当前目录与来源变动'),
+  tr('  ./library principles --scope 项目名称'),
+  tr('  ./library review [ID]                   仅本人在终端审阅'),
+  tr('  ./library review cluster 分组令牌'),
+  tr('  ./library review stance ID 摘录编号 --scope 项目名称'),
   '  ./library review withdraw ID | review reopen ID',
-  '  ./library experience < 经验.json      只提交经验草稿',
-  '  ./library experiences                 查看当前经验及待审提案',
-  '  ./library review experience ID        交互审核经验',
-  '  除审批和导出原件外，命令均可加 --json。',
+  tr('  ./library experience < 经验.json      只提交经验草稿'),
+  tr('  ./library experiences                 查看当前经验及待审提案'),
+  tr('  ./library review experience ID        交互审核经验'),
+  tr('  除审批和导出原件外，命令均可加 --json。'),
 ].join('\n');
 
 const { positionals, values: v } = parseArgs({
@@ -318,22 +336,22 @@ async function run(db: DatabaseSync) {
           vectors,
           navigation: navigationStatus(db),
         },
-        '资料库  ' +
+        tr('资料库  ') +
           home() +
-          '\n原文已入库（无整理稿） ' +
+          tr('\n原文已入库（无整理稿） ') +
           raw +
-          '   单篇整理待审 ' +
+          tr('   单篇整理待审 ') +
           pendingReview +
-          '   可查原文 ' +
+          tr('   可查原文 ') +
           (unlisted.length + Number(counts.published)) +
-          '   已核对来源 ' +
+          tr('   已核对来源 ') +
           counts.published +
-          '   原段向量 ' +
+          tr('   原段向量 ') +
           vectors +
           '\n' +
-          '摘要向量 ' +
+          tr('摘要向量 ') +
           navigationStatus(db).documents +
-          '   主题向量 ' +
+          tr('   主题向量 ') +
           navigationStatus(db).topics,
       );
     }
@@ -441,15 +459,19 @@ async function run(db: DatabaseSync) {
         const file = statSync(id);
         ensure(file.isFile() && file.size <= maxBytes, '只接受 32 MiB 内的普通文件');
       }
-      const name = v.name ?? (id === '-' ? '摘录.txt' : basename(id));
+      const name = v.name ?? (id === '-' ? tr('摘录.txt') : basename(id));
       const bytes = id === '-' ? await stdin(maxBytes) : readFileSync(id);
       if (v['reading-only']) {
         const saved = archiveReading(db, { name, bytes, title: v.title });
         return show(
           saved,
-          [saved.duplicate ? '已存在' : '已保存', saved.title, saved.id, saved.tag, saved.policy].join(
-            ' · ',
-          ),
+          [
+            saved.duplicate ? tr('已存在') : tr('已保存'),
+            saved.title,
+            saved.id,
+            saved.tag,
+            saved.policy,
+          ].join(' · '),
         );
       }
       ensure((v.project === undefined) === (v.path === undefined), '请同时提供 --project 和 --path');
@@ -463,7 +485,7 @@ async function run(db: DatabaseSync) {
         title: v.title,
         topics: v.topic,
       });
-      return show(p, (p.duplicate ? '已存在，未重复保存。\n' : '') + card(p));
+      return show(p, (p.duplicate ? tr('已存在，未重复保存。\n') : '') + card(p));
     }
     case 'propose': {
       if (id === 'study') {
@@ -524,11 +546,11 @@ async function run(db: DatabaseSync) {
       return show(
         { status: 'pending', items, topics },
         [
-          '原文已入库 ' +
+          tr('原文已入库 ') +
             items.length +
-            ' 篇 · 其中单篇整理待审 ' +
+            tr(' 篇 · 其中单篇整理待审 ') +
             items.filter((x) => x.reviewState === 'pending').length +
-            ' 篇',
+            tr(' 篇'),
           ...items.map(
             (d, i) =>
               '\n' +
@@ -538,17 +560,19 @@ async function run(db: DatabaseSync) {
               '  ' +
               d.id +
               '\n' +
-              (d.reviewState === 'raw' ? '[原文开头] ' : '[整理待审] ') +
+              (d.reviewState === 'raw' ? tr('[原文开头] ') : tr('[整理待审] ')) +
               d.brief +
               '\n' +
-              d.topics.join('，'),
+              d.topics.join(tr('，')),
           ),
           ...(topics.length
             ? [
-                '\n拟议主题（资料编号）',
+                tr('\n拟议主题（资料编号）'),
                 ...topics.map(
                   (t) =>
-                    t.path + '  ' + t.ids.map((id) => items.findIndex((d) => d.id === id) + 1).join('、'),
+                    t.path +
+                    '  ' +
+                    t.ids.map((id) => items.findIndex((d) => d.id === id) + 1).join(tr('、')),
                 ),
               ]
             : []),
@@ -560,8 +584,11 @@ async function run(db: DatabaseSync) {
       return show(
         rows,
         rows
-          .map((r) => r.id + '  ' + r.title + ' · ' + (r.reviewState === 'raw' ? '原文已入库' : '整理待审'))
-          .join('\n') || '暂无资料',
+          .map(
+            (r) =>
+              r.id + '  ' + r.title + ' · ' + (r.reviewState === 'raw' ? tr('原文已入库') : tr('整理待审')),
+          )
+          .join('\n') || tr('暂无资料'),
       );
     }
     case 'list':
@@ -575,7 +602,10 @@ async function run(db: DatabaseSync) {
             ' ORDER BY created DESC',
         )
         .all();
-      return show(rows, rows.map((r) => r.id + '  ' + r.title + ' · ' + r.kind).join('\n') || '暂无资料');
+      return show(
+        rows,
+        rows.map((r) => r.id + '  ' + r.title + ' · ' + r.kind).join('\n') || tr('暂无资料'),
+      );
     }
     case 'study': {
       const { reviewTopic, studyList, studyUpdates } = await import('./wiki.ts');
@@ -632,10 +662,10 @@ async function run(db: DatabaseSync) {
           parts,
         },
         [
-          item.title + ' · ' + item.status + ' · 共 ' + count + ' 段',
+          item.title + ' · ' + item.status + tr(' · 共 {0} 段', count),
           ...(info.author
             ? [
-                [info.author, info.published, info.accessed && '选摘 · 查阅于 ' + info.accessed]
+                [info.author, info.published, info.accessed && tr('选摘 · 查阅于 ') + info.accessed]
                   .filter(Boolean)
                   .join(' · '),
               ]
@@ -647,12 +677,12 @@ async function run(db: DatabaseSync) {
               ' · ' +
               p.role +
               ' · ' +
-              p.at +
+              sourceLocation(p.at) +
               (p.time ? ' · ' + p.time : '') +
               '] ' +
               ('text' in p ? p.text : p.sample),
           ),
-          next ? '继续读取  --part ' + next : '',
+          next ? tr('继续读取  --part ') + next : '',
         ].join('\n'),
       );
     }
@@ -678,7 +708,7 @@ async function run(db: DatabaseSync) {
     }
     case 'topics': {
       const tree = topicTree(entries(db));
-      return show(tree, tree.map((t) => t.path + '  ·  ' + t.count).join('\n') || '暂无已批准的主题');
+      return show(tree, tree.map((t) => t.path + '  ·  ' + t.count).join('\n') || tr('暂无已批准的主题'));
     }
     case 'clusters': {
       if (v.navigation) {
@@ -692,7 +722,7 @@ async function run(db: DatabaseSync) {
           { navigation: navigationStatus(db), links },
           links
             .map((l) => l.kind + ' · ' + l.path + '  ' + l.members.map((m) => m.title).join(' / '))
-            .join('\n') || '还没有导航建议。可运行 ./library embed 更新本地索引。',
+            .join('\n') || tr('还没有导航建议。可运行 ./library embed 更新本地索引。'),
         );
       }
       const plans = groupPlans(db, entries(db));
@@ -704,13 +734,13 @@ async function run(db: DatabaseSync) {
               c.token +
               '  ' +
               c.path +
-              '  新增 ' +
+              tr('  新增 ') +
               c.add.length +
               '  ' +
-              c.members.map((m) => m.title).join('、') +
+              c.members.map((m) => m.title).join(tr('、')) +
               describePlan(c),
           )
-          .join('\n') || '暂无新的共享主题建议',
+          .join('\n') || tr('暂无新的共享主题建议'),
       );
     }
     case 'experience':
@@ -743,7 +773,7 @@ async function run(db: DatabaseSync) {
             ...(v.layer === 'experience'
               ? []
               : [
-                  '原始资料 · ' + out.sourceMode,
+                  tr('原始资料 · ') + out.sourceMode,
                   ...out.sources.map(
                     (s) => '[' + s.id + '#' + s.part + ' · ' + s.role + '] ' + s.title + '\n' + s.text,
                   ),
@@ -751,19 +781,19 @@ async function run(db: DatabaseSync) {
             ...(v.layer === 'source'
               ? []
               : [
-                  '实践经验 · ' + out.experienceMode,
+                  tr('实践经验 · ') + out.experienceMode,
                   ...out.experiences.map(
                     (e) =>
                       e.title +
-                      '\n适用条件  ' +
+                      tr('\n适用条件  ') +
                       e.when +
-                      '\n行动  ' +
+                      tr('\n行动  ') +
                       e.action +
-                      '\n观察  ' +
+                      tr('\n观察  ') +
                       e.result +
-                      '\n边界  ' +
+                      tr('\n边界  ') +
                       e.exception +
-                      '\n依据  ' +
+                      tr('\n依据  ') +
                       e.refs
                         .map((r) => '[' + r.id + '#' + r.part + ' · ' + r.role + '] ' + r.quote)
                         .join('\n'),
@@ -796,9 +826,9 @@ async function run(db: DatabaseSync) {
               r.title +
               '\n' +
               r.text +
-              (r.citations?.map((c) => '\n  摘录 · ' + c.kind + '  ' + c.quote).join('') ?? ''),
+              (r.citations?.map((c) => tr('\n  摘录 · ') + tr(c.kind) + '  ' + c.quote).join('') ?? ''),
           ),
-          result.matches.length ? '' : '未在当前范围找到原文证据。',
+          result.matches.length ? '' : tr('未在当前范围找到原文证据。'),
         ]
           .filter(Boolean)
           .join('\n\n'),
@@ -829,7 +859,7 @@ async function run(db: DatabaseSync) {
         'status' in result &&
         (result.status === 'source' || result.status === 'approved')
       ) {
-        return print('已收录，原文可以检索。');
+        return print(tr('已收录，原文可以检索。'));
       }
       return show(result);
     }
@@ -878,10 +908,10 @@ async function main() {
     let model;
     try {
       const e = encoder();
-      const [vec] = e.encode(['本地语义检索'], true);
+      const [vec] = e.encode([tr('本地语义检索')], true);
       model = { ready: true, key: e.key, dimensions: vec.length };
     } catch (e) {
-      model = { ready: false, reason: (e as Error).message };
+      model = { ready: false, reason: errorMessage((e as Error).message) };
     }
     return show({ node: process.versions.node, home: home(), model });
   }
@@ -900,7 +930,7 @@ async function main() {
         refreshNavigation(db, home(), engine);
         if (command === 'review') embedExperiences(db, engine);
       } catch {
-        process.stderr.write('资料已保存。导航索引稍后可用 ./library embed 重试。\n');
+        process.stderr.write(tr('资料已保存。导航索引稍后可用 ./library embed 重试。\n'));
       }
     }
   } finally {
@@ -908,8 +938,8 @@ async function main() {
   }
 }
 main().catch((e) => {
-  let error = String(e.message || e);
+  let error = errorMessage(String(e.message || e));
   if (!v.json) error = error.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ');
-  process.stderr.write((v.json ? JSON.stringify({ error }) : '未完成  ' + error) + '\n');
+  process.stderr.write((v.json ? JSON.stringify({ error }) : tr('未完成  ') + error) + '\n');
   process.exitCode = 1;
 });

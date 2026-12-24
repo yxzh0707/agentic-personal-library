@@ -1,4 +1,5 @@
 import { icon } from './icons.js';
+import { languageHeaders } from './i18n.js';
 const panel = document.getElementById('read-panel');
 const surface = panel?.shadowRoot || document;
 const $ = (s) => surface.querySelector(s),
@@ -34,7 +35,10 @@ function alertUser(text) {
   noticeId = setTimeout(() => (el.hidden = true), 2700);
 }
 async function get(path) {
-  const result = await fetch(path, { cache: 'no-store', headers: { 'X-Library-View': 'personal' } });
+  const result = await fetch(path, {
+    cache: 'no-store',
+    headers: { ...languageHeaders(), 'X-Library-View': 'personal' },
+  });
   if (!result.ok) throw new Error(String(result.status));
   return result.json();
 }

@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 import { guardReading } from './personal.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { checkDraft, codeFilter, digest, fold, searchable } from './knowledge.ts';
@@ -27,9 +28,9 @@ export type Experience = Omit<Lesson, 'refs'> & {
 // that the recommendation was already tried or that it caused the outcome.
 export function experienceDetail(e: Experience) {
   return {
-    scope: '适用条件 · ' + e.when,
-    brief: '观察结果 · ' + e.result,
-    summary: '下次建议 · ' + e.action + '\n例外与限制 · ' + e.exception,
+    scope: tr('适用条件 · ') + e.when,
+    brief: tr('观察结果 · ') + e.result,
+    summary: tr('下次建议 · ') + e.action + tr('\n例外与限制 · ') + e.exception,
   };
 }
 
@@ -286,7 +287,7 @@ export function layeredSearch(
         vector = e.encode([query], true)[0];
       }
     } catch {
-      gaps.push('经验语义检索不可用，改用词项匹配。');
+      gaps.push(tr('经验语义检索不可用，改用词项匹配。'));
     }
   }
   const keys = [...new Set(searchable(query))].slice(0, 80);
@@ -320,9 +321,9 @@ export function layeredSearch(
     characters += size;
     if (selected.length >= Math.min(limit, 2)) break;
   }
-  if (sources?.overBudget) gaps.push('部分原文超出预算，可提高 --budget 后再核对。');
-  else if (sources && !sources.matches.length) gaps.push('没有匹配的已收录原文。');
-  if (layer !== 'source' && !selected.length) gaps.push('没有匹配且在预算内的已审经验。');
+  if (sources?.overBudget) gaps.push(tr('部分原文超出预算，可提高 --budget 后再核对。'));
+  else if (sources && !sources.matches.length) gaps.push(tr('没有匹配的已收录原文。'));
+  if (layer !== 'source' && !selected.length) gaps.push(tr('没有匹配且在预算内的已审经验。'));
   return {
     query,
     layer,

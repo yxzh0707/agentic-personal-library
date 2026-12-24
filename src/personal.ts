@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { tr } from './locale.ts';
 import { codeFilter, digest } from './knowledge.ts';
 import { ensure } from './parse.ts';
 
@@ -47,9 +48,9 @@ function card({ id, title, filename, created }: Meta) {
     filename,
     status: 'personal',
     kind: 'document',
-    author: '个人阅读',
-    tags: [readingLabel],
-    note: readingPolicy,
+    author: tr('个人阅读'),
+    tags: [tr(readingLabel)],
+    note: tr(readingPolicy),
     assets: [],
     topics: [],
     citations: [],

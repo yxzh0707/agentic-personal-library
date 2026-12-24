@@ -1,4 +1,5 @@
-import { createServer, type ServerResponse } from 'node:http';
+import { tr, withLanguage, errorMessage } from './locale.ts';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, lstatSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -20,6 +21,8 @@ const files = new Map([
   ['/app.js', 'app.js'],
   ['/icons.js', 'icons.js'],
   ['/theme.js', 'theme.js'],
+  ['/i18n.js', 'i18n.js'],
+  ['/en.js', 'en.js'],
   ['/palette.css', 'palette.css'],
   ['/prose.js', 'prose.js'],
   ['/diagrams.js', 'diagrams.js'],
@@ -155,7 +158,10 @@ export function createDesk(dir: string, writable = false) {
     ])
       routes.set('/' + f, f);
   }
-  const app = createServer(async (req, res) => {
+  const app = createServer((req, res) =>
+    withLanguage(req.headers['x-library-language'], req.headers['x-library-reply'], () => handle(req, res)),
+  );
+  async function handle(req: IncomingMessage, res: ServerResponse) {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
@@ -218,7 +224,12 @@ export function createDesk(dir: string, writable = false) {
             /[\u4e00-\u9fa5]/u.test(msg) && msg.length <= 180
               ? msg
               : '无法处理这份内容，请检查格式后重试。';
-          return send(res, 400, JSON.stringify({ error: reason }), 'application/json; charset=utf-8');
+          return send(
+            res,
+            400,
+            JSON.stringify({ error: errorMessage(reason) }),
+            'application/json; charset=utf-8',
+          );
         }
       }
       // Only the human-facing, same-origin reader requests this extra shelf.
@@ -250,7 +261,7 @@ export function createDesk(dir: string, writable = false) {
           return send(
             res,
             400,
-            JSON.stringify({ error: '无法查看此项目的策略' }),
+            JSON.stringify({ error: tr('无法查看此项目的策略') }),
             'application/json; charset=utf-8',
           );
         }
@@ -262,7 +273,7 @@ export function createDesk(dir: string, writable = false) {
           return send(
             res,
             400,
-            JSON.stringify({ error: '实验查询范围或条件无效' }),
+            JSON.stringify({ error: tr('实验查询范围或条件无效') }),
             'application/json; charset=utf-8',
           );
         }
@@ -315,10 +326,10 @@ export function createDesk(dir: string, writable = false) {
         );
       return binary(res, data, isFile ? 'application/octet-stream' : types[fileType(data)]);
     } catch {
-      if (!res.headersSent) send(res, 500, '暂时无法读取资料，请刷新重试');
+      if (!res.headersSent) send(res, 500, tr('暂时无法读取资料，请刷新重试'));
       else res.destroy();
     }
-  });
+  }
   app.on('close', () => db.close());
   return app;
 }
@@ -329,18 +340,20 @@ export function startDesk(writable = false) {
   if (values.help) {
     console.log(
       writable
-        ? '使用 ./library workbench [--port 4178] [--offline] 启动本机工作台，按 Ctrl+C 停止。\n可选 LIBRARY_AGENT 指向受信任的任务程序绝对路径，协议见 README。未接入时仅本机查阅。'
-        : '使用 ./library desk [--port 4178] 启动只读工作台，按 Ctrl+C 停止。',
+        ? tr(
+            '使用 ./library workbench [--port 4178] [--offline] 启动本机工作台，按 Ctrl+C 停止。\n可选 LIBRARY_AGENT 指向受信任的任务程序绝对路径，协议见 README。未接入时仅本机查阅。',
+          )
+        : tr('使用 ./library desk [--port 4178] 启动只读工作台，按 Ctrl+C 停止。'),
     );
     process.exit(0);
   }
   const port = Number(values.port ?? 4178);
-  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('端口号无效');
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(tr('端口号无效'));
   const server = createDesk(home(), writable);
   server.on('error', (err: NodeJS.ErrnoException) => {
     console.error(
       err.code === 'EADDRINUSE'
-        ? '该端口正被占用。请先确认已有工作台，再选择复用或停止旧服务。'
+        ? tr('该端口正被占用。请先确认已有工作台，再选择复用或停止旧服务。')
         : err.message,
     );
     process.exitCode = 1;
@@ -350,7 +363,11 @@ export function startDesk(writable = false) {
     const addr = server.address();
     if (addr && typeof addr === 'object')
       console.log(
-        (writable ? '本机文字工作台  http://' : '本机只读工作台  http://') + host + ':' + addr.port + '/',
+        (writable ? tr('本机文字工作台  http://') : tr('本机只读工作台  http://')) +
+          host +
+          ':' +
+          addr.port +
+          '/',
       );
   });
   for (const signal of ['SIGINT', 'SIGTERM'])

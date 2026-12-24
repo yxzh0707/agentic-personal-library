@@ -1,3 +1,4 @@
+import { tr } from './locale.ts';
 // One CLI envelope per intent or source. An intent is never a searchable document.
 // Network access, verification and choice of sources stay with the collecting Agent.
 import type { DatabaseSync } from 'node:sqlite';
@@ -44,6 +45,7 @@ export function requests(db: DatabaseSync, key?: string) {
     if (r.action === 'intake-request')
       tasks.set(data.requestId, {
         ...data,
+        ...(data.automatic ? { ask: tr(data.ask) } : {}),
         created: String(r.time),
         delivered: false,
         hasLinks: false,
@@ -108,18 +110,29 @@ export function queueRequest(db: DatabaseSync, input: unknown, project?: string)
         : '查阅该网页并整理有出处的原文资料'
       : validText(data.ask, 3000, '采集要求');
   const topics = topicLabels(data.topics ?? []);
+  // Use the stable request template in the digest, even if the same URL is
+  // queued from a different interface. Never translate a user's own request.
+  const automatic = data.ask === undefined && !!url;
   const requestId = digest(
     'intake-request\n' + JSON.stringify([ask, url, topics, ...(project ? [project] : [])]),
   ).slice(0, 20);
   return tx(db, () => {
     guardReading(db, Buffer.from(ask));
     const prior = requests(db).find((r) => r.requestId === requestId);
-    if (!prior) writeEvent(db, null, 'intake-request', { requestId, ask, url, topics, project });
+    if (!prior)
+      writeEvent(db, null, 'intake-request', {
+        requestId,
+        ask,
+        url,
+        topics,
+        project,
+        ...(automatic ? { automatic } : {}),
+      });
     return {
       type: 'request',
       ...(prior ?? {
         requestId,
-        ask,
+        ask: automatic ? tr(ask) : ask,
         url,
         topics,
         ...(project ? { project } : {}),
@@ -127,7 +140,9 @@ export function queueRequest(db: DatabaseSync, input: unknown, project?: string)
         sources: [],
       }),
       duplicate: !!prior,
-      next: '由 Agent 查找并核对原始来源，逐份提交正文或选摘并附上 requestId。只登记要求，不会自动联网。',
+      next: tr(
+        '由 Agent 查找并核对原始来源，逐份提交正文或选摘并附上 requestId。只登记要求，不会自动联网。',
+      ),
     };
   });
 }
@@ -219,7 +234,7 @@ export async function agentSource(db: DatabaseSync, input: Input, key?: unknown)
     topics: saved.content.topics,
     requestId: task?.requestId,
     ...(saved.status === 'pending'
-      ? { token: saved.token, next: '原文已入库。需要整理时再用 propose 提交草稿，结论须由本人审核。' }
+      ? { token: saved.token, next: tr('原文已入库。需要整理时再用 propose 提交草稿，结论须由本人审核。') }
       : {}),
   };
 }
