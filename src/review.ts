@@ -17,11 +17,12 @@ import {
 } from './storage.ts';
 import { describePlan, groupPlans } from './semantic.ts';
 import { ensure } from './parse.ts';
+import { reviewPoint } from './projects.ts';
 import { experiences, decideExperience } from './experience.ts';
 
 export async function reviewStudy(db: DatabaseSync, dir: string, path: string, published = false) {
   ensure(process.stdin.isTTY && process.stdout.isTTY, '专题审批只接受本人在交互终端操作');
-  const { scopeFor } = await import('./wiki.ts');
+  const { scopeFor } = await import('./study-index.ts');
   const { decideStudy } = await import('./studies.ts');
   const first = scopeFor(db, dir, path, published);
   ensure(first.draft, '专题尚无有效草稿，请先整理或更新专题');
@@ -221,6 +222,7 @@ export async function review(db: DatabaseSync, args: string[], scope?: string) {
       return;
     }
     if (id === 'experience') {
+      const reviewedAt = reviewPoint(db);
       const e = experiences(db, true).find((item) => item.id === key);
       ensure(e, '没有有效的经验或原文依据，无法审核');
       print(
@@ -249,8 +251,16 @@ export async function review(db: DatabaseSync, args: string[], scope?: string) {
         ].join('\n'),
       );
       const a = await ask(e.status === 'pending' ? tr('[a] 收录经验  [x] 搁置') : tr('[x] 撤回经验'));
-      if (a === 'x') return decideExperience(db, key, e.status === 'pending' ? 'rejected' : 'withdrawn');
-      if (a === 'a' && e.status === 'pending') return decideExperience(db, key, 'approved');
+      if (a === 'x')
+        return decideExperience(
+          db,
+          key,
+          e.status === 'pending' ? 'rejected' : 'withdrawn',
+          undefined,
+          reviewedAt,
+        );
+      if (a === 'a' && e.status === 'pending')
+        return decideExperience(db, key, 'approved', undefined, reviewedAt);
       return;
     }
     if (id === 'cluster') {
@@ -316,6 +326,7 @@ export async function review(db: DatabaseSync, args: string[], scope?: string) {
       if (!pos) return;
       id = String(queue[Number(pos) - 1]?.id ?? '');
     }
+    const reviewedAt = reviewPoint(db);
     const item = preview(db, id);
     ensure(item.status === 'pending', '该资料不在待审区');
     print(card(item));
@@ -352,6 +363,8 @@ export async function review(db: DatabaseSync, args: string[], scope?: string) {
           item.id,
           item.token,
           choice === 'a' ? 'approved' : choice === 's' ? 'source' : 'rejected',
+          undefined,
+          reviewedAt,
         );
       return;
     }

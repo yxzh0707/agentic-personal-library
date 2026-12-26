@@ -1,7 +1,7 @@
 import { tr } from './i18n.js';
 import { diagramText } from './diagrams.js';
 import { icon, esc } from './icons.js';
-import { author, roleLabel, day, thumbnail, topicPreview } from './reader.js';
+import { author, roleLabel, day, thumbnail, topicPreview, reviewCaution } from './reader.js';
 import { $, count, root } from './common.js';
 
 const panel = $('#wiki');
@@ -76,7 +76,7 @@ export function showWiki(path, card) {
   }
   return topics[index] || topics[0] || '';
 }
-export function searchWiki(term) {
+export function searchWiki(match) {
   const matches = [];
   for (const p of pages.values()) {
     const lines = [
@@ -87,7 +87,7 @@ export function searchWiki(term) {
       ...(p.draft?.guide?.steps.flatMap((s) => [s.title, s.body, s.decision]) || []),
       ...(p.draft?.sections.flatMap((s) => [s.heading, s.body]) || []),
     ];
-    const text = lines.find((s) => s?.toLowerCase().includes(term.toLowerCase()));
+    const text = lines.find(match);
     if (text) matches.push({ path: p.path, text: text === p.path ? p.draft?.intro || text : text });
   }
   return matches;
@@ -170,7 +170,7 @@ function article(page, refs) {
     : items
         .map(
           (d) =>
-            `<section class="wiki-block"><h3><a data-source href="${original(path, d)}">${esc(d.label)} ${icon('jump', 18)}</a></h3><p>${esc(d.brief)}</p>${d.citations.map((c) => `<a class="fallback-quote" data-source href="${original(path, d, c.part)}">${esc(roleLabel(c.role))} · ${esc(c.quote)} ${icon('jump', 16)}</a>`).join('')}</section>`,
+            `<section class="wiki-block"><h3><a data-source href="${original(path, d)}">${esc(d.label)} ${icon('jump', 18)}</a></h3><p>${esc(reviewCaution(d) || (d.reviewState === 'pending' ? tr('等待审核') : d.brief))}</p>${d.citations.map((c) => `<a class="fallback-quote" data-source href="${original(path, d, c.part)}">${esc(roleLabel(c.role))} · ${esc(c.quote)} ${icon('jump', 16)}</a>`).join('')}</section>`,
         )
         .join('');
   return `<article class="wiki-sheet" data-topic="${esc(path)}">

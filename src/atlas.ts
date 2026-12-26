@@ -3,7 +3,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { experimentLinks, experimentProjects } from './experiments.ts';
 import { localData } from './local.ts';
-import type { Card } from './wiki.ts';
+import type { Card } from './reading.ts';
 
 type Branch = { path: string; label?: string; hint?: string; icon?: string; questions?: string[] };
 type Place = {

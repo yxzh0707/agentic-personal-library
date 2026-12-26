@@ -755,6 +755,7 @@ async function run(db: DatabaseSync) {
       const filters = {
         directory: home(),
         originals: !v.approved,
+        requireSignal: true,
         topic: v.topic?.[0],
         role: v.role,
         claim: v.claim,

@@ -31,14 +31,11 @@ export const author = (d) =>
       web: tr('网页资料'),
     }[d.kind]
   ).replace(/[\s\p{Extended_Pictographic}\uFE0F]+$/gu, '');
+const shortDate = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' });
+const fullDate = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric' });
 export const day = (s, full = false) => {
   const date = new Date(s);
-  if (!Number.isFinite(+date)) return '';
-  return new Intl.DateTimeFormat(locale, {
-    year: full ? 'numeric' : undefined,
-    month: 'short',
-    day: 'numeric',
-  }).format(date);
+  return Number.isFinite(+date) ? (full ? fullDate : shortDate).format(date) : '';
 };
 export const clipDates = (c) =>
   (c.published ? c.published + ` ${tr('发布')}` : tr('发布日期未注明')) +
@@ -54,6 +51,39 @@ const roles = {
   unknown: tr('未署名'),
   tool: tr('工具'),
 };
+// Rank navigation only. A title can take the reader to a source without
+// turning that title into passage evidence. Preserve browsing order for ties.
+export function readingQuery(raw, found) {
+  const fold = (s) =>
+    String(s ?? '')
+      .normalize('NFKC')
+      .toLowerCase();
+  const key = fold(raw.trim());
+  const code = /^[a-z]{1,24}[-_]\d+[a-z0-9]*(?:\.\d+)*(?:[-_][a-z0-9]+)*$/.test(key)
+    ? new RegExp('(?<![a-z0-9_-])' + key.replaceAll('.', '\\.') + '(?![a-z0-9_-]|\\.\\d)')
+    : null;
+  const match = (s) => (code ? code.test(fold(s)) : fold(s).includes(key));
+  function priority(d) {
+    const titles = [fold(d.label), fold(d.title)];
+    if (titles.includes(key)) return 0;
+    if (titles.some(match)) return 1;
+    if (match(d.author) || d.topics.some(match)) return 2;
+    const h = found.get(d.id);
+    return !h ? 5 : (h.via ? 4 : 3) + (h.rank || 0) / 1000;
+  }
+  const scores = new Map();
+  function score(d) {
+    if (!scores.has(d)) scores.set(d, priority(d));
+    return scores.get(d);
+  }
+  return { match, compare: (a, b) => score(a) - score(b) };
+}
+
+export function reviewCaution(d) {
+  if (d.recheck === 'counterexample') return tr('收到反例 · 等待复核');
+  if (d.recheck === 'version') return tr('依据已换版 · 等待复核');
+  return d.superseded ? tr('历史版本') : '';
+}
 export const roleLabel = (r) => roles[r] || r;
 export const assetName = (a) =>
   (({ cover: tr('文章封面'), shot: tr('原始截图'), image: tr('正文图片'), video: tr('内嵌视频') })[
@@ -263,6 +293,7 @@ export function original({ card: d, blocks, minutes, reading }) {
       <span class="date">${day(d.published, true) || tr('发布日期未注明')}</span>
       <span class="read-time">${icon('clock', 14)}${d.video ? `${tr('原片')} ` + stamp(d.video.duration) : `${tr('约')} ` + minutes + ` ${tr('分钟')}`}</span>${ext}
     </div>
+    ${reviewCaution(d) ? `<div class="timeline-info">${reviewCaution(d)}</div>` : ''}
     ${d.video ? `<div class="timeline-info">${tr('视频文字摘录 · 点击时间可复制原片对应时间点的链接')}</div>` : ''}
     ${d.clipping && !reading ? `<div class="timeline-info">${tr('网页选摘 · 共')} ` + blocks.length + ` ${unit('段', blocks.length)} · ` + esc(d.clipping.accessed) + ` ${tr('查阅。可复制来源链接核对全文。')}</div>` : ''}
     ${readingText({ card: d, reading })}

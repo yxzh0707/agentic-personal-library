@@ -3,7 +3,7 @@ import { coverageLine, readDraft, researchView, updatePlan, defaults, depths } f
 import { diagramText } from './diagrams.js';
 import { $, $$, api, post, icon, esc, button, spin, toast, copy } from './ui.js';
 import { reviewButtons } from './decisions.js';
-import { roleLabel } from './reader.js';
+import { roleLabel, reviewCaution } from './reader.js';
 import { keepReadingPlace } from './navigation.js';
 import { connectPanel, projectPanel, workspaceActions } from './project.js';
 
@@ -35,7 +35,7 @@ const dailyStatus = {
 const scopeKey = (s) => JSON.stringify(s);
 const cite = (id, part, label, revision) =>
   `<button type="button" class="agent-ref" data-read-pin="${esc(id)}" data-pin="${Number(part)}" data-rev="${Number(revision) || ''}">${icon('file', 14)}<span>${esc(label)}</span>${icon('next', 13)}</button>`;
-function evidenceCard(e, i, open = false) {
+function evidenceCard(e, i, open = false, preview = false) {
   const meta =
     e.kind === 'source'
       ? e.status === 'pending'
@@ -49,20 +49,59 @@ function evidenceCard(e, i, open = false) {
     e.role && e.role !== 'author' && roleLabel(e.role),
     e.published && `${tr('发布于')} ` + e.published.slice(0, 10),
     !e.published && e.accessed && `${tr('查阅于')} ` + e.accessed,
-    meta,
+    reviewCaution(e) || (e.latestSaved === false ? tr('历史版本') : meta),
     e.revision && `${tr('第 {0} 版', e.revision)}`,
     e.location,
   ].filter(Boolean);
   const name = e.originalTitle && e.originalTitle !== e.title ? e.originalTitle : '';
   const overview = e.kind === 'study' && !e.part;
   const pins = e.pins || [];
-  return `<details data-evidence="${i + 1}"${open ? ' open' : ''}><summary><span class="ref-n">${i + 1}</span><span>${esc(e.title)}<small>${esc(details.join(' · '))}</small></span></summary>
+  return `<details data-evidence="${i + 1}"${open ? ' open' : ''}><summary><span class="ref-n">${i + 1}</span><span>${esc(e.title)}<small>${esc(details.join(' · '))}</small>${preview ? `<span class="brief-snippet">${esc(e.text.slice(0, 140))}</span>` : ''}</span></summary>
    ${name ? `<p class="source-original">${esc(name)}</p>` : ''}
    ${e.kind === 'study' ? `<button class="quiet" data-view-edition="${esc(e.id)}" data-rev="${e.revision}" data-section="${e.part}">${overview ? `${tr('查看生效总览')} · ` + pins.length + ` ${tr('处依据')}` : tr('核对生效章节')} ${icon('next', 13)}</button>` : ''}
    <blockquote>${esc(e.text)}</blockquote>${e.kind === 'source' ? cite(e.id, e.part, `${tr('定位原文 · 第 {0} 段', e.part)}`, e.revision) : ''}
    ${e.url ? `<a class="quiet" href="${esc(e.url)}">${icon('link', 14)}${tr('核对出处')}</a>` : ''}
    ${(overview ? pins.slice(0, 3) : pins).map((p) => cite(p.id, p.part, p.label + ' · ' + p.part, p.revision)).join('')}</details>`;
 }
+// Both the conversation and research planner inspect the same local packet.
+// A layer switch is a view change; it never triggers another search or approval.
+function briefView(packet) {
+  const groups = [
+    [tr('原文'), packet.originals],
+    [tr('已审知识'), packet.knowledge],
+    [tr('已审经验'), packet.experience],
+  ];
+  const compact = [tr('原段'), tr('判断'), tr('经验')];
+  const active = groups.findIndex(([, rows]) => rows.length);
+  const c = packet.coverage;
+  const audit = [
+    c.passages && tr('{0} 份原文 · {1} 段', c.originals, c.passages),
+    c.pinned && tr('已展开引用 {0}/{1}', c.includedPins, c.pinned),
+  ].filter(Boolean);
+  let i = 0;
+  return `<section class="brief-view" aria-label="${tr('库内依据')}">
+    <div class="brief-head"><strong>${tr('库内依据')}</strong><small>${audit.join(' · ')}</small></div>
+    ${(packet.checks || []).map((c) => `<div class="brief-note" data-note="${esc(c.code)}">${esc(c.message)}</div>`).join('')}
+    ${
+      active < 0
+        ? ''
+        : `<div class="brief-layers" role="group" aria-label="${tr('按依据类型查看')}">
+      ${groups.map(([title, rows], n) => `<button type="button" data-evidence-layer="${n}" aria-pressed="${active === n}" ${rows.length ? '' : 'disabled'} aria-label="${esc(title)} · ${rows.length}"><b>${title}</b><b>${compact[n]}</b><span>${rows.length}</span></button>`).join('')}
+    </div>
+    ${groups
+      .map(
+        (
+          [title, rows],
+          n,
+        ) => `<div class="agent-evidence" data-evidence-list="${n}" aria-label="${title}" ${active === n ? '' : 'hidden'}>
+       ${rows.map((e, j) => evidenceCard(e, i++, j === 0, true)).join('')}
+    </div>`,
+      )
+      .join('')}`
+    }
+  </section>`;
+}
+
 function roundView(job, r, i) {
   return `<details class="agent-round"><summary>${tr('第 {0} 轮', r.step)} · ${esc(r.purpose)}<small>${tr('打开 {0} 页 · 核对 {1} 份', r.opened, r.leads.filter((l) => l.matched && l.author).length)}${r.duplicates ? ` · ${tr('去重')} ` + r.duplicates + ` ${unit('份', r.duplicates)}` : ''}</small></summary>
    ${r.queries.map((q) => `<small>${icon('search', 12)} ${esc(q)}</small>`).join('')}
@@ -97,6 +136,12 @@ function archiveStatus(job) {
     <button type="button" class="secondary" data-open-batch="${esc(b.id)}">${icon('book', 15)}${b.items.length ? tr('阅读本次资料') : tr('查看调研线索')}</button></section>`;
 }
 function message(job) {
+  if (job.mode === 'brief')
+    return `<article class="agent-turn" data-turn="">
+    <div class="agent-question">${esc(job.question)}</div>
+    <div class="agent-byline">${icon('search', 15)} ${tr('本机查找')}<small>${esc(job.scopeLabel)}</small></div>
+    ${job.packet ? briefView(job.packet) : `<small role="status">${tr('资料库已更新，请重新查依据。')}</small>`}
+  </article>`;
   const result = job.result,
     busy = job.status === 'running';
   const online = !!job.id;
@@ -154,7 +199,7 @@ function message(job) {
 }
 function observation(o, i) {
   return `<details class="agent-observe" ${!i ? 'open' : ''}>
-    <summary><span><small>${esc([o.day, o.topics[0]?.split('/').at(-1), dailyStatus[o.status]].filter(Boolean).join(' · '))}</small>
+    <summary><span><small>${esc([o.day, o.topics[0]?.split('/').at(-1), reviewCaution(o) || dailyStatus[o.status]].filter(Boolean).join(' · '))}</small>
     <strong>${esc(o.title)}</strong></span></summary><p>${esc(o.body)}</p>
     <p><b>${tr('边界')}</b> ${esc(o.limit)}</p><p><b>${tr('验证')}</b> ${esc(o.check)}</p>
     <details><summary>${tr('核对 {0} 处依据', o.refs.length)}</summary>${o.refs.map((r) => `<blockquote>${esc(r.text)}</blockquote>${cite(r.id, r.part, r.title)}`).join('')}</details>
@@ -443,7 +488,8 @@ export function installAssistant(host) {
          .map(([k, l]) => `<option value="${k}" ${mode === k ? 'selected' : ''}>${l}</option>`)
          .join('')}</select>
        <span class="spacer"></span>
-       <button type="button" class="agent-transfer" data-handoff title="${tr('预览给外部 Agent 的只读任务')}" ${busy() || context.restricted ? 'disabled' : ''}>${icon('copy', 14)} ${tr('外部 Agent')}</button>
+       <button type="button" class="agent-transfer inspect-evidence" data-inspect-evidence title="${tr('仅在本机查原文、已审知识和经验，保留输入内容')}" ${busy() || context.restricted ? 'disabled' : ''}>${icon('search', 15)}${tr('查依据')}</button>
+       <button type="button" class="agent-transfer" data-handoff aria-label="${tr('外部 Agent')}" title="${tr('预览给外部 Agent 的只读任务')}" ${busy() || context.restricted ? 'disabled' : ''}>${icon('copy', 15)}<span>${tr('外部 Agent')}</span></button>
        <button class="agent-send" aria-label="${tr('发送')}" type="submit" ${busy() ? 'disabled' : ''}>${icon('up', 18)}</button></div>
       </div>
       <small data-private-hint ${context.restricted ? '' : 'hidden'}>${tr('特殊标记资料仅供本人阅读。请先离开当前原文，再添加资料或交给外部 Agent。')}</small>
@@ -608,9 +654,10 @@ export function installAssistant(host) {
     updatePlan($('#research-form', win));
     const body = $('.agent-body', win);
     const latest = scroll && !edit && $('.agent-turn:last-of-type', body);
+    const target = latest && body.clientHeight < 320 ? $('.brief-view', latest) || latest : latest;
     // Never scroll the document or adjacent reading pane to reveal an answer.
-    body.scrollTop = latest
-      ? latest.getBoundingClientRect().top - body.getBoundingClientRect().top - 12
+    body.scrollTop = target
+      ? target.getBoundingClientRect().top - body.getBoundingClientRect().top - 8
       : scroll
         ? 0
         : pos;
@@ -622,6 +669,30 @@ export function installAssistant(host) {
     if (box) {
       box.textContent = msg;
       box.hidden = false;
+    }
+  }
+  async function inspectEvidence() {
+    if (busy() || context.restricted) return;
+    capture();
+    const question = compose.trim();
+    if (!question) {
+      focusComposer();
+      return notice(tr('请写下你的问题或要求。'));
+    }
+    const rows = threads(),
+      key = scopeKey(scope),
+      revision = info.libraryRevision;
+    pending = true;
+    render();
+    $('[data-inspect-evidence]', win).innerHTML = spin();
+    try {
+      const packet = await agent({ op: 'brief', question, scope });
+      if (scopeKey(scope) !== key || revision !== info.libraryRevision || host.context().restricted) return;
+      rows.push({ mode: 'brief', scopeLabel: label(scope), question, packet, status: 'done' });
+    } finally {
+      capture();
+      pending = false;
+      render(tab === 'ask' && scopeKey(scope) === key);
     }
   }
   async function local(question, name, part, keepDraft = false) {
@@ -929,6 +1000,15 @@ export function installAssistant(host) {
       return host.go('feed', '', '?batch=' + encodeURIComponent(ds.openBatch));
     }
     if (b.hasAttribute('data-agent-close')) return close();
+    if (ds.inspectEvidence !== undefined) return inspectEvidence();
+    if (ds.evidenceLayer !== undefined) {
+      const view = b.closest('.brief-view');
+      for (const item of $$('[data-evidence-layer]', view))
+        item.setAttribute('aria-pressed', String(item === b));
+      for (const panel of $$('[data-evidence-list]', view))
+        panel.hidden = panel.dataset.evidenceList !== ds.evidenceLayer;
+      return;
+    }
     if (ds.agentAttach !== undefined) return attach();
     if (ds.projectTools !== undefined) return showProject(scope.project ? 'handoff' : 'home');
     if (ds.handoff !== undefined) return showTransfer();
@@ -1023,24 +1103,27 @@ export function installAssistant(host) {
       const goal = form.elements.goal.value.trim();
       if (!goal) return form.elements.goal.reportValidity();
       const slot = $('[data-brief-result]', form);
-      const key = scopeKey(scope);
+      const key = scopeKey(scope),
+        revision = info.libraryRevision;
       slot.innerHTML = spin();
       b.disabled = true;
       try {
         const packet = await agent({ op: 'brief', question: goal, scope });
-        if (!slot.isConnected || scopeKey(scope) !== key || form.elements.goal.value.trim() !== goal)
+        // Research uses the typed goal and its own ordinary scope. A personal
+        // article open next to it cannot enter this request or be handed off.
+        if (!slot.isConnected) return;
+        if (
+          scopeKey(scope) !== key ||
+          revision !== info.libraryRevision ||
+          form.elements.goal.value.trim() !== goal
+        ) {
+          slot.replaceChildren();
           return;
-        const groups = [
-          [tr('原文'), packet.originals],
-          [tr('已审知识'), packet.knowledge],
-          [tr('已审经验'), packet.experience],
-        ];
-        let i = 0;
-        slot.innerHTML = `<div class="research-gap"><strong>${tr('库内依据')}</strong>
-          ${coverageLine(packet.coverage)}
-          ${groups.map(([label, rows]) => (rows.length ? `<div><small>${label} · ${rows.length}</small>${rows.map((e) => evidenceCard(e, i++)).join('')}</div>` : '')).join('')}
-          <button type="button" class="quiet" data-copy-brief>${icon('copy', 14)}${tr('复制给外部 Agent 的任务')}</button>
-          <small>${tr('仅复制问题、限定范围和只读查询指令，不附原文。')}</small></div>`;
+        }
+        slot.innerHTML = `<div class="research-gap">${briefView(packet)}
+          <button type="button" class="quiet" data-copy-brief disabled>${icon('copy', 14)}${tr('复制给外部 Agent 的任务')}</button>
+          <small data-copy-hint></small></div>`;
+        briefAccess(host.context().restricted);
       } catch (e) {
         slot.textContent = e.message;
       } finally {
@@ -1048,7 +1131,7 @@ export function installAssistant(host) {
       }
       return;
     }
-    if (ds.copyBrief !== undefined) {
+    if (ds.copyBrief !== undefined && !host.context().restricted) {
       const goal = b.closest('form').elements.goal.value.trim();
       return copy(
         [
@@ -1345,6 +1428,14 @@ export function installAssistant(host) {
             : undefined,
     );
   });
+  function briefAccess(restricted) {
+    const copyBrief = $('[data-copy-brief]', win);
+    if (!copyBrief) return;
+    copyBrief.disabled = !!restricted;
+    $('[data-copy-hint]', win).textContent = restricted
+      ? tr('请先离开仅供本人阅读的原件，再交给外部 Agent。')
+      : tr('仅复制问题、限定范围和只读查询指令，不附原文。');
+  }
   const changed = () => {
     context = host.context();
     readerButton.hidden = !!context.restricted;
@@ -1353,6 +1444,9 @@ export function installAssistant(host) {
     if (projectTools) projectTools.disabled = busy() || !!context.restricted;
     const add = $('[data-agent-attach]', win);
     if (add) add.disabled = busy() || !!context.restricted;
+    briefAccess(context.restricted);
+    const inspect = $('[data-inspect-evidence]', win);
+    if (inspect) inspect.disabled = busy() || !!context.restricted;
     const handoff = $('[data-handoff]', win);
     if (handoff) {
       handoff.disabled = busy() || !!context.restricted;
@@ -1453,6 +1547,12 @@ export function installAssistant(host) {
       area?.setSelectionRange(compose.length, compose.length);
     },
     async configure(data, initialView) {
+      const revised = info && data && info.libraryRevision !== data.libraryRevision;
+      if (revised) {
+        for (const rows of sessions.values())
+          for (const turn of rows) if (turn.mode === 'brief') delete turn.packet;
+        $('[data-brief-result]', win)?.replaceChildren();
+      }
       info = data;
       if (!info) return;
       if (!info.online && mode === 'ask') mode = 'find_sources';
@@ -1461,7 +1561,13 @@ export function installAssistant(host) {
       await initialView;
       if (info !== data) return;
       changed();
-      if (!dock.hidden && tab === 'daily') render();
+      if (
+        !dock.hidden &&
+        (tab === 'daily' || (revised && tab === 'ask' && threads().some((t) => t.mode === 'brief')))
+      ) {
+        capture();
+        render();
+      }
       if (!initialized) {
         initialized = true;
         // A bookmark only opens a panel, never a search or a submission.

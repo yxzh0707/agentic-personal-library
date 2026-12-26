@@ -3,7 +3,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { cosine, type Navigation } from './navigation.ts';
 import { fold, lineage, words } from './knowledge.ts';
-import type { Card } from './wiki.ts';
+import type { Card } from './reading.ts';
 
 export type Related = {
   kind: 'related' | 'candidate' | 'emerging';
@@ -15,7 +15,7 @@ type Point = { d: Card; v: Float32Array; sha: string; fixed: boolean };
 const round = (n: number) => Number(n.toFixed(4));
 const together = (a: Point, b: Point) => a.sha !== b.sha && a.d.linked?.project === b.d.linked?.project;
 const terms = (d: Card) =>
-  [...new Set(words(d.title + ' ' + (d.parked ? '' : d.brief)))].filter(
+  [...new Set(words(d.title + ' ' + (d.parked || d.recheck ? '' : d.brief)))].filter(
     (t) => !/^(\d+|https?|www|com)$/iu.test(t),
   );
 
@@ -24,8 +24,8 @@ export function relatedReading(db: DatabaseSync, nav: Navigation) {
   const origins = new Map(
     db
       .prepare(
-        `SELECT i.id,i.sha,EXISTS(SELECT 1 FROM events e
-    WHERE e.item=i.id AND e.action='draft' AND json_array_length(e.data,'$.requestedTopics')>0) AS fixed
+        `SELECT i.id,i.sha,i.id IN (SELECT item FROM events
+    WHERE action='draft' AND json_array_length(data,'$.requestedTopics')>0) AS fixed
     FROM items i WHERE i.status IN ('pending','approved','source')`,
       )
       .all()
@@ -33,6 +33,7 @@ export function relatedReading(db: DatabaseSync, nav: Navigation) {
   );
   const docs = new Map<string, Point>();
   for (const d of nav.docs) {
+    if (d.superseded) continue;
     const v = nav.docVector(d),
       row = origins.get(d.id);
     if (v && row)

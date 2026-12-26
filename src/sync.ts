@@ -13,12 +13,13 @@ import {
   realpathSync,
 } from 'node:fs';
 import { basename, extname, join, resolve, sep } from 'node:path';
-import { fields, textInput, uploadLimit } from './intake.ts';
+import { textInput, uploadLimit } from './intake.ts';
 import { digest, topicLabels } from './knowledge.ts';
-import { guardReading } from './personal.ts';
-import { ensure } from './parse.ts';
+import { vaultStamp } from './read-model.ts';
+import { guardReading, hasReadings } from './personal.ts';
+import { ensure, fields } from './parse.ts';
 import { projectLink, projectState } from './projects.ts';
-import { insertPrepared, prepareInput, tx, writeEvent } from './storage.ts';
+import { insertBatch, prepareInput, tx, writeEvent } from './storage.ts';
 
 const textFiles = new Set(['.md', '.mdx', '.markdown', '.txt', '.mmd', '.mermaid']);
 const documents = new Set([...textFiles, '.docx', '.pdf', '.html', '.htm']);
@@ -172,12 +173,14 @@ export async function syncProject(db: DatabaseSync, project: string, input: unkn
   const origin = mounted ? digest('folder\n' + folder) : undefined;
   const read = () => (mounted ? scan(folder!) : { files: selected(project, v.files), skipped: 0 });
   const { files, skipped } = read();
+  const stamp = vaultStamp(db);
   const state = projectState(db, project);
+  const personal = hasReadings(db);
   const seen = new Set<string>();
   for (const { path, bytes } of files) {
     ensure(projectLink(project, path).path === path && !seen.has(path), '位置重复或格式无效');
     seen.add(path);
-    if (bytes) guardReading(db, bytes);
+    if (personal && bytes) guardReading(db, bytes);
   }
   // Partial batches never imply removal. A directory can only mark locations it last supplied.
   if (origin)
@@ -266,14 +269,17 @@ export async function syncProject(db: DatabaseSync, project: string, input: unkn
     );
   }
   return tx(db, () => {
-    ensure(signature(projectState(db, project)) === initial, stale);
-    for (const file of files) if (file.bytes) guardReading(db, file.bytes);
+    // The writer lock now prevents changes. Re-read mutable state only if
+    // parsing overlapped a writer or the private-reading boundary changed.
+    if (vaultStamp(db) !== stamp) {
+      ensure(signature(projectState(db, project)) === initial, stale);
+      for (const file of files) if (file.bytes) guardReading(db, file.bytes);
+    }
+    insertBatch(db, project, prepared.values());
     for (const row of changed) {
-      const item = prepared.get(row.path);
-      if (item) insertPrepared(db, item);
       // New items already have a project-link. A mounted folder also records its
       // ownership of the path, without storing its absolute address.
-      if (item && !origin) continue;
+      if (prepared.has(row.path) && !origin) continue;
       writeEvent(db, row.id ?? null, 'project-current', { project, path: row.path, origin });
     }
     return { ...report, applied: true };

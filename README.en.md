@@ -61,7 +61,7 @@ The [reading feed](http://127.0.0.1:4178/#feed) opens on recent additions. Selec
 
 ## Choose an entry point
 
-- **Read and search locally.** Open the [assistant panel](http://127.0.0.1:4178/?assistant=ask) and use **Search** to inspect matching passages. Offline lookup shows evidence without generating an answer. Ordinary imports are available by default. Narrow the scope to a topic, project, document or reviewed sources.
+- **Read and search locally.** Open the [assistant panel](http://127.0.0.1:4178/?assistant=ask) and enter a question. Choose **Evidence** to compare passages, reviewed knowledge and approved lessons in separate tabs. Your draft stays in place. Follow a passage number to the original. This lookup runs locally without calling a generative model or searching the web. Ordinary imports are available by default. Narrow the scope to a topic, project, document or reviewed sources.
 - **Stay in your existing agent conversation.** Any agent with access to the local project can call the CLI below directly, even when the workbench is stopped. From the workbench, choose a scope, enter a question and select **External agent** to preview and copy a read-only task into your conversation. It contains the question, scope and lookup instructions. It includes no automatic excerpts or previous turns. Running the lookup gives that agent access to the scoped results.
 - **Chat in the workbench.** Connect your own agent as described below and select **Ask assistant** to ask follow-ups, open citations or prepare drafts for review. Browsing another document keeps the conversation in its original scope.
 
@@ -75,27 +75,37 @@ flowchart TB
   B -->|Structured result| I
   I --> S[("SQLite · originals, versions and drafts")]
   S --> D["Reading feed and research collections"]
-  S --> F["Full-text search"]
+  S --> F["Scoped, version-aware search · FTS5"]
   S --> N["Wiki · optional vectors"]
   S --> R{"Owner review"}
   F --> E["Cited passages"]
   N --> E
   R -->|Accept| K["Reviewed knowledge"]
   R -->|Accept| L["Reviewed lessons"]
-  E --> Q("Scoped results by layer")
+  E --> Q("Evidence · research_brief")
   K --> Q
   L --> Q
+  Q --> V["Check citations, copies, counterexamples and gaps"]
   Q -.->|Report| T["Unreviewed task feedback"]
   T -->|Draft from a documented outcome| R
   classDef surface fill:#181b20,stroke:#818993,color:#ffffff
   classDef record fill:#f4f5f7,stroke:#89929e,color:#1a2028
   classDef check fill:#364152,stroke:#98a6b8,color:#ffffff
   class H,A,B,Q surface
-  class S,D,F,N,E,K,L,T record
+  class S,D,F,N,E,K,L,T,V record
   class I,R check
 ```
 
 Ordinary imports can be searched, cited, compared and summarized immediately. A record with `status=pending` may be a raw import (`reviewState=raw`) or have a draft awaiting review (`reviewState=pending`). Marking the source as checked (`source`) also includes it in the reviewed-only filter. Its draft remains unapproved. Owner-only reading material stays out of assistant context. Topic studies, observations and lessons each have their own review and withdrawal history. Bookmarks, similarity scores, repeated imports and links never grant approval.
+
+### Code map
+
+| When | What happens |
+| --- | --- |
+| Files arrive, change, disappear or return | [Sync](src/sync.ts) previews the changes. [Storage](src/storage.ts) applies the batch in a transaction. [Version tracking](src/projects.ts) resolves the current snapshot for a project path or an automatically captured URL. |
+| Someone searches | [Full-text search](src/lexical.ts) restricts candidates before ranking. The [topic index](src/study-index.ts) tracks membership and editions. The [Wiki](src/wiki.ts) renders that structure. |
+| A reader or agent needs context | [Evidence selection](src/evidence.ts) locates passages. The [brief](src/brief.ts) budgets text, follows citations and flags gaps. [Tool definitions](src/tool-contract.ts) drive both discovery and input checks. |
+| Another session writes | [Read projections](src/read-model.ts) reuse the catalogue per SQLite connection, database state and parameters. Transactions read through to SQLite. Confirmation rechecks the relevant versions. |
 
 ### View Mermaid diagrams in place
 
@@ -129,9 +139,18 @@ Open **Library assistant** → **Research** and give the assistant a goal. You c
 1. Choose **Check library first** to inspect source passages, approved conclusions and reviewed lessons separately. This step uses no generative model or public search. A connected agent can request the same read-only brief.
 
    ```sh
-   printf '%s' '{"name":"research_brief","scope":{"topic":"Project/Handoff"},"goal":"How do I verify the version of QA-172 at handoff?"}' |
+   printf '%s' '{"name":"research_brief","budget":1800,"scope":{"topic":"Project/Handoff"},"goal":"How do I verify the version of QA-172 at handoff?"}' |
      ./library inspect tool --json
    ```
+
+   `budget` limits the combined evidence text across layers to 420–21,000 characters, with a default of 8,700. It excludes metadata, headings and prompts. Model token counts vary. Read `checks` before using the results.
+
+   | Result | What to do |
+   | --- | --- |
+   | `originals`, `knowledge`, `experience` | Separate source statements from accepted interpretations and reviewed lessons. In a fresh library the example returns only the original and a `source_only` notice. |
+   | `coverage.includedPins` below `coverage.pinned` | `missing_pins` means some references have no passage in this brief. For each missing pin, call `read_source` with its `id` as `document`, plus `revision` and `part`. |
+   | `copies`, `history` or `counterexample` | Check for repeated imports, older versions or contrary field reports. `sourceGroups` groups matching files and URLs. It cannot establish independence. |
+   | `no_original`, `missing_anchors` or `partial` | A passage is missing, a record number or value could not be verified, or the view covers only part of the material. Narrow the scope or collect more evidence before deciding. |
 
 2. With the on-demand assistant enabled, choose **Draft research plan**. Your agent receives the goal and a bounded set of excerpts. It proposes one to five questions with verification criteria and references. Edit, add or remove questions, disable individual searches, or choose **Library only** to skip public search. Refresh the plan after source, review or scope changes.
 3. Remove private details from the public queries before confirming them. Search workers receive only these queries, research directions, channel preferences and earlier public findings. A round investigates one public question, may run several searches and selects up to three sources. The default cap is three rounds, adjustable from one to five. Local lookup and synthesis use no rounds. You can run the first two independent questions in parallel. Each consumes one round. Remaining rounds follow specific gaps.
@@ -184,6 +203,10 @@ Choose **Project tools** → **Sync sources** to compare selected documents. For
 2. Record only the results you explicitly want to keep. Use `feedback` with `suggestion` for a proposed next step. An `observed` report includes expectations, action, outcome, limitations, next step and versioned quotations. Separate lessons `considered` from those `used`. Supporting or challenging a lesson requires new source evidence.
 3. Use `submit_draft` with `type: feedback` to propose a reusable lesson. It becomes available as a lesson only after owner approval. Counterexamples prompt review. Recheck evidence when files change.
 4. Without a live task, choose **Rehearse feedback** in **Project tools**. A separate in-memory vault uses two documents to exercise rollback, reporting, simulated approval, reuse and withdrawal. It verifies the workflow without writing to your library or establishing business impact.
+
+Restoring identical bytes reuses the original. Earlier interpretations still need checking. If a referenced source changes after preview, confirmation requires a new review. Unrelated project updates leave the preview valid.
+
+**Daily insights** is opt-in. Include synced projects individually. It samples new passages by day, project and topic and may skip a batch with no useful change. A comparison with a previous file version must cite both versions. An insight enters the knowledge layer only after review.
 
 ## Optional features
 
@@ -256,7 +279,7 @@ Agent tasks may include the question, recent turns and selected passages. Public
 - Designed for a single trusted local account. Servers listen on `127.0.0.1` only. Projects and topics limit retrieval but do not isolate multiple users. On macOS, local write commands also use an operating system sandbox.
 - `./library stage FILE.md --reading-only` keeps Markdown or TXT in an owner-only area excluded from models, vectors, studies and decisions. Explicit owner promotion is required to start ordinary intake.
 - Stop the server and copy the entire vault directory for a backup. Originals and history may remain in the trash or backups. Keep vaults, models, local settings and credentials out of Git. This source distribution excludes personal material, design documents, experiment reports and runtime data.
-- With Chrome or Playwright Chromium installed, optionally run `node --test test/language.browser.ts` to check language switching, citations, review and mobile layouts in a disposable library.
+- With Chrome or Playwright Chromium installed, optionally run `node --test test/language.browser.ts` to check language switching, long-list navigation, evidence tabs, citations, review and mobile layouts in a disposable library.
 - `npm run check` type-checks the code. `npm test` uses disposable vaults and simulated vectors to check intake, retrieval, scope boundaries, MCP access, incremental sync, feedback reuse, Mermaid diagrams and incremental indexing. No external account is required.
 
 The source code is distributed under the [MIT License](LICENSE). External models, dependencies and imported material retain their own licenses.

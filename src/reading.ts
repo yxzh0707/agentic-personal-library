@@ -1,8 +1,9 @@
-import { tr, sourceLocation, sourceWarning } from './locale.ts';
+import { projection, immutable } from './read-model.ts';
+import { tr, sourceLocation, sourceWarning, language } from './locale.ts';
 import type { DatabaseSync } from 'node:sqlite';
-import { codeFilter } from './knowledge.ts';
+import { hasSignal, lexical, originalScope, ranked, type Selection } from './lexical.ts';
 import { localData } from './local.ts';
-import { projectRows, projectState, webVersions, type Head } from './projects.ts';
+import { sourceReview } from './projects.ts';
 import { readingMeta, readingCopy } from './reading-copy.ts';
 import { preview, previews, viewParts } from './storage.ts';
 import type { Part } from './parse.ts';
@@ -118,23 +119,17 @@ function cardData(p: ReturnType<typeof preview>, names: Labels, reading: ReturnT
       : p.warnings.map(sourceWarning),
   };
 }
+function cards(db: DatabaseSync, labels: Labels) {
+  const review = sourceReview(db);
+  return (item: ReturnType<typeof preview>, copy: ReturnType<typeof readingMeta>) => ({
+    ...cardData(item, labels, copy),
+    ...review(item),
+  });
+}
+export type Card = ReturnType<typeof catalogue>[number];
 export function catalogue(db: DatabaseSync, labels: Labels) {
-  const heads = new Map<string, Map<string, Head>>();
-  const { versions } = webVersions(db);
-  function binding(project: string, path: string, id: string) {
-    if (!heads.has(project)) heads.set(project, projectState(db, project).heads);
-    const head = heads.get(project)!.get(path);
-    return {
-      linked: { project, path },
-      projectVersion: head?.seq,
-      ...(head?.id !== id ? { superseded: true as const } : {}),
-    };
-  }
-  const list = db
-    .prepare(
-      `SELECT id,p.project,p.path FROM items LEFT JOIN (${projectRows}) p ON p.item=id WHERE ${live} ORDER BY created DESC,id`,
-    )
-    .all();
+  const card = cards(db, labels);
+  const list = db.prepare('SELECT id FROM items WHERE ' + live + ' ORDER BY created DESC,id').all();
   const load = previews(
     db,
     list.map((r) => String(r.id)),
@@ -146,12 +141,14 @@ export function catalogue(db: DatabaseSync, labels: Labels) {
       .map((r) => [String(r.item), JSON.parse(String(r.data)) as ReturnType<typeof readingMeta>]),
   );
   return list
-    .map((r) => ({
-      ...cardData(load(String(r.id)), labels, copies.get(String(r.id))),
-      ...versions.get(String(r.id)),
-      ...(r.project ? binding(String(r.project), String(r.path), String(r.id)) : {}),
-    }))
+    .map((r) => card(load(String(r.id)), copies.get(String(r.id))))
     .sort((a, b) => b.published.localeCompare(a.published));
+}
+// Share only the ordinary read model. Scope, navigation, review permissions
+// and personal items are resolved separately for each reader.
+const directory = projection((db, labels: Labels, _language: string) => immutable(catalogue(db, labels)));
+export function sourceDirectory(db: DatabaseSync, dir: string) {
+  return directory(db, displayNames(dir), language());
 }
 type Run = { start: number; end: number; kind: 'bold' | 'italic' | 'link'; href?: string };
 type Block = {
@@ -265,10 +262,8 @@ function xBlocks(s: Snapshot, parts: Part[], assets: ReturnType<typeof cardData>
 }
 
 export function documentData(db: DatabaseSync, id: string, names: Labels) {
-  const linked = db.prepare(`SELECT project,path FROM (${projectRows}) WHERE item=?`).get(id) as
-    { project: string; path: string } | undefined;
   const item = preview(db, id);
-  const card = { ...cardData(item, names, item.clipping ? readingMeta(db, id) : undefined), linked },
+  const card = cards(db, names)(item, item.clipping ? readingMeta(db, id) : undefined),
     parts = viewParts(db, id);
   let blocks: Block[];
   if (card.source && !('textType' in card.source)) {
@@ -322,39 +317,17 @@ export function documentData(db: DatabaseSync, id: string, names: Labels) {
   return { card, blocks, minutes: Math.max(1, Math.round(han / 380 + words / 230)) };
 }
 
-// The desk explicitly includes pending previews. This never touches the formal
-// full-text index or vectors and is not an answer endpoint for the agent.
-export function findPassages(db: DatabaseSync, query: string) {
+// The shelf and the assistant read the same originals. An owner-only reading
+// is joined separately by the desk and is never part of this search.
+export function findPassages(db: DatabaseSync, query: string, selection: Selection = {}) {
   const q = query.trim().slice(0, 160);
   if (!q) return [];
-  const code = codeFilter(q);
-  if (code) {
-    const counts = new Map<string, number>();
-    const hits = [];
-    // Check the boundary before the result cap. Even a long table full of
-    // neighbouring numbers must not hide the matching row.
-    const rows = db.prepare(
-      'SELECT p.item AS id,p.n,p.text FROM parts p JOIN items i ON p.item=i.id WHERE i.' +
-        live +
-        ' AND instr(lower(p.text),lower(?))>0 ORDER BY i.created DESC,id,n',
-    );
-    for (const row of rows.iterate(q)) {
-      const id = String(row.id),
-        n = counts.get(id) ?? 0;
-      if (n >= 4 || !code(String(row.text))) continue;
-      counts.set(id, n + 1);
-      hits.push(row);
-      if (hits.length === 120) break;
-    }
-    return hits;
-  }
-  // A long article with many hits must not crowd other sources out of the preview.
-  return db
-    .prepare(
-      'SELECT id,n,text FROM (SELECT p.item AS id,p.n,p.text,i.created,' +
-        'row_number() OVER (PARTITION BY p.item ORDER BY p.n) AS hit FROM parts p JOIN items i ON p.item=i.id WHERE i.' +
-        live +
-        ' AND instr(lower(p.text),lower(?))>0) WHERE hit<=4 ORDER BY created DESC,id,n LIMIT 120',
-    )
-    .all(q);
+  const hits = lexical(db, q, originalScope(db, q, { originals: true, ...selection }), {
+    perItem: 4,
+    limit: 120,
+  });
+  return ranked(hits)
+    .filter((h) => hasSignal(h.coverage))
+    .slice(0, 120)
+    .map(({ item, n, text }) => ({ id: item, n, text: text! }));
 }

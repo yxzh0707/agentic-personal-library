@@ -28,6 +28,24 @@ export function codeFilter(query: string) {
   if (!codes.length) return;
   return (text: string) => recordCodes(text).some((code) => codes.includes(code));
 }
+export function metrics(text: string) {
+  return (
+    fold(text)
+      .match(/[+-]?\d+(?:\.\d+)?\s*(?:%|×|倍|x\b)/gu)
+      ?.map((x) => x.replace(/\s/g, '').replace(/[x倍]$/, '×')) ?? []
+  );
+}
+
+// An identifier or a measured value is an address, not a loose bag of words.
+// Compare normalized anchors, never substring-match a neighbouring record.
+export function anchors(query: string) {
+  const codes = recordCodes(query);
+  const keys = codes.length ? codes : [...new Set(metrics(query))];
+  if (!keys.length) return;
+  const extract = codes.length ? recordCodes : metrics;
+  return { keys, extract, matches: (s: string) => extract(s).some((k) => keys.includes(k)) };
+}
+
 export function words(t: string) {
   const keys: string[] = [];
   for (const p of segmenter.segment(fold(t))) {
@@ -208,59 +226,80 @@ function keywords(title: string, parts: Part[]) {
     .map(([t]) => t);
 }
 
+// Compile once for a project or a sync batch. Only paths explicitly supplied
+// at intake and reviewed labels may guide later filing. A shared keyword
+// alone never sends a document to a different folder.
+export function filingGuide(library: Entry[], explicit: string[]) {
+  const leaves = new Map<string, Set<string>>();
+  const tags = new Map<string, Entry[]>();
+  for (const path of [...explicit, ...library.flatMap((d) => d.topics)]) {
+    const leaf = fold(path.split('/').at(-1)!);
+    if (leaf.length < 2) continue;
+    if (!leaves.has(leaf)) leaves.set(leaf, new Set());
+    leaves.get(leaf)!.add(path);
+  }
+  for (const doc of library)
+    for (const tag of new Set(doc.tags.map(fold))) {
+      if (!tags.has(tag)) tags.set(tag, []);
+      tags.get(tag)!.push(doc);
+    }
+
+  return (sample: string, keywords: string[]) => {
+    const matches = new Map<string, number>();
+    function mentioned(leaf: string) {
+      if (!sample.includes(leaf)) return false;
+      return (
+        !/^[a-z0-9]+$/.test(leaf) || new RegExp('(?:^|[^a-z0-9])' + leaf + '(?![a-z0-9])').test(sample)
+      );
+    }
+    for (const [leaf, paths] of leaves) {
+      if (!mentioned(leaf)) continue;
+      const candidates = [...paths].filter(
+        (path) =>
+          paths.size === 1 ||
+          fold(path)
+            .split('/')
+            .slice(0, -1)
+            .some((p) => p.length > 1 && mentioned(p)),
+      );
+      if (candidates.length === 1) matches.set(candidates[0], 5);
+    }
+    const common = new Map<Entry, number>();
+    for (const word of keywords)
+      for (const doc of tags.get(word) ?? []) common.set(doc, (common.get(doc) ?? 0) + 1);
+    for (const [doc, n] of common)
+      for (const path of doc.topics) {
+        const named = (matches.get(path) ?? 0) >= 5;
+        if (!named && (n < 2 || doc.topics.length !== 1)) continue;
+        matches.set(path, Math.max(matches.get(path) ?? 0, (named ? 5 : 0) + Math.min(3, n)));
+      }
+    const ranked = [...matches].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    // Prefer the topics actually named. Ambiguous keyword-only ties abstain.
+    if (!ranked.length || (ranked[0][1] < 5 && ranked[0][1] === ranked[1]?.[1])) return [];
+    return ranked
+      .filter(([, score], i) => i === 0 || score >= 5)
+      .slice(0, 3)
+      .map(([path]) => path);
+  };
+}
+
 export function firstDraft(
   title: string,
   parts: Part[],
-  library: Entry[],
   explicit: string[] = [],
-  filing: string[] = [],
+  suggest?: ReturnType<typeof filingGuide>,
 ): Draft {
   const tags = keywords(title, parts);
-  const sample = fold(
-    title +
-      '\n' +
-      parts
-        .filter((p) => p.role !== 'system' && p.role !== 'tool')
-        .map((p) => p.text)
-        .join('\n'),
-  );
-  const matches = new Map<string, number>();
-  // An intake label can identify a folder. A pending summary, generated tag
-  // or an automatically assigned folder cannot train the next classification.
-  const byLeaf = new Map<string, Set<string>>();
-  for (const path of [...filing, ...library.flatMap((d) => d.topics)]) {
-    const leaf = fold(path.split('/').at(-1)!);
-    if (leaf.length < 2 || !sample.includes(leaf)) continue;
-    if (/^[a-z0-9]+$/.test(leaf) && !new RegExp('(?:^|[^a-z0-9])' + leaf + '(?![a-z0-9])').test(sample))
-      continue;
-    if (!byLeaf.has(leaf)) byLeaf.set(leaf, new Set());
-    byLeaf.get(leaf)!.add(path);
-  }
-  for (const paths of byLeaf.values()) {
-    const candidates = [...paths].filter(
-      (p) =>
-        paths.size === 1 ||
-        p
-          .split('/')
-          .slice(0, -1)
-          .some((parent) => parent.length > 1 && sample.includes(fold(parent))),
-    );
-    if (candidates.length === 1) matches.set(candidates[0], 5);
-  }
-  for (const doc of library) {
-    const common = doc.tags.filter((t) => tags.includes(fold(t))).length;
-    for (const path of doc.topics) {
-      const exact = (matches.get(path) ?? 0) >= 5;
-      if (!exact && (common < 2 || doc.topics.length !== 1)) continue;
-      matches.set(path, Math.max(matches.get(path) ?? 0, (exact ? 5 : 0) + Math.min(3, common)));
-    }
-  }
   const topics = explicit.length
-    ? explicit
-    : [...matches]
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 3)
-        .map(([k]) => k);
+    ? [...explicit]
+    : (suggest?.(
+        fold(
+          [title, ...parts.filter((p) => p.role !== 'system' && p.role !== 'tool').map((p) => p.text)].join(
+            '\n',
+          ),
+        ),
+        tags,
+      ) ?? []);
   if (!topics.length && tags.length) {
     const compactTitle = /^[\p{Script=Han}]{3,8}$/u.test(title) && !stop.has(title);
     topics.push(compactTitle ? title : tags[0]);

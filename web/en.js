@@ -1,5 +1,22 @@
 // UI messages only. Numbered slots contain values supplied by the caller.
 export const english = {
+  '请先离开仅供本人阅读的原件，再交给外部 Agent。':
+    'Leave the private reading before handing off to another agent.',
+  '收到反例 · 等待复核': 'Counterexample · Needs review',
+  '项目反馈中出现了反例。请对照实际结果和适用条件，再决定是否复用。':
+    'A project reported a counterexample. Check the outcome and conditions before reusing this lesson.',
+  '引用的原件在审批后有过变更。这条经验只保留作历史参考。':
+    'A cited source changed after review. Use this lesson as historical context only.',
+  请核对来源: 'Check the source',
+  原段: 'Passages',
+  判断: 'Findings',
+  '{0} 份原文 · {1} 段': '{0} sources · {1} passages',
+  '已展开引用 {0}/{1}': 'Citations in view {0}/{1}',
+  按依据类型查看: 'Browse evidence by type',
+  查依据: 'Evidence',
+  '仅在本机查原文、已审知识和经验，保留输入内容':
+    'Check local originals, reviewed knowledge and lessons. Keep the draft in the composer.',
+  '资料库已更新，请重新查依据。': 'The library has changed. Check the evidence again.',
   '、': ', ',
   '确认{0}': 'Confirm · {0}',
   '已{0} · 已记入审核记录': 'Recorded “{0}” in review history.',

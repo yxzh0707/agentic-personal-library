@@ -27,6 +27,28 @@ export function ensure(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
 }
 
+export const evidenceBounds = { minimum: 420, maximum: 21_000 } as const;
+export function checkBudget(value: unknown): asserts value is number {
+  ensure(
+    typeof value === 'number' &&
+      Number.isSafeInteger(value) &&
+      value >= evidenceBounds.minimum &&
+      value <= evidenceBounds.maximum,
+    '原文预算为 420 到 21000 字符',
+  );
+}
+
+export function fields(input: unknown, keys: string[]) {
+  ensure(
+    input &&
+      typeof input === 'object' &&
+      !Array.isArray(input) &&
+      Object.keys(input).every((key) => keys.includes(key)),
+    '请核对提交的字段',
+  );
+  return input as Record<string, unknown>;
+}
+
 export function validText(value: unknown, max: number, field: string): string {
   ensure(
     typeof value === 'string' &&

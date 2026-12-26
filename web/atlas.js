@@ -5,7 +5,7 @@ import { buildGraph, mountGraph, contour, groupURL, groupStats } from './graph.j
 import { reviewButtons } from './decisions.js';
 import { itemActions } from './collection.js';
 import { extent, sourceText, sourceRow } from './sources.js';
-import { roleLabel } from './reader.js';
+import { roleLabel, readingQuery } from './reader.js';
 const initial = () => ({
   path: '',
   tab: 'intro',
@@ -559,7 +559,7 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
     state.cluster = centerOf(state.path) || state.cluster;
   if (byPath.get(state.path)?.project) state.tab = 'overview';
   const key = query.toLocaleLowerCase();
-  const match = (t) => t?.toLocaleLowerCase().includes(key);
+  const { match } = readingQuery(query, found);
   const inSearch = (d) =>
     found.has(d.id) || [d.label, d.title, d.brief, d.author, directory.keywords.get(d.id)].some(match);
   const matchesName = (v) =>

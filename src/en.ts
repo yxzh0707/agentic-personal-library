@@ -1,5 +1,29 @@
 // English catalog for library-owned strings. Original text is never a lookup key.
 export const english: Record<string, string> = {
+  '\npreviousFor 标明同一来源的新稿编号。引用旧版时须同时引用对应新稿，旧版只供对照。':
+    '\npreviousFor names the current version of the same source. If you cite the older version, cite its current counterpart as well. The older version is for comparison only.',
+  引用旧版时必须同时引用对应新稿: 'Cite the current version alongside the previous one.',
+  '本轮原文未能核实这些编号或数值：{0}':
+    'These identifiers or values could not be confirmed in the selected passages: {0}',
+  '\n请遵守 cautions 提示。recheck 表示需要复核，不能单独支撑当前行动。相同原件的副本不能算作多条佐证。':
+    '\nRespect the evidence cautions. An entry marked recheck cannot justify action on its own. Copies of one source are not independent support.',
+  '各层证据正文合计的字符上限，默认 8700。':
+    'Maximum combined characters of evidence text across layers. Defaults to 8700.',
+  '本次没有匹配的原段，暂时无法核对出处。': 'No matching passage is included. The source is unverified.',
+  '原段由目录、标题或语义线索定位，请核对是否回答了问题。':
+    'Only navigation, title or semantic hints matched. Check whether the passages answer the question.',
+  '含历史版本，请按原有时间和条件解读。': 'Includes historical versions. Check their dates and conditions.',
+  '有经验收到反例反馈，复用前请核对项目交接。':
+    'A project report challenges a lesson. Check the handoff before reusing it.',
+  '部分原件内容相同或来自同一网址，不能当作独立佐证。':
+    'Some sources have identical content or share a URL. Do not count them as independent corroboration.',
+  '还有引用未展开，采用判断前请回查对应原段。':
+    'Some cited passages are missing here. Check the originals before relying on these findings.',
+  '专题的资料已发生变化，请对照本轮原件与已审版本。':
+    'Topic sources have changed. Compare them with the reviewed edition.',
+  '本次只选取了部分依据，缩小范围可进一步核对。':
+    'Only a selection is included. Narrow the scope to inspect more evidence.',
+  '本次只找到原件，代表来源的说法。': 'Only originals matched. Treat these as statements by their sources.',
   '、': ', ',
   '项目标识。已绑定项目的连接自动填写。':
     'Project ID. Automatically supplied for project-bound connections.',
@@ -742,7 +766,6 @@ export const english: Record<string, string> = {
   检索词: 'Search terms',
   '请选择 source、experience 或 both': 'Select source, experience, or both.',
   '原文专用筛选请配合 --layer source': 'Use source filters with --layer source.',
-  请核对检索范围和预算: 'Check search scope and budget.',
   '经验语义检索不可用，改用词项匹配。':
     'Semantic search unavailable for experience. Using keyword matching.',
   '部分原文超出预算，可提高 --budget 后再核对。':

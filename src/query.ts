@@ -7,6 +7,14 @@ import { vectorKey } from './semantic.ts';
 
 export type LocalRequest = { kind: 'nav-refresh' } | { kind: 'nav-query'; id: string; text: string };
 
+// Importing a source never opts a vault into embeddings. A completed
+// background research batch follows the same rule as a workbench write.
+export function requestIndexRefresh(db: DatabaseSync) {
+  if (process.connected && process.env.LIBRARY_NAV_PIPE === '1' && hasNavigation(db)) {
+    process.send?.({ kind: 'nav-refresh' } satisfies LocalRequest);
+  }
+}
+
 // The HTTP process cannot launch programs. Only a short query can cross the
 // private pipe. Original texts and user-controlled filenames never cross it.
 export async function localVector(db: DatabaseSync, text: string) {

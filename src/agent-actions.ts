@@ -2,16 +2,15 @@ import { tr, language } from './locale.ts';
 // Transport-neutral user tools. Read-only clients never receive mutation verbs.
 // The project / filesystem binding comes from the host, outside tool arguments.
 import type { DatabaseSync } from 'node:sqlite';
-import { fields } from './intake.ts';
 import { agentInput, queueRequest, requests } from './agent-input.ts';
-import { researchTools, runLibraryTool, scopeOf, toolManifest } from './agent-tools.ts';
-import { researchBrief } from './answer.ts';
-import { projectId, projectLink, projectRows, legacyNote, projectState } from './projects.ts';
+import { runLibraryTool, scopeOf } from './agent-tools.ts';
+import { localBrief } from './brief.ts';
+import { projectId, projectLink, projectRows, sourceReview, legacyNote, projectState } from './projects.ts';
 import { feedback, feedbackOptions, handoff, proposeFromFeedback } from './feedback.ts';
 import { syncProject } from './sync.ts';
-import { ensure, validText } from './parse.ts';
+import { ensure, fields, validText } from './parse.ts';
 import { applyCluster, entries, preview, principles, proposeBatch, stance, viewParts } from './storage.ts';
-import { catalogue, displayNames, visible } from './reading.ts';
+import { sourceDirectory, visible } from './reading.ts';
 import { experiences, proposeExperience, validateReferences } from './experience.ts';
 import {
   filterReflection,
@@ -23,314 +22,20 @@ import {
   saveReflection,
 } from './reflection.ts';
 import { studyPacket, proposeStudy } from './studies.ts';
-import { scopeFor, studyIndex, studyList, studyUpdates } from './wiki.ts';
+import { scopeFor, studyIndex, studyList, studyUpdates } from './study-index.ts';
 import { kinds, englishKinds } from './knowledge.ts';
 import { groupPlans } from './semantic.ts';
 import { appendExperiments, experiments, guardResearch, previewExperiments } from './experiments.ts';
 import { experimentFrontier } from './experiment-frontier.ts';
-import { experimentSchema, experimentStates } from './experiment-format.ts';
+import { experimentSchema } from './experiment-format.ts';
 import { strategyShelf, strategyStatus } from './strategies.ts';
 import { reviewDesk, reviewHistory } from './review-desk.ts';
 import { bookmark, collections } from './collection.ts';
 
+import { checkedTool, inspectTools, ownerTypes, type Binding } from './tool-contract.ts';
+export { agentManifest, maxToolBytes, type Binding } from './tool-contract.ts';
+
 type Props = Record<string, unknown>;
-export type Binding = {
-  project?: string;
-  folder?: string;
-  readOnly?: boolean;
-  // Trusted host callback. Never obtained from JSON, the answer model, or a document.
-  confirm?: (message: string) => Promise<{ confirmed: boolean; feedback?: string }>;
-};
-const string = { type: 'string' };
-const boolean = { type: 'boolean' };
-const page = { type: 'integer', minimum: 1 };
-const choice = (...values: string[]) => ({ type: 'string', enum: values });
-const text = (description: string) => ({ ...string, description });
-const list = (items: unknown) => ({ type: 'array', items });
-const shape = (properties: Props, required: string[] = []) => ({
-  type: 'object',
-  properties,
-  required,
-  additionalProperties: false,
-});
-const obj = (description: string) => ({ type: 'object', description });
-const ref = shape({ id: string, revision: page, part: page, quote: string }, [
-  'id',
-  'revision',
-  'part',
-  'quote',
-]);
-const part = { part: page };
-const scope = shape({
-  raw: { type: 'boolean', const: true },
-  topic: string,
-  document: string,
-  project: string,
-});
-const draft = choice('document', 'study', 'experience', 'observation', 'feedback');
-const ownerTypes = choice(
-  'source',
-  'experience',
-  'study',
-  'observation',
-  'experiment',
-  'strategy',
-  'cluster',
-  'stance',
-  'reflection',
-);
-function extraTools() {
-  const project = { project: text(tr('项目标识。已绑定项目的连接自动填写。')) };
-  return {
-    research_brief: [
-      tr(
-        '给出学习或决策目标，先查库内当前原文、已审知识、已审经验与专题变动，为分解问题准备依据。只读取，不联网、不调用生成模型。沿用返回的 scope。',
-      ),
-      { goal: text(tr('想学会做什么或判断什么')), scope },
-      ['goal'],
-    ],
-    rehearse_feedback: [tr('在独立内存库回放一次版本回退和经验复用，含模拟审核与撤回。不读写当前库。'), {}],
-    library_status: [tr('核对资料、项目、主题、待审数和能力。项目限制由接入方决定。'), project],
-    document_info: [
-      tr('按资料 id 查版本、状态、原段目录和变更记录。原文用 read_source。'),
-      { ...project, id: string, ...part },
-      ['id'],
-    ],
-    browse_topics: [
-      tr('查看全库主题树、聚类建议，或按 topic 查看已审专题及来源变动。指定项目只看本项目目录。'),
-      { ...project, topic: string, ...part },
-    ],
-    list_requests: [
-      tr('查看采集进度、来源和待交付项，不联网。'),
-      { ...project, requestId: string, ...part },
-    ],
-    review_queue: [
-      tr('列出待审稿，按 id 查单份详情。不得当作已审结论。研究用 experiment_handoff 查看。'),
-      { ...project, id: string, type: choice('source', 'experience', 'study', 'observation'), ...part },
-    ],
-    list_collection: [
-      tr(
-        '按 view 查询普通收藏、回收站、搁置、增量观察设置或策略数量。策略目录仅供本人确认使用。不会显示策略正文、授权密钥或本人阅读区。',
-      ),
-      {
-        view: choice('favorites', 'trash', 'parked', 'reflection', 'strategies'),
-        project: string,
-        ...part,
-      },
-      ['view'],
-    ],
-    list_principles: [tr('查本人已确认的指定适用范围内的原则。'), { area: string, ...part }, ['area']],
-    prepare_draft: [
-      tr('获取整理模板与证据版本。单篇用 id，专题用 topic，观察只处理已开启的增量。'),
-      { ...project, type: draft, id: string, topic: string, full: boolean, includeToday: boolean },
-      ['type'],
-    ],
-    handoff: [
-      tr(
-        '跨会话接手项目，区分当前原件、已审经验和未审回传。task 按任务名过滤，query 从全部当前回传中优先找相关项。按 next 翻页。references=true 仅列本次回传可引用的文件与经验。',
-      ),
-      { ...project, task: string, query: string, references: boolean, ...part },
-    ],
-    experiment_handoff: [
-      tr('查看实验分支、反证、下一步和策略授权数量。仅供研究，不授权执行。'),
-      { ...project, id: string, ...part },
-    ],
-    ingest: [
-      tr(
-        '保存普通原件或采集要求。链接无正文只登记。data 可传 text，或 name+base64，或 ask/url。项目原件须给 path。按 requestId 交付多份后单独传 action=deliver。',
-      ),
-      {
-        ...project,
-        path: string,
-        data: shape({
-          text: string,
-          title: string,
-          note: string,
-          topics: list(string),
-          kind: choice('document', 'note', 'web', 'code', 'conversation', 'memory'),
-          name: string,
-          base64: string,
-          url: string,
-          ask: string,
-          clip: obj(tr('带作者、网址、日期与 excerpts 的选摘')),
-          twitter: obj(tr('twitter-cli 原帖')),
-          requestId: string,
-          sourceId: string,
-          action: choice('deliver'),
-        }),
-      },
-      ['data'],
-    ],
-    sync_project: [
-      tr(
-        '预览文字资料差异，核对后带回 token 和相同参数应用。部分清单不会删除未提交文件。仅明确缺失时标记 missing。',
-      ),
-      {
-        ...project,
-        files: list(shape({ path: string, text: string, base64: string, missing: boolean }, ['path'])),
-        fromFolder: boolean,
-        topics: list(string),
-        token: string,
-      },
-    ],
-    feedback: [
-      tr(
-        '回传一次项目任务。observed 必须有预期、动作、实测结果、例外及原文依据。建议只写 next。参考经验需带 handoff 的 context。仅在用户明确要求时记录本项目工作，禁止回传私有会话。',
-      ),
-      {
-        ...project,
-        task: string,
-        kind: choice('suggestion', 'observed'),
-        expected: string,
-        action: string,
-        result: string,
-        exception: string,
-        next: string,
-        refs: list(ref),
-        considered: list(string),
-        used: list(
-          shape({ id: string, verdict: choice('supports', 'challenges', 'unclear') }, ['id', 'verdict']),
-        ),
-        replyTo: string,
-        context: string,
-      },
-      ['task', 'kind', 'next'],
-    ],
-    submit_draft: [
-      tr(
-        '按 prepare_draft 的格式提交待审稿。type=feedback 时 id 是实测回传编号，data 提供 title、when、topics。禁止代审。',
-      ),
-      {
-        ...project,
-        type: draft,
-        id: string,
-        topic: string,
-        token: string,
-        full: boolean,
-        includeToday: boolean,
-        data: obj(tr('先调用 prepare_draft 获取所需字段与引用格式')),
-      },
-      ['type', 'data'],
-    ],
-    append_experiments: [
-      tr(
-        '按项目预览研究记录，核对后带相同记录和 token 追加。必填 id、title、stage、branch、question、status，完成或失败需 result。',
-      ),
-      {
-        ...project,
-        projectLabel: string,
-        records: list(
-          obj(
-            tr('status 取 ') + experimentStates.join(' / ') + tr('。evidence 使用 path, sha, item, part。'),
-          ),
-        ),
-        token: string,
-      },
-      ['records'],
-    ],
-    request_decision: [
-      tr(
-        '请本人确认一项操作。提交当前 status、revision，研究另带 project 和 token。原件和经验删除用未审 discard 或已审 withdraw。cluster 的 id 为分组令牌。stance 传原件 id、revision、number、area。reflection 的 id 为 all 或项目或主题名。无本人通道仅返回入口。不可传确认或凭证。',
-      ),
-      {
-        type: ownerTypes,
-        id: string,
-        action: choice(
-          'approve',
-          'source',
-          'discard',
-          'park',
-          'resume',
-          'withdraw',
-          'restore',
-          'save',
-          'unsave',
-          'trash',
-          'invalidate',
-          'weaken',
-          'reopen',
-          'agree',
-          'principle',
-          'retired',
-          'enable',
-          'disable',
-          'include',
-          'exclude',
-          'pause',
-          'propose',
-        ),
-        status: string,
-        revision: page,
-        project: string,
-        token: string,
-        number: page,
-        area: string,
-        draft: obj(
-          tr(
-            '仅用于 strategy 的 propose。含 id、title、version、rule、conditions、stop、experiments、可选 previous。',
-          ),
-        ),
-      },
-      ['type', 'id', 'action'],
-    ],
-  } satisfies Record<string, [string, Props, string[]?]>;
-}
-const write = new Set([
-  'ingest',
-  'feedback',
-  'sync_project',
-  'append_experiments',
-  'submit_draft',
-  'request_decision',
-]);
-const globalOnly = new Set(['list_principles', 'list_collection', 'request_decision']);
-const projectOnly = new Set([
-  'handoff',
-  'sync_project',
-  'feedback',
-  'experiment_handoff',
-  'append_experiments',
-]);
-export const maxToolBytes = 26 * 1024 * 1024;
-
-export function agentManifest(binding: Binding = {}) {
-  const original = toolManifest.tools.map(({ name, description, inputSchema }) => ({
-    name,
-    description,
-    inputSchema: {
-      ...inputSchema,
-      properties: { ...inputSchema.properties, ...(binding.project ? {} : { scope }) },
-    },
-  }));
-  const more = Object.entries(extraTools()).flatMap(([name, [description, props, required = []]]) => {
-    if ((binding.readOnly && write.has(name)) || (binding.project && globalOnly.has(name))) return [];
-    const keys: Props = { ...props };
-    if (binding.project) {
-      delete keys.project;
-      delete keys.scope;
-    }
-    if (!binding.folder) delete keys.fromFolder;
-    if (binding.project && (name === 'prepare_draft' || name === 'submit_draft'))
-      keys.type = choice('document', 'feedback', 'experience', 'study');
-    const needs = projectOnly.has(name) && !binding.project ? [...required, 'project'] : required;
-    return [{ name, description, inputSchema: shape(keys, needs) }];
-  });
-  return {
-    scope: binding.project ? tr('固定项目 ') + binding.project : toolManifest.scope,
-    mode: binding.readOnly ? 'read-only' : 'contribute',
-    folder: !!binding.folder,
-    ownerConfirmation: !!binding.confirm,
-    tools: [...original, ...more].map((t) => ({
-      ...t,
-      annotations: {
-        readOnlyHint: !write.has(t.name),
-        openWorldHint: false,
-        destructiveHint: t.name === 'request_decision',
-      },
-    })),
-  };
-}
-
 function paginate<T>(items: T[], offset: unknown = 1, count = 20) {
   ensure(typeof offset === 'number' && Number.isSafeInteger(offset) && offset > 0, '起点从 1 开始');
   return {
@@ -354,7 +59,7 @@ function inProject(db: DatabaseSync, project?: string) {
   return (ref: { id: string }) => !ids || ids.has(ref.id);
 }
 function status(db: DatabaseSync, dir: string, project?: string) {
-  const docs = catalogue(db, displayNames(dir)).filter((d) => !project || d.linked?.project === project);
+  const docs = sourceDirectory(db, dir).filter((d) => !project || d.linked?.project === project);
   const included = inProject(db, project);
   const lessons = experiences(db, true).filter((e) => e.refs.every(included));
   const pending = docs.filter((d) => d.reviewState === 'pending').length;
@@ -392,7 +97,7 @@ function drafts(db: DatabaseSync, dir: string, project: string | undefined, v: P
   const included = inProject(db, project);
   const match = (type: string, id: string) => (!v.type || v.type === type) && (!v.id || v.id === id);
   const rows: unknown[] = [];
-  for (const d of catalogue(db, displayNames(dir)))
+  for (const d of sourceDirectory(db, dir))
     if (d.reviewState === 'pending' && included(d) && match('source', d.id))
       rows.push({
         type: 'source',
@@ -551,7 +256,7 @@ function collection(db: DatabaseSync, dir: string, v: Props, owner: boolean) {
   ensure(!v.project, '仅策略目录需要指定项目');
   if (view === 'parked')
     return paginate(
-      catalogue(db, displayNames(dir))
+      sourceDirectory(db, dir)
         .filter((d) => d.parked)
         .map(({ id, title, status, revision }) => ({ type: 'source', id, title, status, revision })),
       part,
@@ -560,7 +265,7 @@ function collection(db: DatabaseSync, dir: string, v: Props, owner: boolean) {
   const rows = owner ? all : all.filter((r) => r.type !== 'strategy');
   if (view === 'trash')
     return paginate([...reviewHistory(db).parked, ...rows.filter((r) => r.status === 'trashed')], part);
-  const docs = catalogue(db, displayNames(dir));
+  const docs = sourceDirectory(db, dir);
   const lessons = experiences(db, true);
   const data: Props[] = [];
   for (const key of saved) {
@@ -807,43 +512,19 @@ async function ingest(db: DatabaseSync, project: string | undefined, v: Props) {
   return agentInput(db, data, linked);
 }
 
-// Validate the advertised top-level keys as well as the narrower domain schemas.
-// In particular, never accept an extra transport, root, identity or approval field.
 export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown, binding: Binding = {}) {
-  const name = (input as Props | null)?.name;
-  const spec = agentManifest(binding).tools.find((t) => t.name === name);
-  ensure(spec, '当前连接没有开放这个工具');
-  const { name: _, ...args } = fields(input, ['name', ...Object.keys(spec.inputSchema.properties)]);
-  ensure(
-    spec.inputSchema.required.every((k) => Object.hasOwn(args, k)),
-    '缺少字段 ' + spec.inputSchema.required.filter((k) => !Object.hasOwn(args, k)).join('、'),
-  );
-  for (const [key, value] of Object.entries(args)) {
-    const rule = (spec.inputSchema.properties as Props)[key] as { type?: string; enum?: string[] };
-    const valid =
-      rule.type === 'integer'
-        ? Number.isSafeInteger(value) && Number(value) >= 1
-        : rule.type === 'array'
-          ? Array.isArray(value)
-          : rule.type === 'object'
-            ? value !== null && typeof value === 'object' && !Array.isArray(value)
-            : !rule.type || typeof value === rule.type;
-    ensure(valid && (!rule.enum || rule.enum.includes(String(value))), '参数类型或选项有误 · ' + key);
-  }
+  const { name, args } = checkedTool(input, binding);
   if (name !== 'rehearse_feedback') guardResearch(db, args);
-  if (!Object.hasOwn(extraTools(), spec.name)) {
+  if (Object.hasOwn(inspectTools, name)) {
     const scope = binding.project ? { project: binding.project } : scopeOf(args.scope);
     return runLibraryTool(db, dir, { name, ...args, scope });
   }
   const { project: requested, ...v } = args;
   const selected = binding.project ?? (requested === undefined ? undefined : projectId(requested));
   const needProject = () => projectId(selected);
-  switch (spec.name) {
+  switch (name) {
     case 'research_brief':
-      return researchBrief(
-        researchTools(db, dir, selected ? { project: selected } : v.scope, true),
-        validText(v.goal, 2600, '学习目标'),
-      );
+      return localBrief(db, dir, v.goal, selected ? { project: selected } : v.scope, v.budget);
     case 'rehearse_feedback':
       return (await import('./feedback.ts')).rehearseFeedback();
     case 'library_status':
@@ -865,8 +546,9 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
       };
     case 'document_info': {
       const d = localSource(db, v.id, selected);
-      const linked = db.prepare('SELECT project,path FROM (' + projectRows + ') WHERE item=?').get(d.id);
-      const head = linked && projectState(db, String(linked.project)).heads.get(String(linked.path));
+      const state = sourceReview(db)(d);
+      const { linked, recheck } = state;
+      const current = !state.superseded;
       const offset = v.part ?? 1;
       ensure(
         typeof offset === 'number' && Number.isSafeInteger(offset) && offset > 0 && offset <= d.parts,
@@ -891,15 +573,15 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
         revision: d.revision,
         status: d.status,
         reviewState: d.reviewState,
+        ...(state.projectVersion !== undefined ? { latestSaved: current } : {}),
         ...(linked
           ? {
-              project: linked.project,
-              path: linked.path,
-              latestSaved: head?.id === d.id,
-              captured: head?.id === d.id ? head.at : d.created,
+              ...linked,
+              captured: current ? projectState(db, linked.project).heads.get(linked.path)?.at : d.created,
             }
           : {}),
-        ...(d.status === 'approved'
+        ...(recheck ? { recheck } : {}),
+        ...(d.status === 'approved' && !recheck
           ? {
               citations: d.citations.map(({ number, kind, part, quote, role }) => ({
                 number,
@@ -918,9 +600,7 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
       };
     }
     case 'browse_topics': {
-      const docs = catalogue(db, displayNames(dir)).filter(
-        (d) => !selected || d.linked?.project === selected,
-      );
+      const docs = sourceDirectory(db, dir).filter((d) => !selected || d.linked?.project === selected);
       const index = studyIndex(db, dir, docs);
       if (v.topic === undefined)
         return {
@@ -960,7 +640,7 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
       return drafts(db, dir, selected, v);
     case 'prepare_draft':
     case 'submit_draft':
-      return processDraft(db, dir, selected, v, spec.name === 'submit_draft');
+      return processDraft(db, dir, selected, v, name === 'submit_draft');
     case 'ingest':
       return ingest(db, selected, v);
     case 'sync_project':

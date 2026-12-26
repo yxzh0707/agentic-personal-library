@@ -50,6 +50,42 @@ test('a local navigation rebuild is incremental and excludes private readings', 
   assert.equal(refreshNavigation(db, dir, stub).indexed, 2);
   assert.equal(refreshNavigation(db, dir, stub).indexed, 0);
   assert.equal(db.prepare('SELECT count(*) AS n FROM vectors').get()?.n, 0);
+
+  const sync = (text: string) =>
+    stage(db, {
+      name: 'shift.md',
+      linked: { project: 'line', path: 'shift.md' },
+      topics: ['A'],
+      bytes: Buffer.from(text),
+    });
+  const prior = await sync('Previous report');
+  refreshNavigation(db, dir, stub);
+  const next = await sync('Current report');
+  const current = () =>
+    invokeLibraryTool(
+      db,
+      dir,
+      { name: 'find_sources', scope: { project: 'line' }, query: 'current version' },
+      stub.encode(['lookup'])[0],
+    ).evidence;
+  assert.deepEqual(current(), []);
+  const rebuilt = refreshNavigation(db, dir, stub);
+  assert.equal(rebuilt.reused, 2);
+  assert.equal(rebuilt.documents, 3);
+  assert.deepEqual(
+    current().map((e) => e.id),
+    [next.id],
+  );
+  assert.equal(refreshNavigation(db, dir, stub).indexed, 0);
+  assert.equal(
+    invokeLibraryTool(db, dir, {
+      name: 'read_source',
+      document: prior.id,
+      revision: prior.revision,
+      part: 1,
+    }).evidence[0].text,
+    'Previous report',
+  );
 });
 
 test('an offline handoff carries only a scoped read request and no text or history', async (t) => {

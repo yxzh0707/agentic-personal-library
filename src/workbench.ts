@@ -1,3 +1,4 @@
+import { vaultStamp } from './read-model.ts';
 import { tr } from './locale.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { IncomingMessage } from 'node:http';
@@ -7,8 +8,8 @@ import { link } from './x.ts';
 import { reviewDesk, reviewHistory } from './review-desk.ts';
 import { openVault } from './storage.ts';
 import { queueRequest, requests } from './agent-input.ts';
-import { fields, inspectInput, submitInput, uploadLimit } from './intake.ts';
-import { ensure } from './parse.ts';
+import { inspectInput, submitInput, uploadLimit } from './intake.ts';
+import { ensure, fields } from './parse.ts';
 import { experiences, layeredSearch, proposeExperience } from './experience.ts';
 import { assistant } from './assistant.ts';
 import { experimentLimit } from './experiment-format.ts';
@@ -16,8 +17,8 @@ import { appendExperiments, previewExperiments } from './experiments.ts';
 import { projectLinks } from './projects.ts';
 import { runAgentTool, maxToolBytes } from './agent-actions.ts';
 import { runLibraryTool } from './agent-tools.ts';
-import { navigationStatus, hasNavigation } from './navigation.ts';
-import { localVector, queryEncoder } from './query.ts';
+import { navigationStatus } from './navigation.ts';
+import { localVector, queryEncoder, requestIndexRefresh } from './query.ts';
 import { readingDesk } from './reading-feed.ts';
 import { bookmarks, bookmark } from './collection.ts';
 
@@ -82,7 +83,7 @@ export function workbench(dir: string, db: DatabaseSync) {
     return {
       token,
       saved: owner ? bookmarks(db, personal) : [],
-      agent: agent.overview(),
+      agent: { ...agent.overview(), libraryRevision: vaultStamp(db) },
       navigation: navigationStatus(db),
       uploadLimit,
       canCollectX,
@@ -202,17 +203,13 @@ export function workbench(dir: string, db: DatabaseSync) {
     token,
     overview,
     async post(path: string, req: IncomingMessage) {
-      const notify =
-        process.connected &&
-        process.env.LIBRARY_NAV_PIPE === '1' &&
-        ['stage', 'review-confirm', 'agent', 'collect-x', 'action'].includes(path) &&
-        hasNavigation(db);
-      const version = () => db.prepare('PRAGMA data_version').get()?.data_version;
-      const before = notify && version();
+      const watch =
+        process.connected && ['stage', 'review-confirm', 'agent', 'collect-x', 'action'].includes(path);
+      const before = watch && vaultStamp(db);
       try {
         return await post(path, req);
       } finally {
-        if (notify && process.connected && before !== version()) process.send?.({ kind: 'nav-refresh' });
+        if (before && before !== vaultStamp(db)) requestIndexRefresh(db);
       }
     },
   };

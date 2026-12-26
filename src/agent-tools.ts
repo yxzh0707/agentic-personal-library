@@ -1,86 +1,33 @@
+import { vaultStamp } from './read-model.ts';
 import { tr, sourceLocation } from './locale.ts';
 // The owner chooses the scope. Tool arguments cannot widen it. The same registry
 // backs inspect, the local assistant and model calls.
 import type { DatabaseSync } from 'node:sqlite';
-import { fields } from './intake.ts';
-import { codeFilter, digest, fold, searchable } from './knowledge.ts';
-import { ensure, validText } from './parse.ts';
-import { catalogue, displayNames, readingStart } from './reading.ts';
-import { experienceDetail, experiences, layeredSearch, lastExperienceReview } from './experience.ts';
+import { hasSignal, textMatch } from './lexical.ts';
+import { anchors, codeFilter, digest, fold, searchable } from './knowledge.ts';
+import { ensure, fields, validText } from './parse.ts';
+import { sourceDirectory, readingStart, type Card } from './reading.ts';
+import { experienceDetail, experiences, layeredSearch } from './experience.ts';
 import { provenance, viewParts } from './storage.ts';
-import { readingAnchors, studyIndex, type Card } from './wiki.ts';
-import { overviewRequested, passages, studyOverview, type Pin, type Evidence } from './evidence.ts';
+import { readingAnchors, studyIndex } from './study-index.ts';
+import {
+  overviewRequested,
+  passages,
+  sourceGroups,
+  studyOverview,
+  type Pin,
+  type Evidence,
+} from './evidence.ts';
 import { observations } from './reflection.ts';
 import { currentKeyword, historyRequested, latestRequested, projectId, projectState } from './projects.ts';
 import { experiments } from './experiments.ts';
 import { guardReading } from './personal.ts';
 import { navigation, route, type Navigation } from './navigation.ts';
 import { localVector, queryEncoder } from './query.ts';
-import { lessonWarnings } from './feedback.ts';
 
-export const tools = {
-  list_sources:
-    '列出当前范围的原件。可用 query 筛选标题、作者或指定项目内的路径，项目内可用“最新”限定当前版本。part 为起始序号。',
-  find_sources:
-    '按 query 查普通原件，可直接阅读、引用和总结。只代表来源说法。整理稿须本人采纳后才会出现在 find_knowledge。项目内问“最新”时只查最近保存的依据。',
-  read_source: '读取本次目录中 document 序号对应的原文，从 part 段起最多三段。序号从 1 开始。',
-  find_experience:
-    '查已审经验，区分观察结果与下次建议。选中单篇时只看引用本篇的经验。若未命中且 experienceCount 大于零，可用任务对象和动作两个短词补查。',
-  find_knowledge:
-    '按 query 找已审单篇整理、专题和观察。询问主题概览时优先返回生效总览（part 为 0）与适用范围。实践建议不等于经验。',
-  prepare_request: '根据 query 准备待本人检查的采集要求，不写入、不联网。',
-};
-// A project-scoped research handoff is available to explicit tool callers.
-// Never give unreviewed experiment notes to the answer generator as evidence.
-const inspectTools = {
-  ...tools,
-  find_experiments:
-    '必须指定 scope.project。按 query（可省略）查项目内的实验版本、反证、失败和下一步。part 从 1 开始。experiments 仅供研究，不能作为策略或执行指令，也不授予交易权限。',
-};
-export const toolManifest = {
-  get scope() {
-    return tr(
-      '省略 scope 或选 {raw:true} 可查全部普通原件、已审知识和已审经验。显式传 {} 限定为仅已审。{project: 项目标识}、{topic: 主题路径} 或 {document: 资料 ID} 可限定范围，四者互斥。特殊标记资料始终排除。',
-    );
-  },
-  tools: Object.entries(inspectTools).map(([name, description]) => ({
-    name,
-    get description() {
-      return (
-        tr(description) +
-        (name === 'read_source' ? tr(' 分次调用请用 document 传资料 ID，并提供 revision 核对版本。') : '')
-      );
-    },
-    inputSchema: {
-      type: 'object',
-      additionalProperties: false,
-      ...(name === 'read_source'
-        ? { if: { properties: { document: { type: 'string' } } }, then: { required: ['revision'] } }
-        : {}),
-      properties:
-        name === 'read_source'
-          ? {
-              document: {
-                anyOf: [
-                  { type: 'integer', minimum: 1 },
-                  { type: 'string', pattern: '^[a-f0-9]{20}$' },
-                ],
-              },
-              revision: { type: 'integer', minimum: 1 },
-              part: { type: 'integer', minimum: 1 },
-            }
-          : ['list_sources', 'find_experiments'].includes(name)
-            ? { query: { type: 'string' }, part: { type: 'integer', minimum: 1 } }
-            : { query: { type: 'string' } },
-      required:
-        name === 'read_source'
-          ? ['document', 'part']
-          : ['list_sources', 'find_experiments'].includes(name)
-            ? []
-            : ['query'],
-    },
-  })),
-};
+import { inspectTools } from './tool-contract.ts';
+export { tools, toolManifest } from './tool-contract.ts';
+
 export type { Evidence } from './evidence.ts';
 export type Scope = { project?: string; topic?: string; document?: string; raw?: true };
 export function scopeOf(value: unknown): Scope {
@@ -108,16 +55,13 @@ export function sourceIdentity(d: Card) {
     revision: d.revision,
     parts: d.parts,
     status: d.status,
+    ...(d.recheck ? { recheck: d.recheck } : {}),
   };
 }
 export function researchTools(db: DatabaseSync, dir: string, selection?: unknown, currentOnly = false) {
-  // External writers change data_version. Same-connection changes (including
-  // reviews in an embedded caller) are covered by total_changes().
-  const version = db.prepare('SELECT data_version, total_changes() AS writes FROM pragma_data_version');
-  const stamp = () => JSON.stringify(version.get());
-  let checked = stamp();
+  let checked = vaultStamp(db);
   const scope = scopeOf(selection);
-  const all = catalogue(db, displayNames(dir)).filter(
+  const all = sourceDirectory(db, dir).filter(
     (d) => !currentOnly || !d.superseded || d.id === scope.document,
   );
   const index = studyIndex(db, dir, all);
@@ -160,22 +104,16 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
   const scopedIds = restricted ? new Set(docs.map((d) => d.id)) : undefined;
   // An approved lesson may reference a raw original. Apply snapshot freshness
   // to its references without imposing the original's optional review state.
-  const liveDocs = new Map(all.map((d) => [d.id, d]));
   const latestIds = new Set(
     all.filter((d) => !d.superseded && (!scopedIds || scopedIds.has(d.id))).map((d) => d.id),
   );
-  const freshLessons = new Set<string>();
   const inScope = (r: { id: string }) => !scopedIds || scopedIds.has(r.id);
   const allowedLessons = experiences(db).filter(
     (e) =>
       (!scope.topic || e.topics.some((t) => t === scope.topic || t.startsWith(scope.topic + '/'))) &&
       e.refs.every(inScope),
   );
-  for (const e of allowedLessons) {
-    const since = Math.max(0, ...e.refs.map((r) => liveDocs.get(r.id)?.projectVersion ?? 0));
-    if (e.refs.every((r) => latestIds.has(r.id)) && (!since || lastExperienceReview(db, e.id) >= since))
-      freshLessons.add(e.id);
-  }
+  const freshLessons = allowedLessons.filter((e) => e.recheck !== 'version');
   const observed = observations(db).filter((o) => o.refs.every(inScope));
   const studied = scope.document
     ? []
@@ -195,6 +133,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
         d.topics,
         d.projectVersion,
         d.superseded,
+        d.recheck,
       ]),
       scope.project &&
         db
@@ -202,7 +141,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
             "SELECT max(seq) AS seq FROM events WHERE action IN ('project-current','task-feedback') AND json_extract(data,'$.project')=? AND json_extract(data,'$.visibility') IS NULL",
           )
           .get(scope.project)?.seq,
-      allowedLessons.map((e) => [e.id, freshLessons.has(e.id)]),
+      allowedLessons.map((e) => [e.id, e.recheck]),
       observed.map((o) => [o.id, o.revision]),
       studied.map((s) => s.token),
     ]),
@@ -218,14 +157,14 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
     total: items.length,
     originals: items.length,
     pendingDrafts: items.filter((d) => d.reviewState === 'pending').length,
-    experienceCount: currentOnly ? freshLessons.size : allowedLessons.length,
+    experienceCount: currentOnly ? freshLessons.length : allowedLessons.length,
     currentOriginals: items.filter((d) => d.latestSaved !== false).length,
     reviewOnly: !!(restricted || scope.raw),
   };
   type Doc = (typeof docs)[number];
   const positions = new Map(items.map((d) => [d.id, d.document]));
   function assertCurrent() {
-    const now = stamp();
+    const now = vaultStamp(db);
     if (checked === now) return;
     ensure(
       revision === researchTools(db, dir, scope, currentOnly).revision,
@@ -269,6 +208,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
   const vectors = new Map<string, Float32Array | undefined>();
   async function prepare(query: string, layer: 'source' | 'experience' | 'both' = 'both') {
     const q = query.trim();
+    if (anchors(q)) return;
     const needsSources = layer !== 'experience' && !scope.document && docs.length > 0 && !/\d/u.test(q);
     const needsLessons = layer !== 'source' && allowedLessons.length > 0;
     if (!q || q.length > 350 || vectors.has(q) || !(needsSources || needsLessons)) return;
@@ -276,7 +216,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
     assertCurrent();
   }
   function overviewPool(query: string, pool: Doc[]) {
-    if (codeFilter(query) || !overviewRequested(query)) return;
+    if (anchors(query) || !overviewRequested(query)) return;
     if (scope.document) return pool;
     const paths = [...index.tree.keys()].filter((p) => studyOverview(query, p));
     if (!paths.length) return scope.topic || scope.project ? pool : undefined;
@@ -293,14 +233,6 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
     if (originals.every((e) => ids.has(e.id))) return pool.length;
   }
   function find(query: string, current?: ReadonlySet<string>) {
-    const approved = info.reviewOnly
-      ? undefined
-      : () =>
-          layeredSearch(db, query, 'source', {
-            semantic: false,
-            limit: 8,
-            budget: 5200,
-          }).sources;
     let pool = current ? docs.filter((d) => current.has(d.id)) : docs;
     let anchors: { id: string; part: number }[] = readingOrder;
     // A named topic is a navigation address. Its documents need not repeat
@@ -334,7 +266,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
       q && pool.length && !scope.document
         ? route((nav ??= navigation(db, dir, all, index)), pool, q, !info.reviewOnly)
         : [];
-    return passages(db, pool, query, read, approved, !!scope.document, anchors, related);
+    return passages(db, pool, query, read, !!scope.document, anchors, related);
   }
   function knowledge(query: string, current?: ReadonlySet<string>): Evidence[] {
     const overviews: Evidence[] = [];
@@ -344,6 +276,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
       title: o.title,
       part: 0,
       kind: 'observation',
+      ...(o.recheck ? { latestSaved: false, recheck: o.recheck } : {}),
       location: tr('已审观察 · ') + o.day,
       status: 'approved',
       text: [o.body, tr('适用范围 · ') + o.limit, tr('待验证 · ') + o.check].join('\n'),
@@ -359,6 +292,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
       // An introduction covers the whole topic. A project that can see one
       // chapter cannot use the introduction to infer findings from the rest.
       if (
+        !anchors(query) &&
         studyOverview(query, s.path, scope.topic, guide?.headline) &&
         sections.every((section) => section.refs.every(inScope))
       ) {
@@ -412,23 +346,22 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
         id: d.id,
         part: 0,
         kind: 'annotation',
+        ...(d.recheck ? { latestSaved: false, recheck: d.recheck } : {}),
         location: tr('已审单篇整理'),
         text: [summary, advice].filter(Boolean).join('\n'),
         pins: Array.from(parts, (part) => ({ id: d.id, revision: d.revision, part, label: d.label })),
       });
     }
-    const terms = [...new Set([fold(query), ...searchable(query)])].slice(0, 30);
-    const code = codeFilter(query);
+    const match = textMatch(query);
     const eligible = (row: Evidence) =>
-      (!current || row.pins?.every((p) => current.has(p.id))) &&
-      (!code || code([row.title, row.originalTitle, row.text].join(' ')));
+      !current || (row.latestSaved !== false && row.pins?.every((p) => current.has(p.id)));
     const matches = rows
       .filter(eligible)
       .map((r) => {
-        const text = fold([r.title, r.originalTitle, r.author, r.location, r.text].join(' '));
-        return { r, n: terms.filter((t) => text.includes(t)).length };
+        const { exact, coverage } = match([r.title, r.originalTitle, r.author, r.text].join(' '));
+        return { r, n: (exact ? 2 : 0) + coverage };
       })
-      .filter((x) => x.n)
+      .filter((x) => hasSignal(x.n))
       .sort((a, b) => b.n - a.n)
       .map((x) => x.r);
     return [...overviews.filter(eligible), ...matches].slice(0, 3);
@@ -524,38 +457,43 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
           semantic: !!q,
           budget: 6000,
           evidenceIds: current ?? scopedIds,
+          history: !current,
         },
         q ? () => queryEncoder(query, q) : undefined,
       );
-      const flags =
-        scope.project && result.experiences.length ? lessonWarnings(db, scope.project) : undefined;
-      evidence = result.experiences
-        .filter((e) => !current || freshLessons.has(e.id))
-        .map((e) => {
-          const { scope, brief, summary } = experienceDetail(e);
-          const warning = flags?.warnings.get(e.id);
-          return {
-            id: e.id,
-            kind: 'experience',
-            title: e.title,
-            status: e.status,
-            part: 0,
-            location: tr('已审经验') + (warning ? ' · ' + warning : ''),
-            ...(flags && !flags.current.has(e.id) ? { latestSaved: false } : {}),
-            text: [scope, brief, summary].join('\n'),
-            pins: e.refs.map((r) => ({ id: r.id, revision: r.revision, part: r.part, label: r.title })),
-          };
-        });
+      evidence = result.experiences.map((e) => {
+        const { scope, brief, summary } = experienceDetail(e);
+        const warning =
+          e.recheck === 'version'
+            ? tr('依据已换版，需重新核对')
+            : e.recheck === 'counterexample'
+              ? tr('存在待复核的项目反例，先查看交接')
+              : '';
+        return {
+          id: e.id,
+          kind: 'experience',
+          title: e.title,
+          status: e.status,
+          part: 0,
+          location: tr('已审经验') + (warning ? ' · ' + warning : ''),
+          ...(e.recheck ? { recheck: e.recheck } : {}),
+          ...(e.recheck === 'version' ? { latestSaved: false } : {}),
+          text: [scope, brief, summary].join('\n'),
+          pins: e.refs.map((r) => ({ id: r.id, revision: r.revision, part: r.part, label: r.title })),
+        };
+      });
     } else request = query;
     // Historical evidence can still explain a past judgment or lesson, but
     // it does not describe the present state of the project.
-    if (snapshots)
-      for (const row of evidence) {
-        if (row.pins?.some((p) => snapshots.get(p.id) === false)) {
-          row.latestSaved = false;
-          row.location += tr(' · 引用了历史快照');
-        }
+    for (const row of evidence) {
+      if (
+        (row.kind !== 'source' && row.latestSaved === false) ||
+        row.pins?.some((p) => snapshots.get(p.id) === false)
+      ) {
+        row.latestSaved = false;
+        row.location += tr(' · 引用了历史快照');
       }
+    }
     return { info, tool, sources, evidence, request, next };
   }
   // Offer the planner only paths visible to this request. Never send the entire atlas.
@@ -563,11 +501,14 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
     const hits = new Set(evidence.filter((e) => e.kind === 'source').map((e) => e.id));
     const terms = new Set(searchable(question));
     const scores = new Map<string, number>();
+    const overlaps = new Map<string, number>();
     if (scope.topic) scores.set(scope.topic, 1);
     for (const d of docs)
       for (const path of d.topics) {
         if (scope.topic && path !== scope.topic && !path.startsWith(scope.topic + '/')) continue;
-        const overlap = searchable(path).filter((key) => terms.has(key)).length;
+        if (!overlaps.has(path))
+          overlaps.set(path, searchable(path).filter((key) => terms.has(key)).length);
+        const overlap = overlaps.get(path)!;
         const score = overlap + (hits.has(d.id) ? 2 : 0);
         if (score) scores.set(path, Math.max(scores.get(path) || 0, score));
       }
@@ -597,6 +538,10 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
     readPin,
     updates,
     overviewSize,
+    sourceGroups: (rows: Evidence[]) => {
+      const ids = rows.map((r) => r.id).filter((id) => positions.has(id));
+      return new Set(sourceGroups(db, ids).values()).size;
+    },
   };
 }
 function request(db: DatabaseSync, dir: string, input: unknown) {

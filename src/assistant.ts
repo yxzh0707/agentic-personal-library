@@ -1,8 +1,7 @@
 import { instruction, tr, withQuestion, errorMessage, replyLanguage } from './locale.ts';
 import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { fields } from './intake.ts';
-import { ensure, validText } from './parse.ts';
+import { ensure, fields, validText } from './parse.ts';
 import { guardReading } from './personal.ts';
 import { openVault, preview, proposeBatch, proposedTopics, viewParts } from './storage.ts';
 import { agentSource } from './agent-input.ts';
@@ -12,14 +11,9 @@ import { organizePrompt, validateProposals, studyPrompt, normalizeStudy } from '
 import { archiveResearch, type Batch } from './research-archive.ts';
 import { type Generate, type PageText, generate } from './agent-model.ts';
 import { researchTools, toolManifest, sourceIdentity, type Scope } from './agent-tools.ts';
-import {
-  AnswerIssue,
-  respond,
-  researchBrief,
-  type Reply,
-  type LastTurn,
-  type Synthesis,
-} from './answer.ts';
+import { AnswerIssue, respond, type Reply, type LastTurn, type Synthesis } from './answer.ts';
+import { requestIndexRefresh } from './query.ts';
+import { localBrief } from './brief.ts';
 import { type Plan, type Round, channels, researchPlan, roundLimit } from './research.ts';
 import {
   filterReflection,
@@ -206,8 +200,7 @@ export function assistant(
       }
       if (j.batch.items.some((i) => i.state !== 'existing')) {
         j.revision = researchTools(db, dir, j.scope, true).revision;
-        if (process.connected && process.env.LIBRARY_NAV_PIPE === '1')
-          process.send?.({ kind: 'nav-refresh' });
+        requestIndexRefresh(db);
       }
     }
     try {
@@ -489,10 +482,8 @@ export function assistant(
     clean();
     const op = (value as { op?: string } | null)?.op;
     if (op === 'brief') {
-      const input = fields(value, ['op', 'question', 'scope']);
-      const question = validText(input.question, 2600, '学习目标');
-      guardReading(db, Buffer.from(question));
-      return researchBrief(researchTools(db, dir, input.scope, true), question);
+      const input = fields(value, ['op', 'question', 'scope', 'budget']);
+      return localBrief(db, dir, input.question, input.scope, input.budget);
     }
     // Prepare a portable, inspect-only request. Nothing is queued, sent to a
     // provider or copied from past turns. The caller previews the exact text.

@@ -1,6 +1,15 @@
 import { tr, locale, unit } from './i18n.js';
 import { $, $$, api, post, esc, icon, empty, toast, spin, openModal, closeButton } from './ui.js';
-import { author, assetURL, day, renderBlocks, thumb, readingText } from './reader.js';
+import {
+  author,
+  assetURL,
+  day,
+  renderBlocks,
+  thumb,
+  readingText,
+  reviewCaution,
+  readingQuery,
+} from './reader.js';
 import { itemActions } from './collection.js';
 import { reviewButtons } from './decisions.js';
 import { roles } from './research.js';
@@ -98,7 +107,7 @@ function draft(d) {
 function companion(d, host, position, count, batch, outline = []) {
   const links = outline.filter((h) => !isTitle(h, d)).slice(0, 5);
   const path = d.topics[0];
-  const formal = d.status === 'approved' && !d.superseded;
+  const formal = d.status === 'approved' && !reviewCaution(d);
   const guide = host.guides.find((g) => g.approved && under(d, g.path));
   const experience = host.lessons.find(
     (x) =>
@@ -113,7 +122,7 @@ function companion(d, host, position, count, batch, outline = []) {
   return `<div class="feed-companion" data-doc="${d.id}">
     <div class="feed-side-title">${icon('spark', 19)}<strong>${tr('随文研读')}</strong><small>${position} / ${count}</small></div>
     <h2>${esc(title(d))}</h2>
-    <div class="side-meta">${esc(type(d))} · ${d.parts} ${unit('段', d.parts)}${d.superseded ? ` · ${tr('历史版本')}` : ''}</div>
+    <div class="side-meta">${esc(type(d))} · ${d.parts} ${unit('段', d.parts)}${reviewCaution(d) ? ` · ${reviewCaution(d)}` : ''}</div>
     <button class="feed-question" data-feed="ask">${icon('chat', 17)} ${tr('讨论这篇原文')} ${icon('right', 16)}</button>
     ${formal && d.summary ? `<section><h3>${tr('已采纳摘要')}</h3><p>${esc(d.summary)}</p></section>` : ''}
     ${formal && d.practice ? `<section><h3>${tr('可以学到什么')}</h3><p>${esc(d.practice.lesson)}</p><h3>${tr('可以尝试什么')}</h3><p>${esc(d.practice.action)}</p>${partLink(d, d.practice.part, tr('核对原句'))}</section>` : ''}
@@ -130,7 +139,7 @@ function companion(d, host, position, count, batch, outline = []) {
       ${guide ? `<h3>${tr('专题概要 · 已采纳')}</h3><p>${esc(guide.takeaway)}</p><a class="feed-ref" href="#study/${encodeURIComponent(guide.path)}">${tr('阅读专题')} ${icon('right', 14)}</a>` : ''}</section>`
         : ''
     }
-    ${experience ? `<section><h3>${tr('关联经验 · 已采纳')}</h3><p>${esc(experience.result)}</p><button class="feed-ref" data-feed="experience" data-exp="${experience.id}">${esc(experience.title)} ${icon('right', 14)}</button></section>` : ''}
+    ${experience ? `<section><h3>${reviewCaution(experience) || tr('关联经验 · 已采纳')}</h3>${experience.recheck ? '' : `<p>${esc(experience.result)}</p>`}<button class="feed-ref" data-feed="experience" data-exp="${experience.id}">${esc(experience.title)} ${icon('right', 14)}</button></section>` : ''}
     ${related.length ? `<section class="feed-related"><h3>${group ? tr('接着读') : tr('同主题原文')}</h3>${related.map((v) => `<button data-feed="related" data-doc="${v.id}"><span>${esc(title(v))}</span><small>${esc(author(v))} · ${esc(type(v))}</small></button>`).join('')}</section>` : ''}
     </div>`;
 }
@@ -213,6 +222,7 @@ export function readingFeed(main, host, saved) {
   const batchId = params.get('batch') || '';
   const tab = batchId ? 'research' : Object.hasOwn(tabs, params.get('tab')) ? params.get('tab') : 'latest';
   const query = host.query.trim();
+  const { match, compare } = readingQuery(query, host.found);
   if (!batchId && !query && !saved?.tab && !saved?.topic && !saved?.added) saved = places.get(tab);
   const previous = saved?.query === query && saved.tab === tab && saved.batchId === batchId ? saved : null;
   let topic = saved?.topic || '',
@@ -265,10 +275,7 @@ export function readingFeed(main, host, saved) {
   const filtered = (d) =>
     !query ||
     host.found.has(d.id) ||
-    host.match(
-      [title(d), d.title, d.author, d.handle, d.href, d.topics.join(' ')].join(' '),
-      query.toLocaleLowerCase(),
-    );
+    [title(d), d.title, d.author, d.handle, d.href, ...d.topics].some(match);
   const updateCount = () => {
     $('[data-tab=later] small', main).textContent = later.size || '';
   };
@@ -335,6 +342,7 @@ export function readingFeed(main, host, saved) {
           ? batch.items.map((m) => byId.get(m.id)).filter(Boolean)
           : ordinary;
     rows = bucket.filter((d) => (tab !== 'topics' || !topic || under(d, topic)) && filtered(d));
+    if (query) rows.sort(compare);
     if (tab === 'topics' && topic) top.querySelector('[data-topic]').value = topic;
   }
   function header() {
@@ -526,9 +534,7 @@ export function readingFeed(main, host, saved) {
         ? []
         : batches.filter(
             (b) =>
-              !query ||
-              host.match(b.topic, query.toLocaleLowerCase()) ||
-              b.items.some((m) => byId.has(m.id) && filtered(byId.get(m.id))),
+              !query || match(b.topic) || b.items.some((m) => byId.has(m.id) && filtered(byId.get(m.id))),
           );
       posts.innerHTML = list.length ? list.map(batchLine).join('') : emptyView();
       if (list.length)

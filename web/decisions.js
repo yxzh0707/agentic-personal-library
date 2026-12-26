@@ -127,7 +127,9 @@ function reviewButtons(item, type = item.refs ? 'experience' : 'source', managed
             : d.reviewState === 'raw'
               ? ['discard', 'source']
               : ['discard', 'source', 'park', 'approve']
-          : ['discard', 'approve']
+          : type === 'observation' && d.recheck
+            ? ['discard']
+            : ['discard', 'approve']
         : status === 'draft'
           ? ['discard', 'approve']
           : ['approved', 'source'].includes(status)

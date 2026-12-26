@@ -1,11 +1,13 @@
 import { tr } from './locale.ts';
 import { guardReading } from './personal.ts';
 import type { DatabaseSync } from 'node:sqlite';
-import { checkDraft, codeFilter, digest, fold, searchable } from './knowledge.ts';
-import { ensure, validText } from './parse.ts';
+import { verifyReviewedSources, historyRequested, currentAt, sourceVersions } from './projects.ts';
+import { projection, immutable } from './read-model.ts';
+import { hasSignal, textMatch } from './lexical.ts';
+import { anchors, checkDraft, digest } from './knowledge.ts';
+import { checkBudget, ensure, fields, validText } from './parse.ts';
 import { tx, writeEvent } from './storage.ts';
-import { fields } from './intake.ts';
-import { encoder, search, hasSignal, type Encoder, type Filters } from './retrieval.ts';
+import { encoder, search, type Encoder, type Filters } from './retrieval.ts';
 
 export type Reference = { id: string; revision: number; part: number; quote: string };
 type Lesson = {
@@ -21,6 +23,7 @@ export type Experience = Omit<Lesson, 'refs'> & {
   id: string;
   status: 'pending' | 'approved';
   created: string;
+  recheck?: 'version' | 'counterexample';
   refs: (Reference & { role: string; title: string; location: string; time?: string })[];
 };
 
@@ -131,16 +134,56 @@ function readExperience(
     created: String(row.created),
   };
 }
-export function experiences(db: DatabaseSync, includePending = false) {
+function loadLessons(db: DatabaseSync, includePending: boolean) {
   if (!exists(db)) return [];
   const pinned = evidence(db);
-  return db
+  const lessons = db
     .prepare(
       "SELECT id,status,body,created FROM experiences WHERE status='approved' OR (status='pending' AND ?=1) ORDER BY created DESC,id",
     )
     .all(Number(includePending))
     .map((row) => readExperience(pinned, row))
     .filter((r): r is Experience => !!r);
+  if (!lessons.length) return lessons;
+  const versions = sourceVersions(db);
+  const reviews = experienceReviews(db);
+  const approved = new Map<string, Experience>();
+  for (const e of lessons) {
+    if (e.status !== 'approved') continue;
+    if (e.refs.every((r) => currentAt(versions, r.id, reviews.get(e.id) ?? 0))) approved.set(e.id, e);
+    else e.recheck = 'version';
+  }
+
+  // Only carry the need to recheck. Reports, including unreviewed claims
+  // and other projects' text, never become evidence through this route.
+  if (approved.size && versions.size) {
+    for (const r of db
+      .prepare(
+        `SELECT e.seq, json_extract(u.value,'$.id') AS lesson,
+       json_extract(e.data,'$.refs') AS refs, json_extract(e.data,'$.considered') AS considered
+      FROM events e, json_each(e.data,'$.used') u
+      WHERE e.action='task-feedback' AND json_extract(e.data,'$.visibility') IS NULL
+        AND json_extract(u.value,'$.verdict')='challenges'`,
+      )
+      .iterate()) {
+      const lesson = approved.get(String(r.lesson));
+      if (!lesson || lesson.recheck || Number(r.seq) < (reviews.get(lesson.id) ?? 0)) continue;
+      const considered = JSON.parse(String(r.considered)) as string[];
+      const refs = JSON.parse(String(r.refs)) as Reference[];
+      if (
+        considered.every((id) => approved.has(id)) &&
+        refs.every((ref) => currentAt(versions, ref.id, Number(r.seq)) && pinned(ref))
+      )
+        lesson.recheck = 'counterexample';
+    }
+  }
+  return lessons;
+}
+// Read an approved lesson and its checked references once per snapshot.
+// The review queue and all in-flight writes still read through to SQLite.
+const reviewed = projection((db) => immutable(loadLessons(db, false)));
+export function experiences(db: DatabaseSync, includePending = false) {
+  return includePending ? loadLessons(db, true) : reviewed(db);
 }
 // The owner may restore a parked lesson only with its original evidence still available.
 export function parkedLessons(db: DatabaseSync) {
@@ -166,12 +209,12 @@ export function decideExperience(
   id: string,
   status: 'approved' | 'rejected' | 'withdrawn' | 'pending',
   feedback?: string,
-  expectedEvent?: number,
+  reviewedAt?: number,
 ) {
   return tx(db, () => {
     ensure(['approved', 'rejected', 'withdrawn', 'pending'].includes(status) && exists(db), '找不到经验');
-    if (expectedEvent !== undefined)
-      ensure(lastExperienceReview(db, id) === expectedEvent, '经验状态已变化，请重新审阅');
+    if (reviewedAt !== undefined)
+      ensure((experienceReviews(db).get(id) ?? 0) <= reviewedAt, '经验状态已变化，请重新审阅');
     const old =
       status === 'pending'
         ? parkedLessons(db).find((r) => r.id === id)
@@ -180,21 +223,29 @@ export function decideExperience(
       old && (status === 'pending' || old.status === (status === 'withdrawn' ? 'approved' : 'pending')),
       '经验状态或原文已变化，请重新检查',
     );
+    if ('refs' in old)
+      verifyReviewedSources(
+        db,
+        old.refs.map((r) => r.id),
+        reviewedAt,
+      );
     db.prepare('UPDATE experiences SET status=?,model=null,vector=null WHERE id=?').run(status, id);
     writeEvent(db, null, 'experience', { id, status, feedback });
     return { id, status };
   });
 }
 
-export function lastExperienceReview(db: DatabaseSync, id: string) {
-  return Number(
-    db
-      .prepare(
-        "SELECT max(seq) AS latest FROM events WHERE action='experience' AND json_extract(data,'$.id')=?",
-      )
-      .get(id)?.latest ?? 0,
-  );
-}
+export const experienceReviews = projection(
+  (db): ReadonlyMap<string, number> =>
+    new Map(
+      db
+        .prepare(
+          "SELECT json_extract(data,'$.id') id,max(seq) seq FROM events WHERE action='experience' GROUP BY id",
+        )
+        .all()
+        .map((r) => [String(r.id), Number(r.seq)]),
+    ),
+);
 
 const searchableLesson = (e: Experience) => [e.title, e.when, e.action, e.result, e.exception].join('\n');
 export function embedExperiences(db: DatabaseSync, engine: Encoder) {
@@ -226,7 +277,7 @@ export function layeredSearch(
   db: DatabaseSync,
   raw: string,
   layer: Layer,
-  opts: Filters & { evidenceIds?: ReadonlySet<string> } = {},
+  opts: Filters & { evidenceIds?: ReadonlySet<string>; history?: boolean } = {},
   makeEncoder = encoder,
 ) {
   const query = validText(raw, 350, '检索词');
@@ -237,15 +288,8 @@ export function layeredSearch(
   );
   const limit = opts.limit ?? 3,
     budget = opts.budget ?? 2100;
-  ensure(
-    Number.isSafeInteger(limit) &&
-      limit >= 1 &&
-      limit <= 50 &&
-      Number.isSafeInteger(budget) &&
-      budget >= 420 &&
-      budget <= 21000,
-    '请核对检索范围和预算',
-  );
+  checkBudget(budget);
+  ensure(Number.isSafeInteger(limit) && limit >= 1 && limit <= 50, 'limit 需为 1 到 50');
   let base: Encoder | undefined, cached: Float32Array | undefined;
   function shared(): Encoder {
     const engine = (base ??= makeEncoder());
@@ -263,19 +307,20 @@ export function layeredSearch(
       ? null
       : search(db, query, { ...opts, limit, budget, requireSignal: true }, shared);
   const gaps: string[] = [];
-  const code = !opts.literal && codeFilter(query);
+  const anchor = !opts.literal && anchors(query);
+  const history = opts.history ?? historyRequested(query);
   const lessons =
     layer === 'source'
       ? []
       : experiences(db).filter(
           (e) =>
+            (history || e.recheck !== 'version') &&
             (!opts.topic || e.topics.some((t) => t === opts.topic || t.startsWith(opts.topic + '/'))) &&
-            (!opts.evidenceIds || e.refs.every((r) => opts.evidenceIds!.has(r.id))) &&
-            (!code || code(searchableLesson(e))),
+            (!opts.evidenceIds || e.refs.every((r) => opts.evidenceIds!.has(r.id))),
         );
   let vector: Float32Array | undefined,
     key = '';
-  if (lessons.length && !opts.literal && opts.semantic !== false) {
+  if (lessons.length && !opts.literal && !anchor && opts.semantic !== false) {
     try {
       const e = shared();
       key = e.key;
@@ -290,14 +335,11 @@ export function layeredSearch(
       gaps.push(tr('经验语义检索不可用，改用词项匹配。'));
     }
   }
-  const keys = [...new Set(searchable(query))].slice(0, 80);
+  const score = textMatch(query, opts.literal);
   const readVector = vector && db.prepare('SELECT vector FROM experiences WHERE id=? AND model=?');
   const candidates = lessons
     .map((e) => {
-      const body = searchableLesson(e);
-      const exact = fold(body).includes(fold(query));
-      const terms = new Set(searchable(body));
-      const coverage = keys.filter((k) => terms.has(k)).length / Math.max(1, keys.length);
+      const { exact, coverage } = score(searchableLesson(e));
       let similarity = 0;
       const bytes = readVector?.get(e.id, key)?.vector;
       if (vector && bytes instanceof Uint8Array && bytes.byteLength === vector.byteLength) {
@@ -306,7 +348,7 @@ export function layeredSearch(
       }
       return {
         e,
-        eligible: !!code || exact || (!opts.literal && hasSignal(coverage, similarity)),
+        eligible: exact || (!opts.literal && hasSignal(coverage, similarity)),
         score: (exact ? 2 : 0) + 0.8 * similarity + 0.2 * coverage,
       };
     })

@@ -1,6 +1,7 @@
 // A link is provenance for a text snapshot, independent of business approval.
 // Older studio snapshots used the note field.
 import type { DatabaseSync } from 'node:sqlite';
+import { projection } from './read-model.ts';
 import { localData } from './local.ts';
 import { ensure, validText } from './parse.ts';
 
@@ -36,25 +37,25 @@ export type Snapshot = {
   created: string;
   revision: number;
 };
-export function projectState(db: DatabaseSync, name: string) {
-  const project = projectId(name);
-  const rows = db
-    .prepare(
-      `SELECT i.id, i.sha, p.path, i.status, i.created,
-      (SELECT max(revision) FROM drafts WHERE item=i.id) revision
-    FROM (${projectRows}) p JOIN items i ON i.id=p.item
-    WHERE p.project=? ORDER BY i.created DESC, i.rowid DESC`,
-    )
-    .all(project) as Snapshot[];
-  const heads = new Map<string, Head>();
+// A point lookup and a whole-shelf read use the same head resolution.
+// Reading every project in one pass avoids a pair of scans per project.
+function readProjects(db: DatabaseSync, only?: string) {
+  const states = new Map<string, { rows: Snapshot[]; heads: Map<string, Head> }>();
+  function state(name: string) {
+    if (!states.has(name)) states.set(name, { rows: [], heads: new Map() });
+    return states.get(name)!;
+  }
+  if (only) state(only);
   for (const r of db
     .prepare(
-      `SELECT item AS id,seq,time AS at,json_extract(data,'$.path') AS path,
-      json_extract(data,'$.origin') AS origin FROM events
-      WHERE action IN ('project-link','project-current') AND json_extract(data,'$.project')=?
+      `SELECT json_extract(data,'$.project') AS project,item AS id,seq,time AS at,
+        json_extract(data,'$.path') AS path,json_extract(data,'$.origin') AS origin
+      FROM events WHERE action IN ('project-link','project-current')
+        ${only ? "AND json_extract(data,'$.project')=?" : ''}
       ORDER BY seq DESC`,
     )
-    .all(project)) {
+    .iterate(...(only ? [only] : []))) {
+    const { heads } = state(String(r.project));
     const path = String(r.path);
     if (!heads.has(path))
       heads.set(path, {
@@ -64,11 +65,99 @@ export function projectState(db: DatabaseSync, name: string) {
         ...(r.origin ? { origin: String(r.origin) } : {}),
       });
   }
-  // Older local importers stored the locator in the note only.
-  for (const r of rows) if (!heads.has(r.path)) heads.set(r.path, { id: r.id, seq: 0, at: r.created });
+  const files = db
+    .prepare(
+      `SELECT p.project, i.id, i.sha, p.path, i.status, i.created,
+      (SELECT max(revision) FROM drafts WHERE item=i.id) revision
+    FROM (${projectRows}) p JOIN items i ON i.id=p.item
+    ${only ? 'WHERE p.project=?' : ''} ORDER BY i.created DESC, i.rowid DESC`,
+    )
+    .all(...(only ? [only] : [])) as (Snapshot & { project: string })[];
+  for (const { project, ...row } of files) {
+    const { heads, rows } = state(project);
+    rows.push(row);
+    // Older local importers stored the locator in the note only.
+    if (!heads.has(row.path)) heads.set(row.path, { id: row.id, seq: 0, at: row.created });
+  }
+  return states;
+}
+
+const projectSnapshot = projection((db, project: string) => {
+  const { rows, heads } = readProjects(db, project).get(project)!;
   const active = (r: Snapshot) => heads.get(r.path)?.id === r.id;
   rows.sort((a, b) => Number(active(b)) - Number(active(a)));
-  return { rows, heads, active };
+  return { rows: rows as readonly Snapshot[], heads: heads as ReadonlyMap<string, Head>, active };
+});
+export function projectState(db: DatabaseSync, name: string) {
+  return projectSnapshot(db, projectId(name));
+}
+
+type Version = {
+  linked?: { project: string; path: string };
+  projectVersion: number;
+  superseded?: true;
+};
+
+// Never reconstruct "current" from visible documents. A missing or withdrawn
+// head is still authoritative. A restored file has a new sequence, even A→B→A.
+export const sourceVersions = projection((db): ReadonlyMap<string, Version> => {
+  const versions = new Map<string, Version>(webVersions(db).versions);
+  for (const [project, { rows, heads }] of readProjects(db)) {
+    for (const { id, path } of rows) {
+      const head = heads.get(path)!;
+      versions.set(id, {
+        linked: { project, path },
+        projectVersion: head.seq,
+        ...(head.id !== id ? { superseded: true as const } : {}),
+      });
+    }
+  }
+  return versions;
+});
+
+// Pin validity (document, revision, passage) and currency are separate.
+// Restoring the same bytes cannot renew an earlier decision about them.
+export function currentAt(versions: ReadonlyMap<string, Version>, id: string, event: number) {
+  const v = versions.get(id);
+  return !v || (!v.superseded && event >= v.projectVersion);
+}
+
+// An owner may leave a preview open while another client syncs files.
+// Check the referenced heads under the write lock, including A → B → A.
+// Unrelated writes elsewhere in the library do not invalidate this choice.
+export function reviewPoint(db: DatabaseSync) {
+  return Number(db.prepare('SELECT coalesce(max(seq),0) seq FROM events').get()!.seq);
+}
+export function verifyReviewedSources(db: DatabaseSync, ids: string[], point?: number) {
+  if (point === undefined || point === reviewPoint(db)) return;
+  const versions = sourceVersions(db);
+  ensure(
+    ids.every((id) => (versions.get(id)?.projectVersion ?? 0) <= point),
+    '版本或状态已变化，请刷新后重新审阅',
+  );
+}
+
+export const approvalEvents = projection(
+  (db): ReadonlyMap<string, number> =>
+    new Map(
+      db
+        .prepare("SELECT item,max(seq) seq FROM events WHERE action='approved' GROUP BY item")
+        .all()
+        .map((r) => [String(r.item), Number(r.seq)]),
+    ),
+);
+
+// History belongs to the original. Freshness belongs to the decision that
+// interpreted it. In particular a restored original can have an old review.
+export function sourceReview(db: DatabaseSync) {
+  const versions = sourceVersions(db);
+  const reviews = versions.size ? approvalEvents(db) : undefined;
+  return ({ id, status }: { id: string; status: string }) => ({
+    ...versions.get(id),
+    ...(status === 'approved' && !currentAt(versions, id, reviews?.get(id) ?? 0)
+      ? { recheck: 'version' as const }
+      : {}),
+  });
 }
 
 export function snapshots(db: DatabaseSync, name: string) {
@@ -76,11 +165,6 @@ export function snapshots(db: DatabaseSync, name: string) {
   return rows.map(({ revision: _, ...r }) =>
     heads.get(r.path)?.id === null ? { ...r, missing: true } : r,
   );
-}
-
-export function snapshotOrder(db: DatabaseSync, project: string) {
-  const { rows, active } = projectState(db, project);
-  return new Map(rows.map((r) => [r.id, active(r)]));
 }
 
 // Ranking and the model's follow-up calls must agree on which versions

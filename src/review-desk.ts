@@ -3,21 +3,15 @@ import { tr } from './locale.ts';
 // short-lived, server-bound decision and rechecks the pinned state in the transaction.
 import type { DatabaseSync } from 'node:sqlite';
 import { randomBytes } from 'node:crypto';
-import { fields } from './intake.ts';
-import { ensure, validText } from './parse.ts';
+import { ensure, fields, validText } from './parse.ts';
+import { reviewPoint } from './projects.ts';
 import { getItem, draft, decide, withdraw, reopen, openVault, parkDraft } from './storage.ts';
-import {
-  decideExperience,
-  experienceDetail,
-  experiences,
-  lastExperienceReview,
-  parkedLessons,
-} from './experience.ts';
+import { decideExperience, experienceDetail, experiences, parkedLessons } from './experience.ts';
 import { strategyDecision } from './strategies.ts';
 import { privateDecision } from './collection.ts';
 import { experimentDecision } from './experiments.ts';
 import { decideStudy, studyEvidence } from './studies.ts';
-import { scopeFor } from './wiki.ts';
+import { scopeFor } from './study-index.ts';
 import { observations, observationTransition, reviewObservation } from './reflection.ts';
 
 export function reviewHistory(db: DatabaseSync) {
@@ -171,7 +165,7 @@ function plan(db: DatabaseSync, dir: string, input: unknown) {
     const o = observations(db, true).find(
       (row) => row.id === id && row.status === status && row.revision === revision,
     );
-    ensure(o, stale);
+    ensure(o && (action !== 'approve' || !o.recheck), stale);
     observationTransition(o.status, action);
     return prepare(o.title, (w, f) => reviewObservation(w, id, o.revision, action, f), {
       brief: o.body,
@@ -180,12 +174,12 @@ function plan(db: DatabaseSync, dir: string, input: unknown) {
       quotes: o.refs.length,
     });
   }
+  const reviewedAt = reviewPoint(db);
   if (type === 'experience') {
     const lesson = (action === 'restore' ? parkedLessons(db) : experiences(db, true)).find(
       (l) => l.id === id,
     );
     ensure(lesson && lesson.status === status, stale);
-    const event = lastExperienceReview(db, id);
     ensure(
       (status === 'pending' && (action === 'approve' || action === 'discard')) ||
         (status === 'approved' && action === 'withdraw') ||
@@ -202,7 +196,7 @@ function plan(db: DatabaseSync, dir: string, input: unknown) {
             : 'pending';
     return prepare(
       lesson.title,
-      (w, f) => decideExperience(w, id, next, f, event),
+      (w, f) => decideExperience(w, id, next, f, reviewedAt),
       'refs' in lesson
         ? {
             ...experienceDetail(lesson),
@@ -236,7 +230,7 @@ function plan(db: DatabaseSync, dir: string, input: unknown) {
   const { brief, summary, topics, claims, practice } = current.content;
   return prepare(
     item.title,
-    (w, f) => decide(w, id, current.token, next, f),
+    (w, f) => decide(w, id, current.token, next, f, reviewedAt),
     action === 'approve'
       ? {
           brief,

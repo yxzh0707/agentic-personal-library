@@ -1,8 +1,7 @@
 // The desk is the only caller. Reading position markers and private notes
 // stay out of document metadata, the event stream, search and agent tools.
 import type { DatabaseSync } from 'node:sqlite';
-import { fields } from './intake.ts';
-import { ensure, type Part } from './parse.ts';
+import { ensure, fields, type Part } from './parse.ts';
 import { visible, generic, live } from './reading.ts';
 import { readingBatches } from './research-archive.ts';
 import { tx, viewParts } from './storage.ts';

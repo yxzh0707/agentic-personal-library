@@ -1,5 +1,6 @@
 import { tr, locale } from './i18n.js';
 import { $, $$, post, icon, esc, copy, spin } from './ui.js';
+import { reviewCaution } from './reader.js';
 import { reviewButtons } from './decisions.js';
 import { itemActions } from './collection.js';
 
@@ -125,7 +126,7 @@ export async function projectPanel(panel, { host, scope, job, initial, select, n
         .map(
           (
             l,
-          ) => `<article><strong>${esc(l.title)}</strong><p>${esc(l.when)}<br>${tr('上次结果')} · ${esc(l.result)}<br>${tr('行动建议')} · ${esc(l.action)}<br>${tr('例外')} · ${esc(l.exception)}</p>
+          ) => `<article><strong>${esc(l.title)}</strong>${l.recheck ? `<small>${esc(reviewCaution(l))}</small>` : ''}<p>${esc(l.when)}<br>${tr('上次结果')} · ${esc(l.result)}<br>${tr('行动建议')} · ${esc(l.action)}<br>${tr('例外')} · ${esc(l.exception)}</p>
     ${l.followUps.map((f) => `<small>${tr('后续回传 · {0}，待核对', { supports: tr('支持'), challenges: tr('有反例'), unclear: tr('暂无定论') }[f.verdict])}</small>`).join('')}</article>`,
         )
         .join('') || `<p>${tr('当前没有适用的已审经验。')}</p>`
@@ -158,7 +159,7 @@ export async function projectPanel(panel, { host, scope, job, initial, select, n
         <label>${tr('原文段落')}<select name="part" required></select></label>
         <label>${tr('逐字引文')}<textarea name="quote" maxlength="450" required></textarea></label>
         <div class="task-buttons">${button('prev', tr('前 3 段'), 'prev')}${button('next', tr('后 3 段'))}</div>
-        ${packet.lessons.map((l, i) => `<label>${esc(l.title)}<select name="use${i}"><option value="">${tr('未使用')}</option><option value="considered">${tr('仅参考')}</option><option value="supports">${tr('采纳，结果支持')}</option><option value="challenges">${tr('采纳，出现反例')}</option><option value="unclear">${tr('采纳，仍不确定')}</option></select></label>`).join('')}
+        ${packet.lessons.map((l, i) => `<label>${esc(l.title)}${l.recheck ? ` · ${esc(reviewCaution(l))}` : ''}<select name="use${i}"><option value="">${tr('未使用')}</option><option value="considered">${tr('仅参考')}</option><option value="supports">${tr('采纳，结果支持')}</option><option value="challenges">${tr('采纳，出现反例')}</option><option value="unclear">${tr('采纳，仍不确定')}</option></select></label>`).join('')}
       </fieldset>
       ${line(tr('下次建议'), 'next', data.next, 360)}
       <button class="primary">${tr('回传到项目')}</button></form>`,

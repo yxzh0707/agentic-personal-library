@@ -34,6 +34,7 @@
 !/src/answer.ts
 !/src/assistant.ts
 !/src/atlas.ts
+!/src/brief.ts
 !/src/cli.ts
 !/src/clipping.ts
 !/src/collection.ts
@@ -51,6 +52,7 @@
 !/src/intake.ts
 !/src/knowledge.ts
 !/src/launch-workbench.ts
+!/src/lexical.ts
 !/src/local.ts
 !/src/locale.ts
 !/src/mcp.ts
@@ -60,6 +62,7 @@
 !/src/personal.ts
 !/src/projects.ts
 !/src/query.ts
+!/src/read-model.ts
 !/src/reading-copy.ts
 !/src/reading-feed.ts
 !/src/reading.ts
@@ -74,7 +77,9 @@
 !/src/storage.ts
 !/src/strategies.ts
 !/src/studies.ts
+!/src/study-index.ts
 !/src/sync.ts
+!/src/tool-contract.ts
 !/src/twitter-runner.ts
 !/src/twitter.ts
 !/src/video.ts
@@ -89,6 +94,7 @@
 !/test/language.browser.ts
 !/test/language.test.ts
 !/test/research.test.ts
+!/test/retrieval-pipeline.test.ts
 !/test/text-fixtures.ts
 !/tsconfig.json
 !/web/app.js

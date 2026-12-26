@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import { ensure } from './parse.ts';
 import { proposalSchema, studySchema, string, integer, array, object as record } from './agent-tasks.ts';
-import { tools } from './agent-tools.ts';
+import { tools } from './tool-contract.ts';
 import { roles } from './research.ts';
 
 export const operations = [

@@ -3,11 +3,11 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { digest, outlineTerms } from './knowledge.ts';
 import { ensure } from './parse.ts';
-import { catalogue, displayNames, readingStart } from './reading.ts';
+import { sourceDirectory, readingStart, type Card } from './reading.ts';
 import type { Encoder } from './retrieval.ts';
 import { vectorKey } from './semantic.ts';
 import { tx } from './storage.ts';
-import { readingAnchors, studyIndex, type Card } from './wiki.ts';
+import { readingAnchors, studyIndex } from './study-index.ts';
 
 type Topic = NonNullable<ReturnType<ReturnType<typeof studyIndex>['view']>>;
 type Description = { key: string; version: string; text: string; outline?: Card };
@@ -19,7 +19,7 @@ function description(key: string, identity: unknown, title: string, body: string
 }
 
 function documentCard(d: Card): Description {
-  const raw = d.status !== 'approved' || d.parked || !d.summary;
+  const raw = d.status !== 'approved' || d.parked || d.recheck || !d.summary;
   const base = description('d:' + d.id, [3, d.revision, d.status, d.parked], d.title, raw ? '' : d.summary);
   // Only compute a local extractive outline when the immutable source or
   // version changes. Neither personal notes nor rejected commentary is used.
@@ -51,7 +51,9 @@ function topicCard(s: Topic) {
   );
 }
 function directory(db: DatabaseSync, dir: string) {
-  const docs = catalogue(db, displayNames(dir));
+  // A history request can navigate earlier originals. The scope excludes
+  // them from current lookups and a stale approval cannot supply a summary.
+  const docs = sourceDirectory(db, dir);
   return [...docs.map(documentCard), ...studyIndex(db, dir, docs).list(false).map(topicCard)];
 }
 
@@ -136,7 +138,7 @@ export type Navigation = ReturnType<typeof navigation>;
 export function navigation(
   db: DatabaseSync,
   dir: string,
-  all = catalogue(db, displayNames(dir)),
+  all = sourceDirectory(db, dir),
   index = studyIndex(db, dir, all),
 ) {
   const get =
@@ -187,7 +189,7 @@ export function route(nav: Navigation, docs: Card[], q: Float32Array, formal: bo
     const v = nav.docVector(d);
     if (!v) continue;
     const n =
-      d.status === 'approved'
+      d.status === 'approved' && !d.recheck
         ? d.citations.find((c) => c.role !== 'system' && c.role !== 'tool')?.part
         : undefined;
     const sim = cosine(q, v);

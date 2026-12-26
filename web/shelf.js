@@ -10,6 +10,7 @@ import {
   frameView,
   author,
   roleLabel,
+  reviewCaution,
   clipNote,
   assetURL,
   readingText,
@@ -36,7 +37,11 @@ const badges = {
   source: tr('仅原文'),
   personal: tr('特殊标记'),
 };
-const badge = (s) => `<span class="badge ${s}">${esc(badges[s])}</span>`;
+function badge(d) {
+  const label = reviewCaution(d);
+  const state = d.reviewState ?? d.status;
+  return `<span class="badge ${label ? 'pending' : state}">${esc(label || badges[state])}</span>`;
+}
 const date = (s) => day(s, true);
 function mark(text, q) {
   if (!q) return esc(text);
@@ -49,7 +54,60 @@ function mark(text, q) {
         '</mark>' +
         esc(text.slice(k + q.length));
 }
-export function card(d, selected, found, q) {
+// Keep the full ordering for search, counts and keyboard navigation. Only
+// materialize groups near the viewport. Preserve measured heights on eviction
+// so variable-length titles and excerpts do not move the reader's place.
+export function mountEntries(list, items, selection, found, query) {
+  const size = 24;
+  const render = (start, count) =>
+    items
+      .slice(start, start + count)
+      .map((d, i) => card(d, selection(), found, query, start + i))
+      .join('');
+  if (items.length <= size * 6 || !window.IntersectionObserver) {
+    list.innerHTML = render(0, items.length);
+    return { length: items.length, at: (i) => list.children[i], destroy() {} };
+  }
+  function show(group) {
+    if (!group || group.firstElementChild) return;
+    group.innerHTML = render(Number(group.dataset.start), size);
+    group.style.height = '';
+  }
+  function at(i) {
+    if (i < 0 || i >= items.length) return;
+    const group = list.children[Math.floor(i / size)];
+    show(group);
+    return group.children[i % size];
+  }
+  const observer = new IntersectionObserver(
+    (events) => {
+      for (const { target, isIntersecting, boundingClientRect } of events) {
+        if (isIntersecting) show(target);
+        else if (
+          target.childElementCount &&
+          boundingClientRect.height &&
+          !target.contains(document.activeElement) &&
+          !target.querySelector('.chosen')
+        ) {
+          target.style.height = boundingClientRect.height + 'px';
+          target.replaceChildren();
+        }
+      }
+    },
+    { root: list, rootMargin: '1280px 0px' },
+  );
+  for (let i = 0; i < items.length; i += size) {
+    const group = document.createElement('div');
+    group.dataset.start = i;
+    group.style.height = Math.min(size, items.length - i) * 135 + 'px';
+    list.append(group);
+    observer.observe(group);
+  }
+  at(0);
+  at(items.findIndex((d) => d.id === selection()));
+  return { length: items.length, at, destroy: () => observer.disconnect() };
+}
+function card(d, selected, found, q, index) {
   const passage = found.get(d.id);
   let summary = d.status === 'personal' ? d.note : d.brief || d.action || passage?.text || d.filename;
   if (passage && q) {
@@ -73,12 +131,12 @@ export function card(d, selected, found, q) {
           ? 'link'
           : 'file';
   const shownDate = d.published || d.created;
-  return `<button class="entry ${d.id === selected ? 'chosen' : ''}" aria-pressed="${d.id === selected}" data-id="${d.id}" data-do="select">
+  return `<button class="entry ${d.id === selected ? 'chosen' : ''}" aria-pressed="${d.id === selected}" data-id="${d.id}" data-index="${index}" data-do="select">
     <span class="entry-copy">
       <span class="entry-line">${icon(symbol, 15)}<span>${passage?.via ? (passage.via === 'wiki' ? `${tr('主题匹配')} · ` : `${tr('摘要匹配')} · `) : ''}${esc(where)}</span><time title="${esc(date(shownDate))}">${esc(day(shownDate))}</time></span>
       <strong>${mark(d.label, q)}</strong>
       ${summary && summary !== d.label ? `<span class="excerpt">${mark(summary, q)}</span>` : ''}
-      ${state === 'pending' || state === 'approved' ? badge(state) : ''}
+      ${reviewCaution(d) || state === 'pending' || state === 'approved' ? badge(d) : ''}
     </span>${image}</button>`;
 }
 const fullUrl = (id, n) => `#read/${id}${n ? '/text/' + n : ''}`;
@@ -117,7 +175,13 @@ function intro(d, docs, guides) {
   </details>`;
 }
 function lessonView(d, docs) {
-  return `${sectionTitle('target', tr('适用条件'))}<p>${esc(d.when)}</p><div class="paper-note">${sectionTitle('idea', tr('下一次怎么做'))}<p>${esc(d.action)}</p></div>
+  const caution =
+    d.recheck === 'counterexample'
+      ? tr('项目反馈中出现了反例。请对照实际结果和适用条件，再决定是否复用。')
+      : d.recheck
+        ? tr('引用的原件在审批后有过变更。这条经验只保留作历史参考。')
+        : '';
+  return `${caution ? `<div class="paper-note">${sectionTitle('info', reviewCaution(d))}<p>${caution}</p></div>` : ''}${sectionTitle('target', tr('适用条件'))}<p>${esc(d.when)}</p><div class="paper-note">${sectionTitle('idea', tr('下一次怎么做'))}<p>${esc(d.action)}</p></div>
  <section>${sectionTitle('list', tr('观察结果'))}<p>${esc(d.result)}</p></section><section>${sectionTitle('info', tr('例外与未知'))}<p>${esc(d.exception)}</p></section>
  <section>${sectionTitle('quote', tr('原文依据'))}${d.refs.map((r) => `<a class="citation" href="${fullUrl(r.id, r.part)}" rel="noopener"><span>${esc(docs.find((x) => x.id === r.id)?.label || r.title)} · ${esc(roleLabel(r.role))} · ${r.time ? esc(r.time) : `${tr('第 {0} 段', r.part)}`} ${icon('book', 14)}</span>${esc(r.quote)}</a>`).join('')}</section>
  <section class="chips">${chips(d.topics)}</section>`;
@@ -183,7 +247,7 @@ export function preview(current, { detail, docs, guides, query, part }) {
  </div><div class="panel-body">
  ${!journal && cover && detail === 'summary' ? `<a class="big-cover" href="${link}" rel="noopener"><img src="${assetURL(d, cover.n)}" alt="${esc(d.label)} ${tr('文章封面')}"></a>` : ''}
  <div class="source-title"><h2>${esc(d.label)}</h2>
- <div class="meta">${journal ? tr('实践经验') : esc(author(d))}<i></i>${esc(d.clipping && !d.published ? tr('发布日期未注明') : date(d.published || d.created))}${!journal ? `<i></i>${d.video ? `${tr('原片')} ` + stamp(d.video.duration) : `${tr('约')} ` + current.minutes + ` ${tr('分钟')}`}` : ''}${badge(d.reviewState ?? d.status)}</div>${!journal && d.status !== 'personal' ? sourceActions(d) : ''}</div>
+ <div class="meta">${journal ? tr('实践经验') : esc(author(d))}<i></i>${esc(d.clipping && !d.published ? tr('发布日期未注明') : date(d.published || d.created))}${!journal ? `<i></i>${d.video ? `${tr('原片')} ` + stamp(d.video.duration) : `${tr('约')} ` + current.minutes + ` ${tr('分钟')}`}` : ''}${badge(d)}</div>${!journal && d.status !== 'personal' ? sourceActions(d) : ''}</div>
  ${
    d.status === 'personal'
      ? personalProse(current)
@@ -209,7 +273,7 @@ export function preview(current, { detail, docs, guides, query, part }) {
    d.status === 'personal'
      ? ''
      : `<div class="panel-actions">
-  ${d.status === 'pending' ? `<span class="muted">${icon('clock', 15)} ${journal ? tr('经验待审') : tr('原文可查')}</span>` : `<span class="muted">${icon('checkCircle', 15)} ${tr('已核对')}</span>`}
+  ${reviewCaution(d) ? `<span class="muted">${icon('clock', 15)} ${tr('请核对来源')}</span>` : d.status === 'pending' ? `<span class="muted">${icon('clock', 15)} ${journal ? tr('经验待审') : tr('原文可查')}</span>` : `<span class="muted">${icon('checkCircle', 15)} ${tr('已核对')}</span>`}
   <div class="spacer"></div>
   ${reviewButtons(d, journal ? 'experience' : 'source', true)}
   ${!journal ? `<button class="quiet" data-do="reflect">${icon('idea', 16)}${tr('提炼经验')}</button>` : ''}

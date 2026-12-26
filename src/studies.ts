@@ -2,10 +2,9 @@ import { tr } from './locale.ts';
 // Studio writes only versioned proposals. The agent has no command to approve one.
 import type { DatabaseSync } from 'node:sqlite';
 import { digest } from './knowledge.ts';
-import { ensure, validText } from './parse.ts';
-import { fields } from './intake.ts';
+import { ensure, fields, validText } from './parse.ts';
 import { tx, viewParts, provenance, writeEvent } from './storage.ts';
-import { compile, scopeFor, hasStudies, type Sheet, type Guide } from './wiki.ts';
+import { compile, scopeFor, hasStudies, type Sheet, type Guide } from './study-index.ts';
 
 type Scope = ReturnType<typeof scopeFor>;
 type Page = Sheet['pages'][string];

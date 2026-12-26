@@ -6,7 +6,14 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { home, openVault, preview, project } from './storage.ts';
-import { catalogue, displayNames, documentData, findPassages, visible } from './reading.ts';
+import {
+  sourceDirectory,
+  displayNames,
+  type Card,
+  documentData,
+  findPassages,
+  visible,
+} from './reading.ts';
 import { readingShelf, findReadings, readingDocument } from './personal.ts';
 import { fileType } from './x.ts';
 import { shelfStudies, wiki, wikiView } from './wiki.ts';
@@ -111,7 +118,7 @@ function framePath(dir: string, id: string, part: number) {
     /* The library works without review stills. */
   }
 }
-function includeFrames(dir: string, card: ReturnType<typeof catalogue>[number]) {
+function includeFrames(dir: string, card: Card) {
   if (!card.video) return card;
   const frames = Array.from({ length: card.parts }, (_, i) => i + 1).filter((n) =>
     framePath(dir, card.id, n),
@@ -243,7 +250,7 @@ export function createDesk(dir: string, writable = false) {
         return json(collections(db, personal));
       }
       if (url.pathname === '/api/library') {
-        const items = catalogue(db, displayNames(dir)).map((d) => includeFrames(dir, d));
+        const items = sourceDirectory(db, dir).map((d) => includeFrames(dir, d));
         const shelf = personal
           ? [...items, ...readingShelf(db)].sort((a, b) => b.published.localeCompare(a.published))
           : items;
@@ -284,9 +291,19 @@ export function createDesk(dir: string, writable = false) {
         return json(wiki(db, dir));
       }
       if (url.pathname === '/api/find') {
-        const q = url.searchParams.get('q') ?? '';
-        const hits = findPassages(db, q);
-        return json(personal ? [...hits, ...findReadings(db, q)] : hits);
+        const params = url.searchParams;
+        const q = params.get('q') ?? '';
+        const project = params.get('project') || undefined;
+        const topic = params.get('topic') || undefined;
+        const filter = params.get('filter');
+        const hits = findPassages(db, q, {
+          project,
+          topic,
+          originals: filter !== 'approved',
+          pending: filter === 'pending',
+        });
+        const reading = personal && !project && !topic && !['approved', 'pending'].includes(filter ?? '');
+        return json(reading ? [...hits, ...findReadings(db, q)] : hits);
       }
       const match = url.pathname.match(
         /^\/api\/items\/([0-9a-f]{20})(?:\/(original|(?:assets|frames)\/[1-9]\d{0,3}))?$/,

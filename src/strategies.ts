@@ -3,8 +3,7 @@ import { tr } from './locale.ts';
 // Never infer permission from a source, review, strategy ID, or caller-supplied name.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { fields } from './intake.ts';
-import { ensure, validText } from './parse.ts';
+import { ensure, fields, validText } from './parse.ts';
 import { projectId } from './projects.ts';
 import { digest } from './knowledge.ts';
 import { experimentId } from './experiment-format.ts';

@@ -1,8 +1,7 @@
 // Owner-only organization. Never mix bookmarks or private reading IDs into
 // general events, search, model context, rankings, or experiment snapshots.
 import type { DatabaseSync } from 'node:sqlite';
-import { ensure } from './parse.ts';
-import { fields } from './intake.ts';
+import { ensure, fields } from './parse.ts';
 import { tx } from './storage.ts';
 import { projectId } from './projects.ts';
 import { experimentId } from './experiment-format.ts';

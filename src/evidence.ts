@@ -1,8 +1,9 @@
 // A passage is always attached to its source. Display names, metadata and
 // directory positions help find it but are never independent evidence.
 import type { DatabaseSync } from 'node:sqlite';
-import { codeFilter, recordCodes, fold, searchable, words } from './knowledge.ts';
-import type { Card } from './wiki.ts';
+import { hasSignal, lexical, ranked } from './lexical.ts';
+import { anchors, codeFilter, recordCodes, metrics, fold, words } from './knowledge.ts';
+import { readingStart, type Card } from './reading.ts';
 
 export type Pin = { id: string; revision: number; part: number; label: string };
 export type Evidence = {
@@ -15,7 +16,9 @@ export type Evidence = {
   kind: 'source' | 'experience' | 'project' | 'web' | 'study' | 'observation' | 'annotation' | 'feedback';
   document?: number;
   latestSaved?: boolean;
+  recheck?: 'version' | 'counterexample';
   via?: 'summary' | 'wiki';
+  match?: 'preview' | 'title' | 'citation';
   role?: string;
   author?: string;
   originalTitle?: string;
@@ -36,14 +39,6 @@ export function overviewRequested(question: string) {
     question,
   );
 }
-function metrics(text: string) {
-  return (
-    fold(text)
-      .match(/[+-]?\d+(?:\.\d+)?\s*(?:%|×|倍|x\b)/gu)
-      ?.map((x) => x.replace(/\s/g, '').replace(/x$/, '×')) ?? []
-  );
-}
-
 // Keep distinctive names even at the end of a long goal. Do not send the goal
 // to a different tool or broaden the owner's scope to make up for a miss.
 export function retrievalQuery(question: string) {
@@ -102,6 +97,7 @@ function mentions(text: string, name: string) {
 }
 function named(d: Card, q: string) {
   return (
+    (q.length >= 2 && q.length < 4 && (key(d.label) === q || key(d.title) === q)) ||
     identities(d.title, d.label, d.author).some((k) => mentions(q, k)) ||
     (q.length >= 3 && (key(d.author) === q || key(d.title).startsWith(q + ':')))
   );
@@ -121,52 +117,68 @@ export function studyOverview(query: string, path: string, selected?: string, he
   );
 }
 
+// Group only the short, already scoped candidate list, never the whole
+// vault. A matching file OR a shared URL can connect two groups. Distinct
+// groups do not establish that the authors are independent.
+export function sourceGroups(db: DatabaseSync, ids: string[]) {
+  const group = new Map(ids.map((id) => [id, id]));
+  if (group.size < 2) return group;
+  const known = new Map<string, string>();
+  for (const r of db
+    .prepare('SELECT id,sha,url FROM items WHERE id IN (SELECT value FROM json_each(?))')
+    .iterate(JSON.stringify([...group.keys()]))) {
+    const id = String(r.id);
+    const keys = [String(r.sha)];
+    if (r.url) keys.push('url:' + String(r.url).split('#')[0]);
+    for (const k of keys) {
+      const other = known.get(k);
+      if (!other) {
+        known.set(k, id);
+        continue;
+      }
+      const a = group.get(id)!,
+        b = group.get(other)!;
+      if (a !== b) for (const [doc, source] of group) if (source === b) group.set(doc, a);
+    }
+  }
+  return group;
+}
+
 type Hit = { id: string; part: number };
 type Read = (doc: Card, part: number, count: number) => Evidence[];
-// Scope first, then keep only the best passages of each selected original.
-// Older read-only vaults may lack an FTS index for these records.
-function scan(db: DatabaseSync, docs: Card[], query: string, single: boolean) {
-  const q = key(query);
-  const code = codeFilter(q);
-  const figures = new Set(metrics(q));
-  const keys = [...new Set(searchable(query))]
-    .filter((k) => !figures.size || !/^[-+.\d]+$/.test(k))
-    .slice(0, 60);
-  const score = (s: string) => {
-    const t = fold(s);
-    const points = figures.size && metrics(t).some((x) => figures.has(x)) ? 80 : 0;
-    return (
-      points +
-      (!figures.size && t.includes(q) ? 100 : 0) +
-      keys.reduce((n, k) => n + Number(t.includes(k)), 0)
-    );
-  };
-  const stmt = db.prepare('SELECT n,text FROM parts WHERE item=? ORDER BY n');
-  const ranked: (Hit & { weight: number })[] = [];
-  for (const d of docs) {
-    const heading = [d.label, d.title, d.author].join(' ');
-    const title = score(heading);
-    const namedRecord = code?.(heading);
-    const top: typeof ranked = [];
-    let matched = false;
-    for (const p of stmt.iterate(d.id)) {
-      const text = String(p.text);
-      const here = code?.(text);
-      if (here) matched = true;
-      // Never use another line item's differing number as support. A named
-      // record or a selected conversation can still supply the surrounding turns.
-      if (code && !here && ((!namedRecord && !single) || recordCodes(text).length)) continue;
-      const weight = (here ? 500 : 0) + score(text) + (p.n === 1 ? Math.min(title, 2) : 0);
-      if (!weight) continue;
-      const limit = single ? cap : 3;
-      if (top.length === limit && top[limit - 1].weight >= weight) continue;
-      top.push({ id: d.id, part: Number(p.n), weight });
-      top.sort((a, b) => b.weight - a.weight);
-      if (top.length > limit) top.pop();
-    }
-    if (!code || namedRecord || matched) ranked.push(...top);
+// The directory already embodies the owner's exact scope, including any
+// requested history. Apply it inside the index query, never after a global cut.
+function locate(db: DatabaseSync, docs: Card[], query: string, single: boolean) {
+  const hits = lexical(
+    db,
+    query,
+    {
+      where: "i.status IN ('pending','source','approved') AND p.item IN (SELECT value FROM json_each(?))",
+      values: [JSON.stringify(docs.map((d) => d.id))],
+      originals: docs.some((d) => d.status === 'pending'),
+    },
+    { perItem: single ? cap : 3, limit: 48 },
+  );
+  const rows = ranked(hits).filter((h) => hasSignal(h.coverage));
+  // Spend the first slots on distinct sources. Repeated imports must
+  // not bury a different account or displace another cited passage.
+  const groups = sourceGroups(
+    db,
+    rows.map((h) => h.item),
+  );
+  const seen = new Set<string>(),
+    copies = new Set<string>();
+  const leads: Hit[] = [],
+    more: Hit[] = [],
+    repeated: Hit[] = [];
+  for (const { item: id, n: part } of rows) {
+    const source = groups.get(id)!;
+    const key = source + '#' + part;
+    (copies.has(key) ? repeated : seen.has(source) ? more : leads).push({ id, part });
+    seen.add(source);
+    copies.add(key);
   }
-  return ranked.sort((a, b) => b.weight - a.weight);
+  return [...leads, ...more, ...repeated];
 }
 
 export function passages(
@@ -174,7 +186,6 @@ export function passages(
   docs: Card[],
   query: string,
   read: Read,
-  approved: (() => Hit[]) | undefined,
   single: boolean,
   readingOrder: Hit[] = [],
   related: (Hit & { via: 'summary' | 'wiki' })[] = [],
@@ -182,8 +193,12 @@ export function passages(
   if (!docs.length) return [];
   const q = key(query);
   const code = codeFilter(q);
-  const targets = code ? [] : docs.filter((d) => named(d, q));
+  const exact = anchors(query);
+  const targets = docs.filter((d) => (code ? code([d.title, d.label].join(' ')) : !exact && named(d, q)));
+  const titleHit = (d: Card) => key(d.title) === q || key(d.label) === q;
+  if (targets.length > 1) targets.sort((a, b) => Number(titleHit(b)) - Number(titleHit(a)));
   const focused =
+    !exact &&
     targets.length > 0 &&
     targets.length <= cap &&
     !/其他|别的|相似|类似|另一|另一个|独立来源|反例|\b(?:other|similar|independent|another) sources?\b|counterexamples?/i.test(
@@ -193,15 +208,17 @@ export function passages(
   const byId = new Map(pool.map((d) => [d.id, d]));
   // A scoped learning path can navigate by chapter without sending the
   // draft's wording to a model or taking a lead paragraph from every source.
-  const guided = !code && readingOrder.length && (!targets.length || single) && overviewRequested(query);
-  const hits = guided
-    ? readingOrder
-    : approved && !code
-      ? approved().filter((h) => byId.has(h.id))
-      : scan(db, pool, query, single);
-  // When a title is the only match, the first passage anchors the source.
-  // Give each named work one position before spending budget on neighbours.
-  const leads = targets.slice(0, cap).map((d) => hits.find((h) => h.id === d.id) ?? { id: d.id, part: 1 });
+  const guided = !exact && readingOrder.length && (!targets.length || single) && overviewRequested(query);
+  const hits = guided ? readingOrder : locate(db, pool, query, single);
+  // A title-only match should open on readable text, not a heading or the
+  // system prompt at the start of an exported conversation.
+  let first: ReturnType<typeof readingStart> | undefined;
+  const leads = targets.slice(0, cap).flatMap((d) => {
+    const hit = hits.find((h) => h.id === d.id);
+    if (hit) return [hit];
+    const part = (first ??= readingStart(db))(d.id);
+    return part ? [{ id: d.id, part }] : [];
+  });
   const rows: Evidence[] = [];
   const limit = guided ? 24 : cap;
   let left = guided ? 7800 : budget;
@@ -209,7 +226,7 @@ export function passages(
     const d = byId.get(id);
     if (!d || rows.length >= limit || rows.some((e) => e.id === id && e.part === part)) return;
     const [e] = read(d, part, 1);
-    if (!e || e.text.length > left) return;
+    if (!e || e.text.length > left || (guided && (e.role === 'tool' || e.role === 'system'))) return;
     rows.push(e);
     left -= e.text.length;
   }
@@ -228,9 +245,19 @@ export function passages(
       if (part > 1) add({ id: d.id, part: part - 1 });
     }
   }
-  for (const hit of leads) add(hit);
+  for (const hit of leads) {
+    if (code && !hits.some((h) => h.id === hit.id)) {
+      const d = byId.get(hit.id)!;
+      const first = read(d, hit.part, 1)[0];
+      if (!first || recordCodes(first.text).length) continue;
+    }
+    const before = rows.length;
+    add(hit);
+    if (rows.length > before && !hits.some((h) => h.id === hit.id)) rows[before].match = 'title';
+  }
   for (const d of targets.slice(0, cap)) {
-    if (d.clipping && d.parts <= 3) for (let part = 1; part <= d.parts; part++) add({ id: d.id, part });
+    if (!exact && d.clipping && d.parts <= 3)
+      for (let part = 1; part <= d.parts; part++) add({ id: d.id, part });
   }
   // Exact text, numbers and explicit reading order take priority. A
   // semantic hint is an address only. Never put its wording in the packet.
@@ -255,9 +282,49 @@ export function passages(
   return rows;
 }
 
+// Keep decimal points intact. For a table or comparison, check each
+// unambiguously paired ID and value as well as the complete statement.
+const clauses = (text: string) =>
+  text.split(
+    /[\n;；。!?！？]|(?<=\.)\s+|(?<=[%％×x倍])\s*(?:[,，]|and\b|but\b|while\b|vs\b|和|与|而|对比)/iu,
+  );
+
+export function missingAnchors(text: string, rows: Evidence[]) {
+  const missing = new Set(anchorGaps(text, rows));
+  if (recordCodes(text).length > 1 && metrics(text).length) {
+    for (const clause of clauses(text)) {
+      if (recordCodes(clause).length !== 1 || !metrics(clause).length) continue;
+      for (const gap of anchorGaps(clause, rows)) missing.add(gap);
+    }
+  }
+  return [...missing];
+}
+
+function anchorGaps(text: string, rows: Evidence[]) {
+  const ids = recordCodes(text);
+  const values = [...new Set(metrics(text))];
+  if (!ids.length && !values.length) return [];
+  const found = new Set<string>();
+  for (const e of rows) {
+    const codes = recordCodes(e.text);
+    const labels = recordCodes([e.title, e.originalTitle].join(' '));
+    for (const code of codes.length ? codes : labels) found.add(code);
+    if (!values.length) continue;
+    if (ids.length === 1 && !(codes.length ? codes : labels).includes(ids[0])) continue;
+    // A table may contain several records in one passage.
+    const spans =
+      ids.length === 1 && codes.length > 1
+        ? clauses(e.text).filter((s) => recordCodes(s).includes(ids[0]))
+        : [e.text];
+    for (const span of spans) for (const v of metrics(span)) found.add(v);
+  }
+  return [...ids, ...values].filter((k) => !found.has(k));
+}
+
 // Check only observable conflicts. A valid number alone cannot establish that
 // the cited author, named work or exact metric is the one in the sentence.
-// An absent anchor is not proof of error. Semantic review remains human.
+// Exact measurements and identifiers in a cited claim must actually occur
+// there. This does not settle causality, arithmetic or semantic entailment.
 export function attributionConflict(text: string, refs: number[], evidence: Evidence[]) {
   if (
     !evidence.length ||
@@ -279,12 +346,5 @@ export function attributionConflict(text: string, refs: number[], evidence: Evid
       if (mentions(sentence, name) && !cited.some((c) => contains(c, name))) return true;
     }
   }
-  for (const metric of metrics(sentence)) {
-    if (
-      evidence.some((e) => metrics(e.text).includes(metric)) &&
-      !cited.some((e) => metrics(e.text).includes(metric))
-    )
-      return true;
-  }
-  return false;
+  return missingAnchors(text, cited).length > 0;
 }

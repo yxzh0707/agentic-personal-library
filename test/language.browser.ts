@@ -7,8 +7,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium, type Page } from 'playwright-core';
 import { createDesk } from '../src/desk.ts';
+import { proposeExperience, decideExperience } from '../src/experience.ts';
 import { attachReading } from '../src/reading-copy.ts';
-import { openVault, preview, propose, stage } from '../src/storage.ts';
+import { archiveReading, openVault, preview, propose, stage } from '../src/storage.ts';
 
 async function settings(page: Page, language: string, reply: string, refresh: boolean) {
   await page.locator('[data-language]:visible').last().click();
@@ -120,6 +121,63 @@ test('switch languages in place, follow an exact citation and review a disposabl
           await dialog.locator('[data-confirm]').click();
           assert.ok((await saved).ok());
           assert.equal(preview(db, doc.id).status, 'approved');
+          const lesson = proposeExperience(db, {
+            title: 'Release manifest cross-check',
+            topics: ['Operations/Handoffs'],
+            when: 'Before handoff',
+            action: 'Read the manifest twice.',
+            result: 'No packages were missed.',
+            exception: 'Single trial',
+            refs: [{ id: doc.id, revision: preview(db, doc.id).revision, part: 1, quote }],
+          });
+          decideExperience(db, lesson.id, 'approved');
+          await page.goto(base + '/?assistant=ask#library');
+          const requests: string[] = [];
+          page.on('request', (r) => {
+            if (r.method() === 'POST' && r.url().endsWith('/workbench/agent'))
+              requests.push(r.postDataJSON().op);
+          });
+          await shell.fill('manifest');
+          await page.locator('[data-inspect-evidence]').click();
+          const packet = page.locator('.brief-view');
+          await packet.waitFor();
+          assert.equal(await shell.inputValue(), 'manifest');
+          for (const layer of [2, 0, 1]) {
+            await packet.locator('[data-evidence-layer="' + layer + '"]').click();
+            const result = packet.locator('[data-evidence-list="' + layer + '"] blockquote').first();
+            assert.ok(await result.isVisible());
+            assert.match(await result.innerText(), /manifest/i);
+          }
+          assert.deepEqual(requests, ['brief']);
+          await packet.locator('[data-evidence-list="1"] [data-read-pin]').first().click();
+          assert.equal(await page.locator('#read-panel .block.emphasis').first().innerText(), quote);
+          await page.goBack();
+          await page.locator('#read-panel').waitFor({ state: 'hidden' });
+          const personal = archiveReading(db, {
+            name: 'private.txt',
+            bytes: Buffer.from('PrivateCanary manifest, owner only.'),
+          });
+          await page.locator('#sync').click();
+          await packet.waitFor({ state: 'detached' });
+          assert.equal(await shell.inputValue(), 'manifest');
+          assert.match(await page.locator('.agent-body').innerText(), /library.*(changed|updated)/i);
+          await page.locator('.entry[data-id="' + personal.id + '"]').click();
+          await page.locator('[data-private-hint]').waitFor();
+          await page.locator('[data-agent-tab="research"]').click();
+          await page.locator('[name=goal]').fill('How to verify the manifest?');
+          await page.locator('[data-brief]').click();
+          const copy = page.locator('[data-copy-brief]');
+          await copy.waitFor();
+          assert.ok(await copy.isDisabled());
+          const panel = await page.locator('[data-brief-result]').innerText();
+          assert.match(panel, /manifest/i);
+          assert.doesNotMatch(panel, /PrivateCanary/);
+          await page.locator('.entry[data-id="' + doc.id + '"]').click();
+          await page.waitForFunction(
+            () => !document.querySelector<HTMLButtonElement>('[data-copy-brief]')?.disabled,
+          );
+          assert.ok(await copy.isEnabled());
+          assert.deepEqual(requests, ['brief', 'brief']);
           await page.goto(base + '/#feed');
           const byline = page.locator('[data-feed-id="' + clip.id + '"] .post-byline');
           await byline.waitFor();
@@ -163,6 +221,104 @@ test('switch languages in place, follow an exact citation and review a disposabl
       }
     }
   } finally {
+    await browser.close();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a large shelf keeps its ordering, keyboard boundaries, search and mobile place', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'library-window-'));
+  const db = openVault(dir, true);
+  const browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' });
+  const server = createDesk(dir, true);
+  try {
+    let first = '';
+    for (let i = 0; i < 257; i++) {
+      const saved = await stage(db, {
+        name: 'batch-' + i + '.md',
+        title:
+          i === 117
+            ? 'Other QB-81790'
+            : 'Record ' + i + (i % 2 ? '' : ' · 某个需要换行的非常长的标题'.repeat(3)),
+        bytes: Buffer.from(
+          'Workshop ' + i + '\n\n' + (i === 122 ? 'Target QB-8179.' : 'Check manifest. See Record 1.'),
+        ),
+      });
+      if (i === 1) first = saved.id;
+    }
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const base = 'http://127.0.0.1:' + address.port;
+    const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1360, height: 860 } });
+    page.setDefaultTimeout(6500);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.route('**/*', (r) =>
+      new URL(r.request().url()).origin === base &&
+      (r.request().method() === 'GET' ||
+        (r.request().url().endsWith('/workbench/reading') &&
+          ['list', 'previews'].includes(r.request().postDataJSON().op)))
+        ? r.continue()
+        : r.abort(),
+    );
+    await page.goto(base + '/#library');
+    const list = page.locator('#entries');
+    const row = (i: number) => list.locator('.entry[data-index="' + i + '"]');
+    const selected = (i: number) => row(i).and(page.locator('.chosen')).waitFor();
+    await selected(0);
+    assert.ok((await list.locator('.entry').count()) < 100);
+    await row(0).press('End');
+    await selected(256);
+    await row(256).press('ArrowUp');
+    await selected(255);
+    await row(255).press('Home');
+    await selected(0);
+    await row(23).press('ArrowDown');
+    await selected(24);
+    await row(24).press('ArrowUp');
+    await selected(23);
+    await list.evaluate((el) => (el.scrollTop = el.scrollHeight / 2));
+    await row(128).waitFor();
+    await page.setViewportSize({ width: 390, height: 812 });
+    await row(128).click();
+    await page.locator('#main.detail-open .panel-body').waitFor();
+    const id = await row(128).getAttribute('data-id');
+    await page.locator('#preview [data-do="back"]').click();
+    await selected(128);
+    assert.equal(await page.locator('.entry.chosen').getAttribute('data-id'), id);
+    assert.ok(
+      await row(128).evaluate(
+        (el) =>
+          el.getBoundingClientRect().top < window.innerHeight && el.getBoundingClientRect().bottom > 0,
+      ),
+    );
+    await page.locator('#look').fill('QB-8179');
+    await list.locator('.entry.chosen').filter({ hasText: 'QB-8179' }).waitFor();
+    assert.equal(await list.locator('.entry').count(), 1);
+    await page.setViewportSize({ width: 1360, height: 860 });
+    await page.locator('#look').fill('Record 1');
+    await list.locator('.entry.chosen[data-id="' + first + '"]').waitFor();
+    await page.goto(base + '/#feed');
+    await page.locator('#look').fill('');
+    const lead = page.locator('.feed-post').first();
+    await lead.waitFor();
+    const latest = await lead.getAttribute('data-feed-id');
+    assert.notEqual(latest, first);
+    await page.locator('#look').fill('Record 1');
+    await page.locator('.feed-query').waitFor();
+    await lead.waitFor();
+    assert.equal(await lead.getAttribute('data-feed-id'), first);
+    await page.locator('.feed-query [data-do=clear]').click();
+    await page.locator('.feed-query').waitFor({ state: 'detached' });
+    await lead.waitFor();
+    assert.equal(await lead.getAttribute('data-feed-id'), latest);
+    assert.deepEqual(errors, []);
+  } finally {
+    server.close();
+    server.closeAllConnections();
     await browser.close();
     db.close();
     rmSync(dir, { recursive: true, force: true });

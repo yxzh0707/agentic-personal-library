@@ -1,9 +1,8 @@
 import { tr } from './locale.ts';
 // The interchange format contains no domain-specific operations. Relative paths
 // and digests locate artifacts at their source. They never grant file access.
-import { fields } from './intake.ts';
 import { topicLabels } from './knowledge.ts';
-import { ensure, validText } from './parse.ts';
+import { ensure, fields, validText } from './parse.ts';
 import { projectId, projectLink } from './projects.ts';
 
 export const experimentLimit = 8 * 1024 * 1024;

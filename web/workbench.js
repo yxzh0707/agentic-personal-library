@@ -1,6 +1,6 @@
 import { tr, locale } from './i18n.js';
 import { installLinks } from './links.js';
-import { card, preview } from './shelf.js';
+import { mountEntries, preview } from './shelf.js';
 import { installBookmarks, setBookmarks, collection } from './collection.js';
 import {
   $,
@@ -20,7 +20,7 @@ import {
   closeButton,
 } from './ui.js';
 import { readingFeed } from './feed.js';
-import { author, timeLink, clipNote, assetURL } from './reader.js';
+import { readingQuery, author, timeLink, clipNote, assetURL } from './reader.js';
 import { visits, wikiAddress, parseWiki } from './navigation.js';
 import { atlas, atlasState, startAtlas, snapshotAtlas } from './atlas.js';
 import { atlasDirectory, projectURL } from './graph.js';
@@ -82,14 +82,6 @@ const pathNames = {
   requests: tr('采集任务'),
 };
 const needsReview = (d) => (d?.reviewState ?? d?.status) === 'pending';
-const match = (s, q) => {
-  const text = String(s ?? '').toLocaleLowerCase();
-  if (!text.includes(q)) return false;
-  // A record number in a title, note or topic follows the same boundary as
-  // a body hit. All other input keeps the usual substring search.
-  if (!/^[a-z]{1,24}[-_]\d+[a-z0-9]*(?:\.\d+)*(?:[-_][a-z0-9]+)*$/.test(q)) return true;
-  return new RegExp('(?<![a-z0-9_-])' + q.replaceAll('.', '\\.') + '(?![a-z0-9_-]|\\.\\d)').test(text);
-};
 let docs = [],
   sources = [],
   sourceTopics = [],
@@ -250,18 +242,9 @@ function projectHeader() {
   return `<div class="project-header"><small>${tr('库内快照 · 按保存版本查看')}</small>
     ${i >= 0 ? `<button class="quiet" data-do="project" data-value="${i}" title="${tr('离开资料库，前往本机项目工作台')}">${tr('前往项目')} ${icon('link', 13)}</button>` : ''}</div>`;
 }
-// Rank exact and partial titles ahead of recent mentions. Discovery order
-// affects browsing only, never the evidence or review status of a document.
-function priority(d, query) {
-  const titles = [d.label, d.title].map((t) => (t || '').toLocaleLowerCase());
-  if (titles.includes(query)) return 0;
-  if (titles.some((t) => t.includes(query))) return 1;
-  if (match(d.author, query) || d.topics.some((t) => match(t, query))) return 2;
-  const h = found.get(d.id);
-  return !h ? 5 : h.via ? 4 + (h.rank || 0) / 100 : 3;
-}
 function visible() {
-  const needle = look.value.trim().toLocaleLowerCase();
+  const needle = look.value.trim();
+  const { match, compare } = readingQuery(needle, found);
   const order = needle ? searchOrder : sort;
   const list =
     page === 'experience'
@@ -274,6 +257,7 @@ function visible() {
   return list
     .filter((d) => {
       if (projectId && (d.status === 'personal' || d.linked?.project !== projectId)) return false;
+      if (needle && d.superseded && !found.has(d.id)) return false;
       if (topic && (d.superseded || !d.topics.some((t) => t === topic || t.startsWith(topic + '/'))))
         return false;
       if (
@@ -302,13 +286,13 @@ function visible() {
           ...d.topics,
           ...(d.tags ?? []),
           ...(d.refs ?? []).map((x) => x.quote),
-        ].some((s) => match(s, needle))
+        ].some(match)
       );
     })
     .sort((a, b) => {
       if (order === 'title') return a.label.localeCompare(b.label, locale);
       if (order === 'recent') return (b.published ?? b.created).localeCompare(a.published ?? a.created);
-      const byMatch = order === 'match' ? priority(a, needle) - priority(b, needle) : 0;
+      const byMatch = order === 'match' ? compare(a, b) : 0;
       return byMatch || b.created.localeCompare(a.created);
     });
 }
@@ -319,7 +303,10 @@ function reviewLinks() {
     ${pendingObservations ? `<button type="button" data-agent="daily">${icon('clock', 15)}${tr('观察')} ${pendingObservations} ${icon('next', 13)}</button>` : ''}
   </nav>`;
 }
+let entriesView;
 function pageList() {
+  entriesView?.destroy();
+  entriesView = null;
   generation++;
   current = null;
   main.className = 'shelf';
@@ -373,10 +360,11 @@ function pageList() {
   ${projectHeader()}
   ${otherReviews}
   <div class="list-options"><div class="seg">${tabs.map(([v, name]) => `<button data-do="filter" data-value="${v}" aria-pressed="${filter === v}">${name}</button>`).join('')}</div>${page === 'pending' ? `<button class="quiet" data-do="history">${tr('审核记录')}</button>` : isLessons ? `<small>${tr('已绑定原文依据')}</small>` : ''}</div>
-  <div class="entries" id="entries">${items.map((d) => card(d, selected, found, look.value.trim())).join('') || emptyReviews || empty(isLessons ? 'idea' : 'book', look.value ? tr('没有匹配的资料') : isLessons ? tr('暂时没有经验') : tr('这里还没有资料'), look.value ? tr('可更换关键词，或清除当前筛选。') : isLessons ? tr('从原文中选择一段依据，再提交一条有适用条件的经验。') : tr('添加文字资料后，可在这里逐篇核对内容。'), look.value || filter !== 'all' ? `<button data-do="clear" class="secondary">${tr('清除筛选')}</button>` : isLessons ? `<a href="#library" class="secondary">${tr('查看原始资料')}</a>` : `<button data-do="add" class="secondary">${tr('添加资料')}</button>`)}</div>
+  <div class="entries" id="entries">${items.length ? '' : emptyReviews || empty(isLessons ? 'idea' : 'book', look.value ? tr('没有匹配的资料') : isLessons ? tr('暂时没有经验') : tr('这里还没有资料'), look.value ? tr('可更换关键词，或清除当前筛选。') : isLessons ? tr('从原文中选择一段依据，再提交一条有适用条件的经验。') : tr('添加文字资料后，可在这里逐篇核对内容。'), look.value || filter !== 'all' ? `<button data-do="clear" class="secondary">${tr('清除筛选')}</button>` : isLessons ? `<a href="#library" class="secondary">${tr('查看原始资料')}</a>` : `<button data-do="add" class="secondary">${tr('添加资料')}</button>`)}</div>
   </section>
   <aside id="preview" class="preview" aria-label="${tr('资料检视')}"></aside>`;
   if (items.length) {
+    entriesView = mountEntries($('#entries'), items, () => selected, found, look.value.trim());
     $('.entry.chosen')?.scrollIntoView({ block: 'nearest' });
     return showItem(selected);
   } else {
@@ -515,6 +503,8 @@ function drawPanel(part = 0) {
 function draw() {
   const scroll = feedPlace ?? stream?.where();
   feedPlace = null;
+  entriesView?.destroy();
+  entriesView = null;
   stream?.destroy();
   stream = null;
   main.dataset.ready = '1';
@@ -535,7 +525,6 @@ function draw() {
         guides,
         found,
         query: look.value,
-        match,
         changed: helper.changed,
         read: inlineRead,
         ask: helper.askSource,
@@ -964,7 +953,7 @@ async function refresh(focusId = '', initial = false, afterReview = false) {
       const list = $('#entries');
       const listTop = list?.scrollTop || 0;
       const previousRow = $('.entry.chosen', main);
-      const index = previousRow ? [...list.children].indexOf(previousRow) : -1;
+      const index = previousRow ? Number(previousRow.dataset.index) : -1;
       const before = selected;
       const offset = $('.panel-body')?.scrollTop || 0;
       if (index >= 0) {
@@ -1017,13 +1006,18 @@ async function searchHere(byMeaning = false) {
   const q = look.value.trim();
   look.setAttribute('aria-busy', 'true');
   try {
+    const project = projectId || (page === 'wiki' && topic.startsWith('/') ? topic.slice(1) : '');
+    const params = new URLSearchParams({ q });
+    if (project) params.set('project', project);
+    else if (topic) params.set('topic', topic);
+    if (page === 'pending' || filter === 'pending') params.set('filter', 'pending');
+    else if (filter === 'approved') params.set('filter', filter);
     const hits =
       q && page !== 'favorites' && page !== 'trash'
-        ? await api('find?q=' + encodeURIComponent(q), undefined, page !== 'feed')
+        ? await api('find?' + params, undefined, page !== 'feed')
         : [];
     if (key !== querySeq) return;
     if (byMeaning === true && q && !$('#by-meaning').hidden) {
-      const project = projectId || (page === 'wiki' && topic.startsWith('/') ? topic.slice(1) : '');
       const scope = project ? { project } : topic ? { topic } : filter === 'approved' ? {} : { raw: true };
       const button = $('#by-meaning');
       button.disabled = true;
@@ -1041,7 +1035,7 @@ async function searchHere(byMeaning = false) {
       }
     }
     found = new Map();
-    for (const h of hits) if (!found.has(h.id)) found.set(h.id, h);
+    for (const h of hits) if (!found.has(h.id)) found.set(h.id, { rank: found.size, ...h });
     // A follow-up read must see the mounted view after the catalogue is refreshed.
     await draw();
   } catch (e) {
@@ -1141,18 +1135,16 @@ window.addEventListener('keydown', async (e) => {
     return;
   }
   const row = e.target.closest('.entry');
-  if (!row || e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
+  if (!entriesView || !row || e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
   if (e.key === 'Enter' && row.classList.contains('chosen') && !mobile.matches && $('.full-read')) {
     e.preventDefault();
     return $('.full-read').click();
   }
-  const next = {
-    ArrowDown: row.nextElementSibling,
-    ArrowUp: row.previousElementSibling,
-    Home: row.parentElement.firstElementChild,
-    End: row.parentElement.lastElementChild,
-  }[e.key];
-  if (!next?.classList?.contains('entry')) return;
+  const i = Number(row.dataset.index);
+  const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: entriesView.length - 1 }[e.key];
+  if (!Number.isInteger(to)) return;
+  const next = entriesView.at(to);
+  if (!next) return;
   e.preventDefault();
   next.focus({ preventScroll: true });
   next.scrollIntoView({ block: 'nearest' });
@@ -1233,6 +1225,7 @@ document.addEventListener('click', async (e) => {
   if (action === 'filter') {
     filter = value;
     meaningButton();
+    if (look.value.trim()) return searchHere();
     detail = page === 'pending' ? 'summary' : 'text';
     return pageList();
   }

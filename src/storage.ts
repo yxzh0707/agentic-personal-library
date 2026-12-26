@@ -19,13 +19,24 @@ import {
   checkDraft,
   digest,
   firstDraft,
+  filingGuide,
   searchable,
   topicLabels,
   type Draft,
   type Entry,
 } from './knowledge.ts';
 import { groupPlans } from './semantic.ts';
-import { legacyNote, legacyProject, projectLink, projectRows, projectState } from './projects.ts';
+import {
+  verifyReviewedSources,
+  approvalEvents,
+  currentAt,
+  sourceVersions,
+  legacyNote,
+  legacyProject,
+  projectLink,
+  projectRows,
+  projectState,
+} from './projects.ts';
 import { parseVideo } from './video.ts';
 import { parseClipping } from './clipping.ts';
 
@@ -344,25 +355,28 @@ export function previews(db: DatabaseSync, ids: string[]) {
     };
   };
 }
-export function entries(db: DatabaseSync, project?: string | null): Entry[] {
-  const docs = db
+export function entries(db: DatabaseSync, project?: string | null, versions = sourceVersions(db)): Entry[] {
+  const approved = versions.size ? approvalEvents(db) : undefined;
+  // Load only the directory attributes used by grouping. Reading all review
+  // bodies and doing a query per file is unnecessary here.
+  const rows = db
     .prepare(
-      `SELECT id,title,sha FROM items LEFT JOIN (${projectRows}) p ON p.item=id
-      WHERE status='approved' AND (? OR p.project IS ?) ORDER BY created,id`,
+      `SELECT i.id,i.title,i.sha,json_extract(d.data,'$.tags') tags,
+        (SELECT json_group_array(path ORDER BY path) FROM topics WHERE item=i.id) paths
+      FROM items i LEFT JOIN (${projectRows}) p ON p.item=i.id
+      JOIN drafts d ON d.item=i.id AND d.revision=(SELECT max(revision) FROM drafts WHERE item=i.id)
+      WHERE i.status='approved' AND (? OR p.project IS ?) ORDER BY i.created,i.id`,
     )
     .all(Number(project === undefined), project ?? null);
-  const latest = latestDrafts(
-    db,
-    docs.map((d) => String(d.id)),
-  );
-  const paths = db.prepare('SELECT path FROM topics WHERE item=? ORDER BY path');
-  return docs.map(({ id, title, sha }) => ({
-    sha: String(sha),
-    id: String(id),
-    title: String(title),
-    topics: paths.all(id).map((r) => String(r.path)),
-    tags: latest(String(id)).content.tags,
-  }));
+  return rows
+    .filter((r) => currentAt(versions, String(r.id), approved?.get(String(r.id)) ?? 0))
+    .map((r) => ({
+      sha: String(r.sha),
+      id: String(r.id),
+      title: String(r.title),
+      topics: JSON.parse(String(r.paths)),
+      tags: JSON.parse(String(r.tags)),
+    }));
 }
 function save(
   db: DatabaseSync,
@@ -502,39 +516,60 @@ export async function prepareInput(input: Input) {
 
 // The human preview and every intake adapter share exactly the same filing
 // policy. Explicitly supplied paths may be reused before any item is approved.
-export function intakeDraft(db: DatabaseSync, prepared: Awaited<ReturnType<typeof prepareInput>>) {
-  const { input, title, parsed, linked, note } = prepared;
-  if (input.topics?.length) return firstDraft(title, parsed.parts, [], input.topics);
-  const project = linked?.project ?? (note.startsWith(legacyNote) ? legacyProject : null);
-  const filing = db
+type Prepared = Awaited<ReturnType<typeof prepareInput>>;
+
+function filing(db: DatabaseSync, project: string | null) {
+  const versions = sourceVersions(db);
+  const paths = db
     .prepare(
-      `SELECT DISTINCT t.value AS path
+      `SELECT i.id,t.value AS path
     FROM events e JOIN items i ON i.id=e.item
     JOIN json_each(e.data,'$.requestedTopics') t
-    JOIN drafts d ON d.item=i.id AND d.revision=(SELECT max(revision) FROM drafts WHERE item=i.id)
+    JOIN drafts d ON d.item=i.id AND d.revision=CASE i.status WHEN 'source' THEN 1
+        ELSE (SELECT max(revision) FROM drafts WHERE item=i.id) END
     LEFT JOIN (${projectRows}) p ON p.item=i.id
-    WHERE i.status='pending' AND e.action='draft' AND p.project IS ?
+    WHERE i.status IN ('pending','source') AND e.action='draft' AND p.project IS ?
       AND EXISTS (SELECT 1 FROM json_each(d.data,'$.topics') WHERE value=t.value)
     ORDER BY path`,
     )
     .all(project)
+    .filter((r) => !versions.get(String(r.id))?.superseded)
     .map((r) => String(r.path));
-  return firstDraft(title, parsed.parts, entries(db, project), [], filing);
+  return filingGuide(entries(db, project, versions), paths);
 }
 
-export function saveInput(
-  db: DatabaseSync,
-  prepared: Awaited<ReturnType<typeof prepareInput>>,
-  after?: (id: string) => void,
-) {
+export function intakeDraft(db: DatabaseSync, prepared: Prepared) {
+  const { input, title, parsed, linked, note } = prepared;
+  const project = linked?.project ?? (note.startsWith(legacyNote) ? legacyProject : null);
+  return firstDraft(
+    title,
+    parsed.parts,
+    input.topics,
+    input.topics?.length ? undefined : filing(db, project),
+  );
+}
+
+// A batch learns only from the pre-existing project. Its inferred labels
+// never depend on which other member happened to be inserted first.
+export function insertBatch(db: DatabaseSync, project: string, batch: Iterable<Prepared>) {
+  let guide: ReturnType<typeof filing> | undefined;
+  for (const item of batch) {
+    ensure(item.linked?.project === project, '项目范围或记录不完整');
+    if (!item.input.topics?.length) guide ??= filing(db, project);
+    insertPrepared(db, item, firstDraft(item.title, item.parsed.parts, item.input.topics, guide));
+  }
+}
+
+export function saveInput(db: DatabaseSync, prepared: Prepared, after?: (id: string) => void) {
   return tx(db, () => {
     const result = insertPrepared(db, prepared);
+    const saved = { ...result, ...preview(db, result.id) };
     after?.(result.id);
-    return result;
+    return saved;
   });
 }
 // Used by normal intake and by atomic multi-file sync. Never called outside a write transaction.
-export function insertPrepared(db: DatabaseSync, prepared: Awaited<ReturnType<typeof prepareInput>>) {
+export function insertPrepared(db: DatabaseSync, prepared: Prepared, draftCopy?: Draft) {
   ensure(db.isTransaction, '请在原件事务内写入');
   const { id, name, note, url, sha, title, parsed, x, input } = prepared;
   guardReading(db, input.bytes);
@@ -554,9 +589,9 @@ export function insertPrepared(db: DatabaseSync, prepared: Awaited<ReturnType<ty
       const d = draft(db, id);
       save(db, id, d.revision + 1, d.content);
     }
-    return { duplicate: true, ...preview(db, id) };
+    return { duplicate: true, id, status: getItem(db, id).status };
   }
-  const initial = intakeDraft(db, prepared);
+  const initial = draftCopy ?? intakeDraft(db, prepared);
   db.prepare('INSERT OR IGNORE INTO blobs VALUES(?,?)').run(sha, input.bytes);
   db.prepare("INSERT INTO items VALUES(?,?,?,?,?,?,?,?,?,'pending')").run(
     id,
@@ -580,7 +615,7 @@ export function insertPrepared(db: DatabaseSync, prepared: Awaited<ReturnType<ty
   if (prepared.video) writeEvent(db, id, 'video', prepared.video.info);
   if (prepared.clip) writeEvent(db, id, 'clipping', prepared.clip.info);
   if (input.capture) attach(db, id, input.capture.files);
-  return { duplicate: false, ...preview(db, id) };
+  return { duplicate: false, id, status: 'pending' };
 }
 
 // The original is preserved verbatim. Do not prepare drafts, extract topics,
@@ -723,8 +758,10 @@ export function decide(
   token: string,
   status: 'approved' | 'source' | 'rejected',
   feedback?: string,
+  reviewedAt?: number,
 ) {
   return tx(db, () => {
+    verifyReviewedSources(db, [id], reviewedAt);
     const { item, content, revision, parked } = pending(db, id, token);
     ensure(!parked || status !== 'approved', '请先恢复这版整理再审核。');
     ensure(['approved', 'source', 'rejected'].includes(status), '无效审批动作');

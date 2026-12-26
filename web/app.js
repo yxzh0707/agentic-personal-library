@@ -25,6 +25,8 @@ import {
   author,
   day,
   roleLabel,
+  reviewCaution,
+  readingQuery,
   bar,
   original,
   screenshots,
@@ -176,7 +178,7 @@ function renderShelf() {
 function related(d) {
   const result = [];
   for (const other of docs) {
-    if (other.id === d.id || other.status === 'personal') continue;
+    if (other.id === d.id || other.status === 'personal' || other.superseded) continue;
     const common = d.topics.filter((t) => other.topics.includes(t)).map((t) => t.split('/').at(-1));
     const tags = d.tags.filter((t) => other.tags.includes(t) && !common.includes(t));
     const roots = [...new Set(d.topics.map((t) => t.split('/')[0]).filter((t) => topicMatches(other, t)))];
@@ -270,7 +272,7 @@ function renderNotes(d) {
     .join('');
   notes.innerHTML = `
   ${ownerReview ? `<div class="notes-approval">${ownerReview.reviewButtons(d)}</div>` : ''}
-  ${topicLead(d)}
+  ${reviewCaution(d) ? `<section class="plain"><h3>${esc(reviewCaution(d))}</h3><p>${tr('本版仅供核对，不能作为当前有效判断。')}</p></section>` : topicLead(d)}
   ${
     d.brief
       ? `<section class="brief-box">
@@ -520,7 +522,11 @@ async function searchGlobal() {
   }
   searchHits = [];
   searchIndex = 0;
+  const passages = Map.groupBy(rows, (r) => r.id);
+  const first = new Map([...passages.keys()].map((id, rank) => [id, { rank }]));
+  const { match, compare } = readingQuery(term, first);
   for (const d of docs) {
+    if (term && d.superseded && !passages.has(d.id)) continue;
     const direct = [
       d.title,
       d.label,
@@ -533,8 +539,8 @@ async function searchGlobal() {
       d.note,
       ...d.topics,
       ...d.tags,
-    ].find((s) => s && folded(s).includes(folded(term)));
-    const matches = rows.filter((r) => r.id === d.id);
+    ].find(match);
+    const matches = passages.get(d.id) || [];
     if (!direct && !matches.length && term) continue;
     if (!term || !matches.length) {
       searchHits.push({
@@ -546,7 +552,8 @@ async function searchGlobal() {
       for (const r of matches.slice(0, 4)) searchHits.push({ d, part: r.n, text: snippet(r.text, term) });
   }
   if (term) {
-    for (const { path, text } of searchWiki(term))
+    searchHits.sort((a, b) => compare(a.d, b.d));
+    for (const { path, text } of searchWiki(match))
       searchHits.push({ path, text: snippet(text.replaceAll('[[', '').replaceAll(']]', ''), term) });
   }
   box.innerHTML = searchHits.length

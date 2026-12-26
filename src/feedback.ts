@@ -2,16 +2,15 @@ import { tr } from './locale.ts';
 // A task report is an event, never a source, an approval, or a training example.
 // Only explicit task records in this local project participate in handoff.
 import type { DatabaseSync } from 'node:sqlite';
-import { fields } from './intake.ts';
 import { codeFilter, digest, fold, searchable } from './knowledge.ts';
-import { ensure, validText } from './parse.ts';
+import { ensure, fields, validText } from './parse.ts';
 import { projectState } from './projects.ts';
 import { memoryVault, stage, tx, writeEvent } from './storage.ts';
 import {
   decideExperience,
   experiences,
   insertExperience,
-  lastExperienceReview,
+  experienceReviews,
   validateReferences,
   type Reference,
 } from './experience.ts';
@@ -54,39 +53,34 @@ function projectContext(db: DatabaseSync, project: string) {
     !!all.get(ref.id)?.current && all.get(ref.id)?.revision === ref.revision;
   const since = (ref: Reference) => heads.get(all.get(ref.id)?.path ?? '')?.seq ?? 0;
   const related = experiences(db).filter((e) => e.refs.every((r) => all.has(r.id)));
-  const reviews = new Map(related.map((e) => [e.id, lastExperienceReview(db, e.id)]));
-  const lessons = related.filter((e) => e.refs.every((r) => current(r) && reviews.get(e.id)! >= since(r)));
-  const context = digest(JSON.stringify([project, [...heads], sources, [...reviews]]));
-  return { sources, heads, all, current, since, related, lessons, context };
+  const events = experienceReviews(db);
+  const reviews = related.map((e) => [e.id, events.get(e.id) ?? 0]);
+  const lessons = new Map(related.filter((e) => e.recheck !== 'version').map((e) => [e.id, e]));
+  const context = digest(JSON.stringify([project, [...heads], sources, reviews]));
+  return {
+    sources,
+    heads,
+    all,
+    current,
+    since,
+    related: new Map(related.map((e) => [e.id, e])),
+    lessons,
+    context,
+  };
 }
 
 function reportStatus(state: ReturnType<typeof projectContext>, r: Report & { seq: number }) {
   if (
     r.refs.some((ref) => state.all.get(ref.id)?.revision !== ref.revision) ||
-    r.considered.some((id) => !state.related.some((e) => e.id === id))
+    r.considered.some((id) => !state.related.has(id))
   )
     return 'unavailable';
   if (
     !r.refs.every((ref) => state.current(ref) && r.seq >= state.since(ref)) ||
-    r.considered.some((id) => !state.lessons.some((e) => e.id === id))
+    r.considered.some((id) => !state.lessons.has(id))
   )
     return 'historical';
   return 'current';
-}
-
-// Keep evidence search separate from reports. Only a caution flag crosses
-// into a project lesson, never an unreviewed assertion.
-export function lessonWarnings(db: DatabaseSync, project: string) {
-  const state = projectContext(db, project);
-  const warnings = new Map<string, string>();
-  for (const r of records(db, project)) {
-    if (reportStatus(state, r) !== 'current') continue;
-    for (const use of r.used)
-      if (use.verdict === 'challenges') warnings.set(use.id, tr('存在待复核的项目反例，先查看交接'));
-  }
-  const current = new Set(state.lessons.map((e) => e.id));
-  for (const e of state.related) if (!current.has(e.id)) warnings.set(e.id, tr('依据已换版，需重新核对'));
-  return { warnings, current };
 }
 
 // Search eligible reports before taking a page. Keep chronology as the
@@ -130,7 +124,7 @@ export function handoff(db: DatabaseSync, project: string, input: unknown) {
     const { seq: _, ...r } = row;
     if (basis === 'unavailable') return { id: r.id, at: r.at, basis };
     const proposal = proposals.get(r.id);
-    return { ...r, basis, proposal, adopted: !!proposal && state.lessons.some((e) => e.id === proposal) };
+    return { ...r, basis, proposal, adopted: !!proposal && state.lessons.has(proposal) };
   });
   const taskCode = codeFilter(filter);
   let reports = visible.filter(
@@ -150,7 +144,18 @@ export function handoff(db: DatabaseSync, project: string, input: unknown) {
   const unavailable = [...state.heads]
     .filter(([, h]) => !h.id || !state.all.has(h.id))
     .map(([path, h]) => ({ path, at: h.at, reason: h.id ? 'blocked' : 'missing' }));
-  const lessons = state.lessons.map((e) => ({
+  const page = <T>(rows: T[]) => rows.slice(part - 1, part + 9);
+  const followUps = new Map<string, { report: string; verdict: Report['used'][number]['verdict'] }[]>();
+  for (const r of visible) {
+    if (!('used' in r) || r.basis !== 'current') continue;
+    for (const { id, verdict } of r.used) {
+      const last = followUps.get(id) ?? [];
+      if (last.length < 5) last.push({ report: r.id, verdict });
+      followUps.set(id, last);
+    }
+  }
+  const lessons = page([...state.lessons.values()]).map((e) => ({
+    ...(e.recheck ? { recheck: e.recheck } : {}),
     id: e.id,
     title: e.title,
     when: e.when,
@@ -158,18 +163,10 @@ export function handoff(db: DatabaseSync, project: string, input: unknown) {
     action: e.action,
     exception: e.exception,
     refs: e.refs.map(({ id, part, revision }) => ({ id, part, revision })),
-    followUps: visible
-      .flatMap((r) =>
-        'used' in r && r.basis === 'current'
-          ? r.used.filter((u) => u.id === e.id).map((u) => ({ report: r.id, verdict: u.verdict }))
-          : [],
-      )
-      .slice(0, 5),
+    followUps: followUps.get(e.id) ?? [],
   }));
-  const page = <T>(rows: T[]) => rows.slice(part - 1, part + 9);
-  const currentIds = new Set(lessons.map((e) => e.id));
-  const recheckItems = state.related
-    .filter((e) => !currentIds.has(e.id))
+  const recheckItems = [...state.related.values()]
+    .filter((e) => !state.lessons.has(e.id))
     .map((e) => ({
       id: e.id,
       title: e.title,
@@ -184,17 +181,25 @@ export function handoff(db: DatabaseSync, project: string, input: unknown) {
     total: {
       files: active.length,
       unavailable: unavailable.length,
-      lessons: lessons.length,
+      lessons: state.lessons.size,
       reports: reports.length,
     },
     files: page(active),
     unavailable: page(unavailable),
-    lessons: page(lessons),
+    lessons,
     reports: page(reports),
     previous: part > 1 ? Math.max(1, part - 10) : undefined,
-    next: [active, unavailable, lessons, reports, recheckItems].some((a) => a.length >= part + 10)
-      ? part + 10
-      : undefined,
+    next:
+      Math.max(
+        active.length,
+        unavailable.length,
+        state.lessons.size,
+        reports.length,
+        recheckItems.length,
+      ) >=
+      part + 10
+        ? part + 10
+        : undefined,
   };
 }
 
@@ -206,7 +211,11 @@ export function feedbackOptions(db: DatabaseSync, project: string) {
     project,
     context: state.context,
     files: state.sources.filter((r) => r.current).map(({ id, revision, path }) => ({ id, revision, path })),
-    lessons: state.lessons.map(({ id, title }) => ({ id, title })),
+    lessons: Array.from(state.lessons.values(), ({ id, title, recheck }) => ({
+      id,
+      title,
+      ...(recheck ? { recheck } : {}),
+    })),
   };
 }
 
@@ -242,7 +251,7 @@ export function feedback(db: DatabaseSync, project: string, input: unknown) {
       Array.isArray(considered) &&
         considered.length <= 12 &&
         new Set(considered).size === considered.length &&
-        considered.every((x) => state.lessons.some((e) => e.id === x)),
+        considered.every((x) => state.lessons.has(x)),
       '只可参考当前项目仍有效的已审经验',
     );
     const use = v.used ?? [];
@@ -254,7 +263,7 @@ export function feedback(db: DatabaseSync, project: string, input: unknown) {
         verdict === 'supports' || verdict === 'challenges' || verdict === 'unclear',
         '请说明结果支持、挑战或尚不能判断',
       );
-      const old = state.lessons.find((e) => e.id === id)!;
+      const old = state.lessons.get(id)!;
       const prior = new Set(old.refs.map((r) => state.all.get(r.id)!.sha));
       ensure(
         verdict === 'unclear' || refs.some((r) => !prior.has(state.all.get(r.id)!.sha)),

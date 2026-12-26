@@ -1668,3 +1668,208 @@ details.task-fields summary {
 #assistant [data-brief-result]:empty {
   display: none;
 }
+
+/* In-place evidence inspection shares the composer and the source reader. */
+.inspect-evidence {
+  color: var(--ink);
+  padding: 7px 9px;
+  background: var(--wash);
+  border-radius: 8px;
+}
+.inspect-evidence:hover {
+  background: var(--chosen);
+}
+.brief-view {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--body);
+  overflow-wrap: anywhere;
+}
+.brief-head {
+  display: flex;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-block: 8px 10px;
+}
+.brief-head strong {
+  font-size: 15px;
+  color: var(--ink);
+}
+.brief-head small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.brief-note {
+  padding-left: 10px;
+  border-inline-start: 2px solid var(--edge);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--muted);
+  margin-block: 6px;
+}
+.brief-note:is([data-note='history'], [data-note='counterexample'], [data-note='missing_pins']) {
+  border-color: var(--ochre);
+  color: var(--ink);
+}
+.brief-layers {
+  display: flex;
+  gap: 4px;
+  margin: 10px 0 4px;
+  border-bottom: 1px solid var(--line);
+}
+.brief-layers button {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 2px;
+  color: var(--muted);
+  font-size: 12px;
+  gap: 5px;
+  border-block-end: 2px solid transparent;
+  margin-bottom: -1px;
+  font-weight: 500;
+}
+.brief-layers button:is(:hover, [aria-pressed='true']):enabled {
+  border-color: currentColor;
+  color: var(--ink);
+}
+.brief-layers button[aria-pressed='true'] {
+  font-weight: 650;
+}
+.brief-layers button:disabled {
+  color: var(--soft);
+  opacity: 1;
+}
+.brief-layers span {
+  font-variant-numeric: tabular-nums;
+}
+.brief-view .agent-evidence details {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  margin: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 12px 0;
+}
+.brief-view .agent-evidence details summary:after {
+  min-width: 20px;
+  text-align: center;
+}
+.brief-view .agent-evidence details summary {
+  align-items: flex-start;
+  font-size: 14px;
+  font-weight: 550;
+}
+.brief-view .agent-evidence summary small {
+  font-size: 12px;
+  font-weight: 400;
+}
+.brief-view .agent-evidence blockquote {
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--body);
+}
+@container assistant (width < 460px) {
+  .agent-transfer[data-handoff] span {
+    display: none;
+  }
+  .agent-transfer[data-handoff] {
+    min-width: 30px;
+    min-height: 32px;
+    justify-content: center;
+  }
+}
+@container assistant (height < 570px) {
+  .brief-head {
+    margin-block: 0 3px;
+  }
+  .brief-head strong {
+    font-size: 13px;
+  }
+  .brief-layers {
+    margin: 3px 0 0;
+  }
+  .brief-layers button {
+    padding-block: 6px;
+  }
+  .brief-view .agent-evidence details {
+    padding-block: 7px;
+  }
+  .agent-content:has(.agent-turn:last-of-type .brief-view) .agent-compose:not(:focus-within) .agent-box {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .agent-content:has(.agent-turn:last-of-type .brief-view) .agent-compose:not(:focus-within) textarea {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+    height: 32px;
+  }
+  .agent-content:has(.agent-turn:last-of-type .brief-view)
+    .agent-compose:not(:focus-within)
+    :is(.agent-attach, .spacer, .agent-transfer[data-handoff]) {
+    display: none;
+  }
+}
+@container assistant (width < 370px) {
+  .agent-box > div {
+    gap: 4px;
+  }
+  .inspect-evidence {
+    padding-inline: 5px;
+  }
+  .inspect-evidence svg {
+    display: none;
+  }
+  .brief-layers {
+    gap: 1px;
+  }
+  .brief-layers button {
+    gap: 3px;
+    font-size: 11px;
+  }
+}
+
+.brief-layers b {
+  font: inherit;
+}
+.brief-layers b + b,
+.brief-view details[open] .brief-snippet {
+  display: none;
+}
+.brief-snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.6;
+  margin-top: 6px;
+  color: var(--body);
+}
+@container assistant (width < 400px) {
+  :lang(en) .brief-layers b:first-child {
+    display: none;
+  }
+  :lang(en) .brief-layers b + b {
+    display: inline;
+  }
+}
+@container assistant (height < 570px) {
+  .agent-content:has(.agent-turn:last-of-type .brief-view) .agent-compose:not(:focus-within) textarea {
+    min-width: 58px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .agent-content:has(.agent-turn:last-of-type .brief-view)
+    .agent-compose:not(:focus-within)
+    .agent-box
+    > div {
+    min-width: 0;
+  }
+}
