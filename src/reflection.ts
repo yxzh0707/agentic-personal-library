@@ -94,6 +94,12 @@ export function filterReflection(db: DatabaseSync, topic: string, pause: boolean
     return reflectionInfo(db);
   });
 }
+// Parsing requires nonempty text. Only conversations can consist entirely
+// of system/tool turns, so counting arrivals need not page in every article.
+// The final sample still checks the role of every passage it sends.
+const hasReading = `(i.kind <> 'conversation' OR EXISTS (
+  SELECT 1 FROM parts WHERE item=i.id AND role NOT IN ('system','tool')
+))`;
 function due(
   db: DatabaseSync,
   from: number,
@@ -120,7 +126,7 @@ function due(
     LEFT JOIN links p ON p.item=i.id
     LEFT JOIN done ON done.sha=i.sha AND done.project IS p.project
     WHERE done.sha IS NULL AND e.seq>? AND i.status IN ('pending','approved')
-      AND EXISTS (SELECT 1 FROM parts WHERE item=i.id AND role NOT IN ('system','tool'))
+      AND ${hasReading}
       AND date(i.created,'localtime')<? ORDER BY e.seq`,
     )
     .all(from, day) as {
@@ -297,7 +303,7 @@ export function reflectionPacket(
       `SELECT i.id,i.sha FROM items i LEFT JOIN (${projectRows}) p ON p.item=i.id
     JOIN drafts d ON d.item=i.id AND d.revision=(SELECT max(revision) FROM drafts WHERE item=i.id)
     WHERE p.project IS ? AND coalesce(json_extract(d.data,'$.topics[0]'),'')=?
-    AND EXISTS (SELECT 1 FROM parts WHERE item=i.id AND role NOT IN ('system','tool'))
+    AND ${hasReading}
     AND (i.status='approved' OR (i.status='pending' AND i.id IN (
       SELECT x.value FROM events e,json_each(e.data,'$.items') x
       WHERE e.action='reflection-batch' AND e.seq>?

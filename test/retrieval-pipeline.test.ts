@@ -15,6 +15,7 @@ import { reviewDesk } from '../src/review-desk.ts';
 import { syncProject } from '../src/sync.ts';
 import {
   reflectionSetting,
+  reflectionInfo,
   includeProject,
   reflectionPacket,
   saveReflection,
@@ -535,9 +536,18 @@ test('the daily sample reserves eligible conversation endpoints and excludes sys
     content: 'Tradeoff ' + i,
   }));
   const hidden = { role: 'tool', content: 'Hidden text' };
+  const automated = await stage(db, {
+    name: 'setup.json',
+    bytes: Buffer.from(JSON.stringify([{ ...hidden, role: 'system' }, hidden])),
+  });
+  assert.equal(reflectionInfo(db).waiting, 0);
+  assert.equal(reflectionPacket(db, true), null);
+  decide(db, automated.id, automated.token, 'approved');
   const bytes = Buffer.from(JSON.stringify([{ ...hidden, role: 'system' }, ...dialogue, hidden]));
   await stage(db, { name: 'dialogue.json', bytes });
+  assert.equal(reflectionInfo(db).waiting, 1);
   const packet = reflectionPacket(db, true)!;
+  assert.equal(packet.docs.length, 1);
   assert.doesNotMatch(packet.prompt, /Hidden text/);
   const parts = packet.docs[0].parts;
   assert.equal(parts.length, 10);
