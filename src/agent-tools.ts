@@ -1,4 +1,5 @@
 import { vaultStamp } from './read-model.ts';
+import { contractLimits } from './agent-protocol.ts';
 import { tr, sourceLocation } from './locale.ts';
 // The owner chooses the scope. Tool arguments cannot widen it. The same registry
 // backs inspect, the local assistant and model calls.
@@ -7,24 +8,32 @@ import { hasSignal, textMatch } from './lexical.ts';
 import { anchors, codeFilter, digest, fold, searchable } from './knowledge.ts';
 import { ensure, fields, validText } from './parse.ts';
 import { sourceDirectory, readingStart, type Card } from './reading.ts';
-import { experienceDetail, experiences, layeredSearch } from './experience.ts';
+import { experienceDetail, experienceReviews, experiences, layeredSearch } from './experience.ts';
 import { provenance, viewParts } from './storage.ts';
 import { readingAnchors, studyIndex } from './study-index.ts';
 import {
   overviewRequested,
   passages,
+  folderPreview,
   sourceGroups,
   studyOverview,
   type Pin,
   type Evidence,
 } from './evidence.ts';
 import { observations } from './reflection.ts';
-import { currentKeyword, historyRequested, latestRequested, projectId, projectState } from './projects.ts';
+import {
+  currentKeyword,
+  historyRequested,
+  latestRequested,
+  projectId,
+  projectState,
+  sourceVersion,
+} from './projects.ts';
 import { experiments } from './experiments.ts';
 import { guardReading } from './personal.ts';
 import { navigation, route, type Navigation } from './navigation.ts';
 import { localVector, queryEncoder } from './query.ts';
-import { filing } from './filing.ts';
+import { filing, shelfSelection } from './filing.ts';
 
 import { inspectTools } from './tool-contract.ts';
 export { tools, toolManifest } from './tool-contract.ts';
@@ -80,6 +89,8 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
   const chapters = topic?.draft?.sections ?? [];
   const readingOrder = readingAnchors(topic?.draft);
   const state = scope.project ? projectState(db, scope.project) : undefined;
+  const shelves = scope.project ? filing(db, dir) : undefined;
+  const shelf = (q: string) => shelves && shelfSelection(shelves, docs, q);
   const snapshots = new Map(
     docs.filter((d) => d.linked || d.projectVersion).map((d) => [d.id, !d.superseded]),
   );
@@ -133,6 +144,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
         d.parked,
         d.topics,
         d.projectVersion,
+        ...(shelves ? [shelves[d.id]?.path] : []),
         d.superseded,
         d.recheck,
       ]),
@@ -142,7 +154,11 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
             "SELECT max(seq) AS seq FROM events WHERE action IN ('project-current','task-feedback') AND json_extract(data,'$.project')=? AND json_extract(data,'$.visibility') IS NULL",
           )
           .get(scope.project)?.seq,
-      allowedLessons.map((e) => [e.id, e.recheck]),
+      allowedLessons.map((e) => [
+        e.id,
+        e.recheck,
+        ...(e.trialReview || e.trialVersion ? [e.trialReview, e.trialVersion] : []),
+      ]),
       observed.map((o) => [o.id, o.revision]),
       studied.map((s) => s.token),
     ]),
@@ -181,6 +197,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
       document: positions.get(d.id),
       part: p.n,
       ...sourceIdentity(d),
+      sourceVersion: sourceVersion(d),
       latestSaved,
       location: [
         latestSaved === undefined ? '' : latestSaved ? tr('本库最近保存') : tr('历史快照'),
@@ -210,6 +227,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
   async function prepare(query: string, layer: 'source' | 'experience' | 'both' = 'both') {
     const q = query.trim();
     if (anchors(q)) return;
+    if (layer !== 'experience' && shelf(q)) return;
     const needsSources = layer !== 'experience' && !scope.document && docs.length > 0 && !/\d/u.test(q);
     const needsLessons = layer !== 'source' && allowedLessons.length > 0;
     if (!q || q.length > 350 || vectors.has(q) || !(needsSources || needsLessons)) return;
@@ -225,6 +243,8 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
     return pool.filter((d) => ids.has(d.id));
   }
   function overviewSize(question: string, originals: Evidence[]) {
+    const address = shelf(question);
+    if (address) return address.ambiguous ? 0 : address.ids.size;
     const pool = overviewPool(
       question,
       docs.filter((d) => !d.superseded || scope.document === d.id || historyRequested(question)),
@@ -235,6 +255,15 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
   }
   function find(query: string, current?: ReadonlySet<string>) {
     let pool = current ? docs.filter((d) => current.has(d.id)) : docs;
+    const address = shelf(query);
+    if (address)
+      return address.ambiguous
+        ? []
+        : folderPreview(
+            db,
+            pool.filter((d) => address.ids.has(d.id)),
+            read,
+          );
     let anchors: { id: string; part: number }[] = readingOrder;
     // A named topic is a navigation address. Its documents need not repeat
     // the label in their text. Reach distinct originals before adding neighbours.
@@ -388,7 +417,13 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
       .map((x) => x.r);
     return [...overviews.filter(eligible), ...matches].slice(0, 3);
   }
-  function call(value: unknown, latestOnly = false, vector?: Float32Array) {
+  function call(
+    value: unknown,
+    latestOnly = false,
+    vector?: Float32Array,
+    strictCurrent = false,
+    documents?: ReadonlySet<string>,
+  ) {
     assertCurrent();
     const { name: tool, ...args } = fields(value, ['name', 'query', 'document', 'part', 'revision']);
     ensure(typeof tool === 'string' && Object.hasOwn(inspectTools, tool), '没有开放这个工具');
@@ -412,16 +447,21 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
     if (vector && query) vectors.set(query, vector);
     // Restrict the underlying sources before ranking. A shorter follow-up query
     // must not bring back a superseded judgment in place of its original.
-    const current =
-      !scope.document &&
-      (currentOnly ||
-        latestOnly ||
-        latestRequested(query) ||
-        (!scope.project && tool !== 'list_sources' && !historyRequested(query)))
+    // An explicitly selected original must be readable here too. A client
+    // requesting approved summaries alone may otherwise see a lesson whose
+    // raw, unreviewed sources are outside its directory.
+    const current = documents
+      ? new Set([...documents].filter((id) => positions.has(id) && latestIds.has(id)))
+      : strictCurrent ||
+          (!scope.document &&
+            (currentOnly ||
+              latestOnly ||
+              latestRequested(query) ||
+              (!scope.project && tool !== 'list_sources' && !historyRequested(query))))
         ? latestIds
         : undefined;
     let evidence: Evidence[] = [];
-    let sources: typeof items = [];
+    let sources: ((typeof items)[number] & { sourceVersion: string })[] = [];
     let request: string | undefined;
     let next: number | undefined;
     if (tool === 'find_experiments') {
@@ -446,15 +486,20 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
       const code = codeFilter(keyword);
       // A virtual shelf may contain directory headings. Keep it behind
       // the same boundary as a project path. Never expand the source set.
-      const shelves = scope.project ? filing(db, dir) : undefined;
+      const address = shelf(query) ?? (keyword !== query ? shelf(keyword) : undefined);
       const filtered = items.filter((d) => {
         if (current && !current.has(d.id)) return false;
+        if (address) return address.ids.has(d.id);
         const text = [d.title, d.originalTitle, d.author, d.path, shelves?.[d.id]?.path].join(' ');
         return code ? code(text) : fold(text).includes(fold(keyword));
       });
       sources = filtered.slice(offset - 1, offset + 39).map((d) => {
         const f = shelves?.[d.id];
-        return f ? { ...d, shelf: f.path, working: !!f.fold } : d;
+        return {
+          ...d,
+          sourceVersion: sourceVersion(docs[d.document - 1]),
+          ...(f ? { shelf: f.path, working: !!f.fold } : {}),
+        };
       });
       if (offset + 39 < filtered.length) next = offset + 40;
     } else if (tool === 'read_source') {
@@ -484,11 +529,41 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
           budget: 6000,
           evidenceIds: current ?? scopedIds,
           history: !current,
+          excludeChallenged: strictCurrent,
         },
         q ? () => queryEncoder(query, q) : undefined,
       );
+      // A receipt accompanies only an explicitly current query with every
+      // original readable in this very scope. A review-only client cannot
+      // acquire quotes from pending originals through an approved summary.
+      const decisions = strictCurrent ? experienceReviews(db) : undefined;
+      const approval =
+        strictCurrent &&
+        db.prepare(
+          "SELECT time FROM events WHERE seq=? AND action='experience' AND json_extract(data,'$.id')=? AND json_extract(data,'$.status')='approved'",
+        );
       evidence = result.experiences.map((e) => {
         const { scope, brief, summary } = experienceDetail(e);
+        const generation = decisions?.get(e.id);
+        const issued =
+          approval &&
+          generation &&
+          e.status === 'approved' &&
+          !e.recheck &&
+          e.refs.every((r) => {
+            const doc = docs[(positions.get(r.id) ?? 0) - 1];
+            return doc && !doc.superseded && doc.revision === r.revision;
+          }) &&
+          approval.get(generation, e.id);
+        const pins = e.refs.map((r) => ({
+          id: r.id,
+          revision: r.revision,
+          part: r.part,
+          label: r.title,
+          ...(issued
+            ? { role: r.role, quote: r.quote, sourceVersion: sourceVersion(docs[positions.get(r.id)! - 1]) }
+            : {}),
+        }));
         const warning =
           e.recheck === 'version'
             ? tr('依据已换版，需重新核对')
@@ -503,9 +578,27 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
           part: 0,
           location: tr('已审经验') + (warning ? ' · ' + warning : ''),
           ...(e.recheck ? { recheck: e.recheck } : {}),
+          ...(e.trialReview ? { trialReview: e.trialReview } : {}),
           ...(e.recheck === 'version' ? { latestSaved: false } : {}),
           text: [scope, brief, summary].join('\n'),
-          pins: e.refs.map((r) => ({ id: r.id, revision: r.revision, part: r.part, label: r.title })),
+          pins,
+          ...(issued
+            ? {
+                approvedAt: String(issued.time),
+                // Opaque freshness, not an authorization token. Re-approving
+                // the same lesson is a different decision even at the same time.
+                reviewVersion: digest(
+                  JSON.stringify([
+                    'experience-v1',
+                    e.id,
+                    generation,
+                    issued.time,
+                    pins.map((p) => p.sourceVersion),
+                    ...(e.trialVersion ? [e.trialVersion] : []),
+                  ]),
+                ),
+              }
+            : {}),
         };
       });
     } else request = query;
@@ -520,7 +613,14 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
         row.location += tr(' · 引用了历史快照');
       }
     }
-    return { info, tool, sources, evidence, request, next };
+    const available = strictCurrent
+      ? {
+          ...info,
+          currentOnly: true,
+          experienceCount: allowedLessons.filter((e) => !e.recheck).length,
+        }
+      : info;
+    return { info: available, tool, sources, evidence, request, next };
   }
   // Offer the planner only paths visible to this request. Never send the entire atlas.
   function topicCandidates(question: string, evidence: Evidence[] = []) {
@@ -560,6 +660,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
     scope,
     revision,
     topicCandidates,
+    shelf,
     assertCurrent,
     readPin,
     updates,
@@ -571,17 +672,49 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
   };
 }
 function request(db: DatabaseSync, dir: string, input: unknown) {
-  const { scope, ...call } = fields(input, ['scope', 'name', 'query', 'document', 'part', 'revision']);
-  return { context: researchTools(db, dir, scope), call };
+  const { scope, currentOnly, documentIds, ...call } = fields(input, [
+    'scope',
+    'documentIds',
+    'currentOnly',
+    'name',
+    'query',
+    'document',
+    'part',
+    'revision',
+  ]);
+  if (currentOnly !== undefined)
+    ensure(
+      typeof currentOnly === 'boolean' &&
+        typeof call.name === 'string' &&
+        ['list_sources', 'find_sources', 'find_knowledge', 'find_experience'].includes(call.name),
+      '请核对提交的字段',
+    );
+  // The caller can narrow the already authorized view, never grant access
+  // by naming an id. Validate before invoking the optional query encoder.
+  let documents: Set<string> | undefined;
+  if (documentIds !== undefined) {
+    ensure(
+      currentOnly === true &&
+        (call.name === 'find_sources' || call.name === 'find_experience') &&
+        Array.isArray(documentIds) &&
+        documentIds.length > 0 &&
+        documentIds.length <= contractLimits.searchDocuments &&
+        documentIds.every((id) => typeof id === 'string' && /^[a-f0-9]{20}$/.test(id)) &&
+        new Set(documentIds).size === documentIds.length,
+      '请核对提交的字段',
+    );
+    documents = new Set(documentIds);
+  }
+  return { context: researchTools(db, dir, scope), call, strictCurrent: currentOnly === true, documents };
 }
 // In-process tools can run synchronously with a supplied query vector.
 // CLI and HTTP always validate and scope the request before any inference.
 export function invokeLibraryTool(db: DatabaseSync, dir: string, input: unknown, vector?: Float32Array) {
-  const { context, call } = request(db, dir, input);
-  return context.call(call, false, vector);
+  const { context, call, strictCurrent, documents } = request(db, dir, input);
+  return context.call(call, false, vector, strictCurrent, documents);
 }
 export async function runLibraryTool(db: DatabaseSync, dir: string, input: unknown) {
-  const { context, call } = request(db, dir, input);
+  const { context, call, strictCurrent, documents } = request(db, dir, input);
   if (call.name === 'find_sources' || call.name === 'find_experience') {
     fields(call, ['name', 'query']);
     await context.prepare(
@@ -589,5 +722,5 @@ export async function runLibraryTool(db: DatabaseSync, dir: string, input: unkno
       call.name === 'find_sources' ? 'source' : 'experience',
     );
   }
-  return context.call(call);
+  return context.call(call, false, undefined, strictCurrent, documents);
 }

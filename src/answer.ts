@@ -171,6 +171,7 @@ export async function respond(db: DatabaseSync, request: Ask): Promise<Reply> {
       !plan &&
       !request.outline &&
       context.scope.project &&
+      !collect.folder &&
       /交接|接手|回传|反馈|复盘|进展|上次任务|执行结果|下一步|handoff|feedback|retrospective|progress/iu.test(
         question,
       )
@@ -301,7 +302,7 @@ export async function respond(db: DatabaseSync, request: Ask): Promise<Reply> {
           currentOriginals: context.info.currentOriginals,
           experienceCount: context.info.experienceCount,
         },
-        history,
+        history: collect.folder ? [] : history,
         ...present(state, assessment),
         research: plan
           ? {

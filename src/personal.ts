@@ -22,6 +22,52 @@ export function readingRemoved(db: DatabaseSync, id: string) {
 const visibleReading = (db: DatabaseSync) =>
   hasMarks(db) ? "id NOT IN (SELECT id FROM desk_marks WHERE type='personal' AND removed=1)" : '1';
 export const readingKey = (text: string) => digest(text.replaceAll('\r\n', '\n').trim());
+// One membership test for agent requests, citation checks and experiment input.
+// Only fingerprints and IDs are read. Never load personal text or return a match.
+export function readingRestriction(db: DatabaseSync) {
+  const keys = new Set<string>();
+  if (hasReadings(db)) {
+    for (const row of db.prepare('SELECT id,fingerprint FROM personal_readings').all()) {
+      keys.add(String(row.id));
+      keys.add(String(row.fingerprint));
+    }
+  }
+  return (text: string) => !!keys.size && (keys.has(text) || keys.has(readingKey(text)));
+}
+
+export function guardMaterial(
+  db: DatabaseSync,
+  value: unknown,
+  unavailable = '特殊标记的个人阅读材料不能用于实验或 Agent 处理',
+) {
+  if (!hasReadings(db)) return;
+  const blocked = readingRestriction(db);
+  const seen = new Set<string>();
+  const pending = [value];
+  while (pending.length) {
+    const current = pending.pop();
+    if (typeof current === 'string' && current && !seen.has(current)) {
+      ensure(!blocked(current), unavailable);
+      seen.add(current);
+    } else if (current && typeof current === 'object') {
+      for (const [key, entry] of Object.entries(current)) {
+        if (key === 'controls' && entry && typeof entry === 'object') {
+          for (const name of Object.keys(entry)) pending.push(name);
+        }
+        pending.push(entry);
+      }
+    }
+  }
+}
+
+// A file can wrap a protected passage in JSON, HTML or an attachment. Match
+// exact parsed text as well as the raw bytes, never load the private source.
+export function guardPassages(db: DatabaseSync, parts: readonly { text: string }[]) {
+  if (!hasReadings(db)) return;
+  const blocked = readingRestriction(db);
+  for (const part of parts) ensure(!blocked(part.text), '特殊标记的个人阅读材料不能用于实验或 Agent 处理');
+}
+
 export function guardReading(db: DatabaseSync, bytes: Buffer) {
   if (!hasReadings(db)) return;
   ensure(

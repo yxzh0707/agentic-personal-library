@@ -31,3 +31,15 @@ export function immutable<T>(value: T): T {
   }
   return value;
 }
+
+// Hold a consistent view of the journal and source versions across the reads.
+// This also works on connections opened with PRAGMA query_only.
+export function snapshot<T>(db: DatabaseSync, read: () => T): T {
+  if (db.isTransaction) return read();
+  db.exec('BEGIN');
+  try {
+    return read();
+  } finally {
+    db.exec('ROLLBACK');
+  }
+}

@@ -21,6 +21,12 @@ const initial = () => ({
   focus: false,
   branchScroll: 0,
   filter: '',
+  hideWork: false,
+  wikiArea: '',
+  wikiUse: '',
+  wikiTheme: '',
+  useGraph: null,
+  byUse: false,
   camera: { x: 0, y: 0, scale: 1 },
   matches: null,
   query: '',
@@ -30,13 +36,14 @@ export function startAtlas(path, { view, source = '', part = 0, tab }, saved) {
   const mode =
     view === 'list'
       ? 'list'
-      : !path || view === 'project' || view === 'all' || view === 'graph'
+      : !path || ['project', 'all', 'graph', 'uses'].includes(view)
         ? 'graph'
         : 'branch';
   Object.assign(atlasState, initial(), {
     path,
     mode,
-    cluster: view === 'graph' || view === 'project' ? path : '',
+    cluster: ['graph', 'project', 'uses'].includes(view) ? path : '',
+    useGraph: view === 'uses' ? true : null,
     selectFirst: view === 'project',
     tab: tab || (mode === 'graph' ? 'overview' : 'intro'),
     ...saved,
@@ -118,7 +125,7 @@ const sortOptions = {
   title: tr('按标题'),
 };
 const titleOf = (d, g) => g.directory.titles[d.id] || d.label;
-function listRow(d, index, graph) {
+function listRow(d, index, graph, category) {
   const host = d.href ? new URL(d.href).hostname.replace(/^www\./, '') : '';
   const source =
     host ||
@@ -135,7 +142,7 @@ function listRow(d, index, graph) {
   const date = (d.published || d.created).slice(0, 10).replaceAll('-', '.');
   return `<button class="glance-doc" data-atlas-source="${d.id}" title="${esc(d.title)}">
     <span class="doc-index">${String(index + 1).padStart(2, '0')}</span>
-    <span class="doc-copy"><b>${esc(titleOf(d, graph))}</b><span class="doc-from"><span title="${esc(source)}">${esc(source)}</span><i></i><time>${esc(date)}</time></span></span>
+    <span class="doc-copy"><b>${esc(titleOf(d, graph))}</b><span class="doc-from"><span title="${esc(source)}">${esc(category || source)}</span><i></i><time>${esc(date)}</time></span></span>
     ${icon('next', 14)}</button>`;
 }
 function studyCard(page) {
@@ -157,7 +164,8 @@ function updates(page, byId) {
   const links = [...u.added.map((id) => [id, tr('新增')]), ...u.revised.map((id) => [id, tr('修订')])];
   const removed = page.info.changes.removed;
   return `<details class="atlas-updates" open><summary>${tr('来源变动 · {0} 份待核对', links.length)}${removed ? ` · ${tr('移除')} ` + removed + ` ${unit('份', removed)}` : ''}</summary>
-    <p>${tr('目录已更新，旧综合已隐藏。请回到原件核对变动。')}</p>
+    <p>${page.info.maintenance?.mode === 'supplement' ? tr('有新资料尚未纳入。原来的引用仍能核对。') : tr('目录已更新，旧综合已隐藏。请回到原件核对变动。')}</p>
+    <a class="continue-study" href="#study/${encodeURIComponent(page.path)}">${tr('对照专题与变动')}${icon('next', 14)}</a>
     ${links.map(([id, what]) => (byId.has(id) ? `<a href="#read/${esc(id)}"><small>${what} · v${byId.get(id).revision}</small>${esc(byId.get(id).label)}</a>` : '')).join('')}</details>`;
 }
 function readingLinks(p, byId) {
@@ -179,7 +187,7 @@ function readingLinks(p, byId) {
     ${rest.length ? `<details><summary>${tr('其余 {0} 组', rest.length)}</summary>${rest.map(row).join('')}</details>` : ''}
     </details>`;
 }
-function overview(v, list, graph, state, byId) {
+function overview(v, { items: list, html }, graph, state, byId, filing) {
   const p = v.page,
     domain = graph.domainFor(v.path, state.cluster);
   const subtitle = v.project
@@ -210,7 +218,7 @@ function overview(v, list, graph, state, byId) {
   return `<div class="glance atlas-scroll" tabindex="0">
     <div class="glance-head"><h2>${esc(v.label)}</h2><small>${tr('{0} 份资料', list.length === p.ids.length ? list.length : list.length + ' / ' + p.ids.length)}</small></div>
     <div class="glance-meta"><span>${esc(subtitle)}</span>
-      ${v.project ? '' : button('chat', tr('问这个主题'), `data-ask-topic="${esc(v.path)}"`)}
+      ${v.project ? '' : button('chat', list.length === p.ids.length ? tr('问这个主题') : tr('问整个主题'), `data-ask-topic="${esc(v.path)}"`)}
     </div>
     ${studyCard(p)}
     ${updates(p, byId)}${readingLinks(p, byId)}
@@ -223,11 +231,12 @@ function overview(v, list, graph, state, byId) {
     </div>`
         : ''
     }
+    ${html}
     <div class="glance-list-head">
       <button data-show-branch title="${tr('展开资料与导读')}">${tr('原始资料')} ${icon('next', 14)}</button>
       <label class="glance-order">${icon('sort', 15)}${sortOptions[state.order]}<select aria-label="${tr('资料排序')}" data-atlas-order>${order}</select></label>
     </div>
-    ${list.map((d, i) => listRow(d, i, graph)).join('') || `<p class="atlas-lead">${tr('没有匹配的原文。')}</p>`}
+    ${list.map((d, i) => listRow(d, i, graph, filing.clusterInfo(d))).join('') || `<p class="atlas-lead">${tr('没有匹配的原文。')}</p>`}
   </div>`;
 }
 
@@ -297,7 +306,7 @@ function explain(v, graph, experiments, reveal) {
   );
 }
 
-function branchView(v, byId, graph, list) {
+function branchView(v, byId, graph, { items: list, html }, filing) {
   const trail = graph.breadcrumbs(v).slice(0, -1);
   const docs = readingOrder(v.page, byId);
   const count = docs.filter((d) => (d.reviewState ?? d.status) === 'pending').length;
@@ -313,12 +322,14 @@ function branchView(v, byId, graph, list) {
         <h2><i></i>${esc(v.label)}<small>${tr('{0} 份', docs.length)}</small></h2>
         ${v.children.length ? `<nav class="branch-children" aria-label="${tr('下级主题')}">${v.children.map((c) => `<button data-branch="${esc(c.path)}">${esc(c.label)} <small>${c.page.ids.length}</small></button>`).join('')}</nav>` : ''}
       </div>
+      ${html}
       <div class="branch-leaves">${list
         .map((d, i) => {
           const other = (graph.members.get(d.id) || [])
             .filter((m) => m.path !== v.path)
             .map((m) => graph.visual(m.path));
           const info = [
+            filing.clusterInfo(d),
             other.length ? other.map((m) => m.label).join(' / ') : '',
             d.author,
             extent(d),
@@ -336,7 +347,7 @@ function branchView(v, byId, graph, list) {
     </div>
     <footer><span data-branch-count aria-live="polite">${tr('{0} 份原文', docs.length)}${count ? ' · ' + count + ` ${tr('篇整理待审')}` : ''}</span>
       ${v.project ? '' : `<button class="quiet" data-show-guide>${icon('book', 15)}${v.page.info.status === 'missing' ? tr('原文预览') : tr('主题导读')}</button>`}
-      ${v.project ? `<button class="quiet" data-rules>${tr('归类说明')}</button>` : `<button class="quiet" data-ask-topic="${esc(v.path)}">${icon('chat', 15)}${tr('问这个主题')}</button>`}
+      ${v.project ? `<button class="quiet" data-rules>${tr('归类说明')}</button>` : `<button class="quiet" data-ask-topic="${esc(v.path)}">${icon('chat', 15)}${list.length === docs.length ? tr('问这个主题') : tr('问整个主题')}</button>`}
     </footer>
   </div>`;
 }
@@ -369,7 +380,9 @@ function pageDetail(v, graph, byId) {
   if (!draft) {
     const msg =
       p.info.status === 'stale'
-        ? tr('该专题引用的资料有变化，旧综合已隐藏。以下是仍可核对的原始资料。')
+        ? p.info.maintenance?.mode === 'supplement'
+          ? tr('本页列出当前原件。上一版尚未包括新增内容。')
+          : tr('该专题引用的资料有变化，旧综合已隐藏。以下是仍可核对的原始资料。')
         : p.info.status === 'withdrawn'
           ? tr('综合已收起，原始资料仍可查看。')
           : tr('还没有整理过这个主题。可以先看原始资料。');
@@ -722,6 +735,44 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
         slot.innerHTML = `${tr('原文暂时无法预览。')}<button class="quiet" data-do="sync">${tr('重新读取')}</button>`;
     }
   }
+  const grouped = () => navigation.filing.wiki(listed(), state);
+  function purposeMap() {
+    const center = current();
+    state.byUse = false;
+    if (!center || !(state.useGraph ?? (state.path === state.cluster && !center.children.length))) return;
+    const { nodes, subjectOf, canMap } = grouped();
+    if (!canMap) return;
+    state.byUse = true;
+    const icons = {
+      identity: 'globe',
+      automation: 'spark',
+      method: 'book',
+      idea: 'idea',
+      research: 'search',
+      production: 'video',
+      delivery: 'outbound',
+      review: 'quote',
+      record: 'clock',
+      other: 'folder',
+    };
+    return {
+      path: center.path,
+      label: subjectOf || center.label,
+      byUse: true,
+      byTheme: !!subjectOf,
+      page: { ids: nodes.flatMap((n) => n.ids) },
+      children: nodes.map(({ key, label, hint, ids }) => ({
+        path: center.path,
+        filter: subjectOf ? 'wikiTheme' : 'wikiUse',
+        key,
+        label,
+        hint,
+        icon: subjectOf ? 'folder' : icons[key],
+        children: [],
+        page: { ids },
+      })),
+    };
+  }
   function filterTitles() {
     const filter = state.filter.toLowerCase().trim();
     let count = 0;
@@ -748,7 +799,7 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
     if (branch.hidden) return;
     if (branch.dataset.path !== state.path) {
       branch.dataset.path = state.path;
-      branch.innerHTML = branchView(current(), byId, graph, listed());
+      branch.innerHTML = branchView(current(), byId, graph, grouped(), navigation.filing);
       const field = $('[data-branch-filter]', branch),
         scroller = $('.branch-body', branch);
       const status = $('[data-branch-count]', branch);
@@ -822,8 +873,10 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
       b.setAttribute('aria-pressed', String(state.mode === b.dataset.layout));
     if (!canvas.hidden && !mounted)
       mounted = mountGraph(canvas, graph, state, {
+        uses: purposeMap,
         pick: (v) => {
           state.wide = false;
+          if (v.filter) return narrowBy(v.filter, v.key);
           if (v.path === state.cluster && !v.children.length) return expand(v.path);
           const owner = directory.locate(v.path);
           if (
@@ -838,6 +891,8 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
         },
         flip: (v) => {
           state.wide = false;
+          if (v.filter) return narrowBy(v.filter, v.key);
+          if (v.byUse) return narrowBy('wikiUse', '');
           pick(v.path, 'overview', true);
         },
       });
@@ -890,7 +945,16 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
   function pick(path, tab = 'intro', stay = false) {
     if (!byPath.has(path)) return;
     resetPanel();
-    if (state.path !== path) Object.assign(state, { filter: '', branchScroll: 0 });
+    if (state.path !== path)
+      Object.assign(state, {
+        filter: '',
+        branchScroll: 0,
+        hideWork: false,
+        wikiArea: '',
+        wikiUse: '',
+        wikiTheme: '',
+        useGraph: null,
+      });
     state.path = path;
     state.tab = byPath.get(path)?.project ? 'overview' : tab;
     navigation.choose(path);
@@ -928,10 +992,16 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
       : $(`[data-atlas-source="${id}"]`, pane) || $('.atlas-scroll', pane);
     anchor?.focus({ preventScroll: true });
   }
-  function neighbors(id) {
-    const order = branch.hidden
-      ? listed()
+  // Graph filters, directory text search, next/previous and both grouping
+  // entry points must agree on the same visible originals.
+  function visibleSources() {
+    if (!current()) return [];
+    return branch.hidden
+      ? grouped().items
       : $$('.branch-fork:not([hidden]) [data-article]', branch).map((b) => byId.get(b.dataset.article));
+  }
+  function neighbors(id) {
+    const order = visibleSources();
     const at = order.findIndex((d) => d?.id === id);
     if (at < 0 || order.length < 2) return '';
     const link = (d, name, arrow) =>
@@ -981,7 +1051,7 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
             `<a class="quiet continue-study" href="${groupURL(g)}">${icon('flask', 15)}${tr('引用这份原件的实验组')} · ${esc(g.name)}${icon('next', 14)}</a>`,
         )
         .join('');
-      pane.innerHTML = `${header(v, true)}<div class="atlas-scroll" tabindex="0">${itemActions(doc.card)}${citations}${sourceText(doc)}${neighbors(id)}</div>${actions ? `<footer class="atlas-review">${actions}</footer>` : ''}`;
+      pane.innerHTML = `${header(v, true)}<div class="atlas-scroll" tabindex="0">${itemActions(doc.card)}${navigation.filing.groupOrigin(doc.card)}${citations}${sourceText(doc)}${neighbors(id)}</div>${actions ? `<footer class="atlas-review">${actions}</footer>` : ''}`;
       if (part) {
         const anchor =
           $(`[data-row-parts~="${Number(part)}"]`, pane) || $(`[data-anchor~="${Number(part)}"]`, pane);
@@ -1012,7 +1082,8 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
     showSelection();
     if (state.source) return openDoc(state.source, state.part, true);
     resize();
-    const list = listed();
+    const groups = grouped();
+    const list = groups.items;
     const preview = state.mode === 'branch' && p.info.status === 'missing';
     if (preview && v.project) {
       pane.innerHTML = `${header(v)}<div class="atlas-scroll" tabindex="0"><article data-sample></article></div>`;
@@ -1020,7 +1091,7 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
       return;
     }
     if (active === 'overview') {
-      pane.innerHTML = overview(v, list, graph, state, byId);
+      pane.innerHTML = overview(v, groups, graph, state, byId, navigation.filing);
       const order = $('[data-atlas-order]', pane);
       order.onchange = () => {
         state.order = order.value;
@@ -1039,7 +1110,7 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
           ? '<article data-sample></article>'
           : pageDetail(v, graph, byId)
         : active === 'docs'
-          ? `<h2>${tr('原始资料')}</h2><p class="atlas-lead">${tr('{0} 篇整理待审。原文可直接查阅，专题单独审核。', list.filter((d) => (d.reviewState ?? d.status) === 'pending').length)}</p>${list.map((d) => sourceRow(d)).join('')}`
+          ? `<h2>${tr('原始资料')}</h2>${state.mode === 'branch' ? '' : groups.html}<p class="atlas-lead">${tr('{0} 篇整理待审。原文可直接查阅，专题单独审核。', list.filter((d) => (d.reviewState ?? d.status) === 'pending').length)}</p>${list.map((d) => sourceRow(d)).join('')}`
           : pair
             ? `<button class="quiet" data-tab="links">${icon('prev', 14)}${tr('全部关联')}</button><h2>${esc(v.label)} × ${esc(pair.label)}</h2><p class="atlas-lead">${tr('下面的资料同时属于两个主题。')}</p>${list
                 .filter((d) => pair.page.ids.includes(d.id))
@@ -1064,10 +1135,50 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
     if (preview && active === 'intro') sample();
     scroll.scrollTop = state.scroll;
   }
+  function narrowBy(key, value) {
+    if (key === 'wikiUse' || key === 'wikiArea') state.wikiTheme = '';
+    state[key] = value;
+    const scroller = branch.hidden ? $('.atlas-scroll', pane) : $('.branch-body', branch);
+    const scroll = scroller?.scrollTop || 0;
+    state.scroll = state.branchScroll = scroll;
+    delete branch.dataset.path;
+    showTitles();
+    if (!state.source) paint();
+    else if (state.mode === 'graph') pick(state.path, 'overview', true);
+    const scope = branch.hidden ? pane : branch;
+    const next =
+      key === 'wikiUse'
+        ? $$('[data-usage]', scope).find((el) => el.dataset.usage === value)
+        : key === 'hideWork'
+          ? $('[data-toggle-work]', scope)
+          : $('[data-narrow="' + key + '"]', scope);
+    next?.focus({ preventScroll: true });
+  }
+  function narrow(e) {
+    const key = e.target.dataset.narrow;
+    if (['wikiArea', 'wikiTheme'].includes(key)) narrowBy(key, e.target.value);
+  }
   const handle = (e) => {
     const b = e.target.closest('button');
     if (!b) return;
     const ds = b.dataset;
+    if (ds.flipUsage !== undefined) {
+      state.useGraph = !state.byUse;
+      state.slice = 0;
+      if (!state.path.startsWith('/')) navigation.choose(state.path);
+      mounted?.reset();
+      paint();
+      return;
+    }
+    if (ds.clearWiki !== undefined) {
+      state.wikiArea = '';
+      state.hideWork = false;
+      return narrowBy('wikiUse', '');
+    }
+    if (ds.toggleWork !== undefined) return narrowBy('hideWork', !state.hideWork);
+    if (ds.usage !== undefined) return narrowBy('wikiUse', ds.usage);
+    if (ds.manageWiki !== undefined)
+      return navigation.filing.organizeWiki(visibleSources(), ds.manageWiki === 'reset');
     if (ds.rules !== undefined || ds.log !== undefined)
       return explain(activeDomain(), graph, ds.log !== undefined, focusTopic);
 
@@ -1171,10 +1282,12 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
   main.addEventListener('click', checkpoint, true);
   main.addEventListener('keydown', checkpoint, true);
   main.addEventListener('click', handle);
+  main.addEventListener('change', narrow);
   layout();
   paint();
   return {
     openDoc,
+    visibleSources,
     allAreas() {
       navigation.remember();
       focusTopic('');
@@ -1204,6 +1317,7 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
       main.removeEventListener('click', checkpoint, true);
       main.removeEventListener('keydown', checkpoint, true);
       main.removeEventListener('click', handle);
+      main.removeEventListener('change', narrow);
       mounted?.destroy();
       seq++;
     },

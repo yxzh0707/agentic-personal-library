@@ -38,6 +38,7 @@ const app = fork(
   {
     execArgv: [
       '--permission',
+      ...(process.allowedNodeEnvironmentFlags.has('--allow-net') ? ['--allow-net'] : []),
       '--allow-addons',
       ...[
         'src',

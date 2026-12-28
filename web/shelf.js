@@ -176,11 +176,13 @@ function intro(d, docs, guides) {
 }
 function lessonView(d, docs) {
   const caution =
-    d.recheck === 'counterexample'
-      ? tr('项目反馈中出现了反例。请对照实际结果和适用条件，再决定是否复用。')
-      : d.recheck
-        ? tr('引用的原件在审批后有过变更。这条经验只保留作历史参考。')
-        : '';
+    d.status === 'pending' && d.recheck === 'version'
+      ? tr('这份草稿引用了旧版原件。请先核对新版，需要时再重新提炼。')
+      : d.recheck === 'counterexample'
+        ? tr('项目反馈中出现了反例。请对照实际结果和适用条件，再决定是否复用。')
+        : d.recheck
+          ? tr('引用的原件在审批后有过变更。这条经验只保留作历史参考。')
+          : '';
   return `${caution ? `<div class="paper-note">${sectionTitle('info', reviewCaution(d))}<p>${caution}</p></div>` : ''}${sectionTitle('target', tr('适用条件'))}<p>${esc(d.when)}</p><div class="paper-note">${sectionTitle('idea', tr('下一次怎么做'))}<p>${esc(d.action)}</p></div>
  <section>${sectionTitle('list', tr('观察结果'))}<p>${esc(d.result)}</p></section><section>${sectionTitle('info', tr('例外与未知'))}<p>${esc(d.exception)}</p></section>
  <section>${sectionTitle('quote', tr('原文依据'))}${d.refs.map((r) => `<a class="citation" href="${fullUrl(r.id, r.part)}" rel="noopener"><span>${esc(docs.find((x) => x.id === r.id)?.label || r.title)} · ${esc(roleLabel(r.role))} · ${r.time ? esc(r.time) : `${tr('第 {0} 段', r.part)}`} ${icon('book', 14)}</span>${esc(r.quote)}</a>`).join('')}</section>

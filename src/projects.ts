@@ -2,6 +2,7 @@
 // Older studio snapshots used the note field.
 import type { DatabaseSync } from 'node:sqlite';
 import { projection } from './read-model.ts';
+import { digest } from './knowledge.ts';
 import { localData } from './local.ts';
 import { ensure, validText } from './parse.ts';
 
@@ -100,9 +101,10 @@ type Version = {
 
 // Never reconstruct "current" from visible documents. A missing or withdrawn
 // head is still authoritative. A restored file has a new sequence, even A→B→A.
-export const sourceVersions = projection((db): ReadonlyMap<string, Version> => {
-  const versions = new Map<string, Version>(webVersions(db).versions);
-  for (const [project, { rows, heads }] of readProjects(db)) {
+export const sourceVersions = projection((db, only?: string): ReadonlyMap<string, Version> => {
+  // Project-scoped checks need neither the web index nor other projects' cards.
+  const versions = new Map<string, Version>(only ? undefined : webVersions(db).versions);
+  for (const [project, { rows, heads }] of readProjects(db, only)) {
     for (const { id, path } of rows) {
       const head = heads.get(path)!;
       versions.set(id, {
@@ -114,6 +116,18 @@ export const sourceVersions = projection((db): ReadonlyMap<string, Version> => {
   }
   return versions;
 });
+
+// Opaque, local to one import and head assignment. A -> B -> A produces a
+// different value even when the item and its editorial revision are identical.
+// It is a freshness marker, never a permission or evidence of approval.
+export function sourceVersion(d: {
+  id: string;
+  revision: number;
+  created: string;
+  projectVersion?: number;
+}) {
+  return digest(JSON.stringify(['source-v1', d.id, d.revision, d.created, d.projectVersion ?? 0]));
+}
 
 // Pin validity (document, revision, passage) and currency are separate.
 // Restoring the same bytes cannot renew an earlier decision about them.

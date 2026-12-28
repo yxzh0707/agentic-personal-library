@@ -2,7 +2,10 @@ import { tr } from './locale.ts';
 // Studio writes only versioned proposals. The agent has no command to approve one.
 import type { DatabaseSync } from 'node:sqlite';
 import { digest } from './knowledge.ts';
-import { ensure, fields, validText } from './parse.ts';
+import { ensure, fields, validText, type Part } from './parse.ts';
+import { readingStart } from './reading.ts';
+import { sourceVersions } from './projects.ts';
+import { snapshot } from './read-model.ts';
 import { tx, viewParts, provenance, writeEvent } from './storage.ts';
 import { compile, scopeFor, hasStudies, type Sheet, type Guide } from './study-index.ts';
 
@@ -21,9 +24,12 @@ export function studyEvidence(scope: Scope, draft: NonNullable<Scope['draft']>, 
       : coverage === 'selected'
         ? tr('只用部分片段')
         : tr('旧稿，取材范围待核实');
+  const update = scope.info.update ?? (scope.info.changes && reviewDelta(scope, draft));
   return {
     quotes: refs.length,
     scope: [
+      update && tr('新增 {0} 份，修订 {1} 份，移出 {2} 份', update.added, update.revised, update.removed),
+      update?.sections.length && tr('新证据见第 {0} 节', update.sections.map((s) => s.section).join(', ')),
       scope.docs.size + tr(' 份原件'),
       excerpts && excerpts + tr(' 份为选摘'),
       parts + tr(' 处不同片段'),
@@ -34,23 +40,103 @@ export function studyEvidence(scope: Scope, draft: NonNullable<Scope['draft']>, 
       .join(' · '),
   };
 }
+function reviewDelta(scope: Scope, draft: NonNullable<Scope['draft']>) {
+  const { changes, updates } = scope.info;
+  if (!changes || !updates) return;
+  const changed = new Set([...updates.added, ...updates.revised]);
+  const sections = draft.sections.flatMap((s, i) => {
+    const picks = s.refs.flatMap((r, j) => (changed.has(r.id) ? [j + 1] : []));
+    return picks.length ? [{ section: i + 1, picks }] : [];
+  });
+  return { ...changes, sections };
+}
 export type StudyInput = {
   intro: string;
   sections: { heading: string; body: string; refs: string[] }[];
   guide?: Guide | null;
 };
-export function studyPacket(db: DatabaseSync, dir: string, path: string, full = false) {
-  const context = scopeFor(db, dir, path);
-  return packet(db, context, full);
+function studyScope(db: DatabaseSync, dir: string, path: string, project?: string) {
+  const scope = scopeFor(db, dir, path);
+  if (project) {
+    const versions = sourceVersions(db, project);
+    ensure(
+      [...scope.docs.values()].every((doc) => doc.linked?.project === project) &&
+        [...scope.cited].every((id) => versions.has(id)),
+      '专题含其他项目资料，请选择本项目独立的子主题',
+    );
+  }
+  return scope;
 }
-function packet(db: DatabaseSync, scope: Scope, full: boolean) {
+export function studyPacket(db: DatabaseSync, dir: string, path: string, full = false, project?: string) {
+  return snapshot(db, () => packet(db, studyScope(db, dir, path, project), full));
+}
+
+// Reference checks must not load every report in a growing project. Resolve
+// membership in the ordinary, current topic before selecting any passages.
+// This response is deliberately unusable as a study proposal.
+export function studySources(db: DatabaseSync, dir: string, path: string, selection: string) {
+  const ids = selection.split(',');
+  ensure(
+    ids.length <= 32 && new Set(ids).size === ids.length && ids.every((id) => /^[0-9a-f]{20}$/.test(id)),
+    '请选择 1 至 32 个不同的原件编号，使用英文逗号分隔',
+  );
+  const scope = scopeFor(db, dir, path);
+  const requested = new Set(ids);
+  const docs = new Map([...scope.docs].filter(([id]) => requested.has(id)));
+  const { documents, chars } = packet(db, { ...scope, docs }, true, true);
+  return {
+    path: scope.info.path,
+    requested: ids.length,
+    missing: ids.length - docs.size,
+    chars,
+    documents: documents.map(({ id, revision, title, status, total, parts }) => ({
+      id,
+      revision,
+      title,
+      status,
+      total,
+      parts,
+    })),
+  };
+}
+function packet(db: DatabaseSync, scope: Scope, full: boolean, originalOnly = false) {
   const { info, docs } = scope;
   ensure(docs.size <= 144, '这个主题超出了单篇可引用的范围，请选择更具体的子主题');
   const sources = [...docs.values()].sort((a, b) => a.id.localeCompare(b.id));
   const budget = full ? 150000 : 30000;
   // Short sources use their full text. Share the rest among the longer documents.
-  const costs = db.prepare('SELECT sum(length(text)) AS chars FROM parts WHERE item=?');
-  const sizes = sources.map((d) => Number(costs.get(d.id)?.chars || 0));
+  // For an update, revisit the actual lines previously cited plus an
+  // opening passage for orientation. Never use the old summary as evidence.
+  // Give the remaining budget to new and changed originals. Full still means
+  // a fresh read, including unselected passages from the previous edition.
+  const delta =
+    !originalOnly && info.maintenance && info.changes
+      ? {
+          ...info.maintenance,
+          changes: info.changes,
+          fromRevision: info.revision,
+        }
+      : undefined;
+  const excerpt = new Map<string, Part[]>();
+  if (delta && !full) {
+    const start = readingStart(db);
+    const select = db.prepare(
+      "SELECT n,location AS at,role,time,text FROM parts WHERE item=? AND n IN (SELECT value FROM json_each(?)) AND role NOT IN ('system','tool') ORDER BY n",
+    );
+    for (const [id, pins] of scope.anchors) {
+      const raw = select.all(id, JSON.stringify([...pins, start(id)])) as Part[];
+      if (raw.length) excerpt.set(id, raw);
+    }
+  }
+  const costs = db.prepare(
+    'SELECT sum(length(text)) AS chars FROM parts WHERE item=?' +
+      (originalOnly ? '' : " AND role NOT IN ('system','tool')"),
+  );
+  const sizes = sources.map(
+    (d) =>
+      excerpt.get(d.id)?.reduce((n, p) => n + Array.from(p.text).length, 0) ??
+      Number(costs.get(d.id)?.chars || 0),
+  );
   let left = budget;
   const shares = new Map<string, number>();
   const order = sizes.map((_, i) => i).sort((a, b) => sizes[a] - sizes[b]);
@@ -63,9 +149,13 @@ function packet(db: DatabaseSync, scope: Scope, full: boolean) {
   const documents = sources.map((d, i) => {
     const allowance = shares.get(d.id)!;
     ensure(!full || allowance >= sizes[i], '全文超出预算，请拆成更小主题或选取原文片段。尚未调用 Agent。');
-    const raw = viewParts(db, d.id);
+    const picked = excerpt.get(d.id);
+    const raw = picked ?? viewParts(db, d.id);
     const ranked = new Set<number>();
-    if (sizes[i] > allowance) {
+    const pins = scope.anchors.get(d.id);
+    if (picked) {
+      for (const p of picked) if (pins?.has(p.n)) ranked.add(p.n);
+    } else if (sizes[i] > allowance) {
       for (const c of d.citations) ranked.add(c.part);
       ranked.add(1);
       ranked.add(raw.length);
@@ -80,8 +170,8 @@ function packet(db: DatabaseSync, scope: Scope, full: boolean) {
     let remaining = allowance;
     const parts = [];
     for (const n of ranked) {
-      const p = raw[n - 1];
-      if (!p) continue;
+      const p = picked ? picked.find((p) => p.n === n) : raw[n - 1];
+      if (!p || (!originalOnly && (p.role === 'system' || p.role === 'tool'))) continue;
       const size = Array.from(p.text).length;
       if (size > remaining) continue;
       parts.push({ n: p.n, role: p.role, at: p.at, ...(p.time ? { time: p.time } : {}), text: p.text });
@@ -100,6 +190,16 @@ function packet(db: DatabaseSync, scope: Scope, full: boolean) {
       ...provenance(d),
       url: d.href || undefined,
       status: d.status,
+      ...(delta
+        ? {
+            change: info.updates?.added.includes(d.id)
+              ? 'added'
+              : info.updates?.revised.includes(d.id)
+                ? 'revised'
+                : 'retained',
+            previousPins: parts.filter((p) => pins?.has(p.n)).map((p) => p.n),
+          }
+        : {}),
       total: d.parts,
       parts,
     };
@@ -107,7 +207,7 @@ function packet(db: DatabaseSync, scope: Scope, full: boolean) {
   const coverage = documents.every((d) => d.parts.length === d.total)
     ? ('complete' as const)
     : ('selected' as const);
-  const payload = { path: info.path, coverage, chars, documents };
+  const payload = { path: info.path, coverage, chars, documents, ...(delta ? { delta } : {}) };
   ensure(JSON.stringify(payload).length <= 430000, '片段元数据超出预算，请缩小主题');
   const token = digest(JSON.stringify([scope.token, full, payload]));
   return { token, info, ...payload };
@@ -158,8 +258,9 @@ export function validateStudy(
   token: string,
   input: unknown,
   full = false,
+  project?: string,
 ) {
-  const scope = scopeFor(db, dir, path);
+  const scope = studyScope(db, dir, path, project);
   const { documents, token: current, coverage } = packet(db, scope, full);
   ensure(current === token, '专题或资料版本已变化，请重新准备，原来的综合没有被覆盖');
   const data = fields(input, ['intro', 'sections', 'guide']);
@@ -205,6 +306,7 @@ export function validateStudy(
   const checked = compile(db, sheet, path, scope.docs);
   ensure(checked, '无法核对本次引用，请重新准备专题');
   ensure(data.guide == null || checked.guide, '导读、应用或引用序号不完整，未覆盖原稿');
+  sheet.update = reviewDelta(scope, checked);
   return { scope, checked, sheet, coverage };
 }
 
@@ -215,15 +317,17 @@ export function proposeStudy(
   token: string,
   input: unknown,
   full = false,
+  project?: string,
 ) {
   return tx(db, () => {
-    const { scope, checked, sheet, coverage } = validateStudy(db, dir, path, token, input, full);
+    const { scope, checked, sheet, coverage } = validateStudy(db, dir, path, token, input, full, project);
     if (JSON.stringify(checked) === JSON.stringify(scope.draft) && coverage === scope.info.coverage)
       return { ...scope.info, unchanged: true };
     const result = save(db, scope, sheet, coverage, 'draft');
     writeAudit(db, path, result.revision, 'study-proposed');
     return {
       ...result,
+      ...(sheet.update ? { update: sheet.update } : {}),
       coverage,
       sourceCount: scope.docs.size,
       brief: checked.guide?.takeaway || checked.intro,
@@ -257,7 +361,7 @@ export function decideStudy(
       const result = save(
         db,
         scope,
-        singlePage(path, sheet.pages[path], sheet.sources),
+        { ...singlePage(path, sheet.pages[path], sheet.sources), update: sheet.update },
         info.coverage,
         'draft',
       );

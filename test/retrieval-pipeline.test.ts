@@ -8,7 +8,7 @@ import { runAgentTool } from '../src/agent-actions.ts';
 import { researchTools } from '../src/agent-tools.ts';
 import { agentManifest, checkedTool } from '../src/tool-contract.ts';
 import { wiki } from '../src/wiki.ts';
-import { attributionConflict } from '../src/evidence.ts';
+import { attributionConflict, retrievalQuery } from '../src/evidence.ts';
 import { decideExperience, layeredSearch, proposeExperience } from '../src/experience.ts';
 import { findPassages, documentData, catalogue } from '../src/reading.ts';
 import { reviewDesk } from '../src/review-desk.ts';
@@ -23,7 +23,19 @@ import {
   reviewObservation,
 } from '../src/reflection.ts';
 import { search } from '../src/retrieval.ts';
-import { decide, openVault, propose, stage, tx, withdraw, writeEvent } from '../src/storage.ts';
+import { splitText } from '../src/parse.ts';
+import { textMatch } from '../src/lexical.ts';
+import {
+  decide,
+  openVault,
+  prepareInput,
+  propose,
+  saveInput,
+  stage,
+  tx,
+  withdraw,
+  writeEvent,
+} from '../src/storage.ts';
 
 function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'library-pipeline-'));
@@ -85,6 +97,313 @@ test('a question, a record code and a measurement have the same address across r
   ]) {
     for (const rows of [read(q), cli(q), findPassages(db, q)]) assert.deepEqual(rows, [], q);
   }
+});
+
+test('record namespaces, versions and numeric qualifiers require an entire address', async (t) => {
+  const { db, put, read, cli } = fixture(t);
+  const codes = [
+    'BR-17',
+    'BR-17-2',
+    'XX-BR-17',
+    'BR-17.4',
+    'BR-17.4a',
+    'BR-17-2.4',
+    '1.2.3',
+    '1.2.30',
+    '11.2.3',
+    '1.2.3.4',
+    'v1.2.3',
+    '1.2.3-rc.1',
+  ];
+  const docs = [];
+  for (const [i, code] of codes.entries()) docs.push(await put('Test value ' + code + '.', 'address' + i));
+  for (const [i, code] of codes.entries()) {
+    const q = '请复核 ' + code + ' 的记录';
+    for (const rows of [read(q), cli(q), findPassages(db, q)]) assert.deepEqual(ids(rows), [docs[i].id], q);
+    const score = textMatch(q);
+    for (const body of codes)
+      assert.equal(score('Test value ' + body + '.').exact, code === body, q + ' vs ' + body);
+  }
+  assert.deepEqual(ids(read('2.3.4')), []);
+  assert.deepEqual(ids(read('查阅 ＢＲ－１７。')), [docs[0].id]);
+  assert.equal(textMatch('BR-17', true)('BR-17-2').exact, true);
+});
+
+test('a decimal never addresses a neighbouring version, precision, sign or embedded word', async (t) => {
+  const { db, put, read, cli } = fixture(t);
+  const wanted = await put('请核对参数１．２。');
+  const values = [
+    '1.20',
+    '1.22',
+    '11.2',
+    '01.2',
+    '+1.2',
+    '-1.2',
+    '−1.2',
+    '1.2.3',
+    '1.2.30',
+    '11.2.30',
+    '1.2-rc.1',
+    '1.2+build',
+    '1.2e3',
+    '1.2e-3',
+    'x1.2',
+    'V1.2',
+    'V1.2.3',
+    'BR-1.2',
+    'V_1.2',
+    '1.2beta',
+    'β1.2',
+    'résumé1.2',
+  ];
+  for (const [i, v] of values.entries()) await put('同一参数 ' + v + '。', 'option' + i);
+  for (const q of ['1.2', '１．２', '请核对参数1.2', '1.2版记录']) {
+    for (const rows of [read(q), cli(q), findPassages(db, q)]) assert.deepEqual(ids(rows), [wanted.id], q);
+    for (const body of values) assert.equal(textMatch(q)(body).exact, false, body);
+  }
+  for (const q of ['V1.2', '1.2e-3', '01.2', '1.2-rc.1']) {
+    assert.deepEqual(
+      read(q).map((e) => e.text),
+      ['同一参数 ' + q + '。'],
+    );
+  }
+  assert.ok(
+    search(db, '1.2', { originals: true, literal: true, limit: 50 }).matches.some((m) =>
+      m.text.includes('1.2.30'),
+    ),
+  );
+  let loads = 0;
+  const miss = search(db, '1.21', { originals: true }, () => {
+    loads++;
+    throw Error('no model');
+  });
+  assert.deepEqual([miss.matches, loads], [[], 0]);
+});
+
+test('a qualified value keeps its unit and a bare value accepts attached or spaced units', async (t) => {
+  const { db, put, read, cli } = fixture(t);
+  const cases = [
+    ['1.2 m', '1.2m', '1.2ms', '1.2 m/s', '1.2m²', '1.2 mm'],
+    ['1.2 kg', '１．２ｋｇ', '1.2g', '1.2kgf', '1.2kg/h', '1.2kg/other'],
+    ['金额1.2元', '金额1.2 元', '1.2万元', '1.2美元', '1.2米'],
+    ['1.2℃', '1.2 °C', '1.2°C/s', '1.2°F'],
+    ['1.2米', '1.2 米', '1.2毫米', '1.2米/秒'],
+    ['1.2%', '1.2 ％', '1.2‰', '1.2倍', '11.2%', '1.2%-2.3%'],
+    ['2.3%', '2.3 ％', '1.2.3%', '2.3.4%', '-2.3%', 'a2.3%'],
+    ['1.2倍', '1.2x', '1.2%', '1.2×3.4'],
+    ['第17次', '17 次', '17', '17件', 'BR-17', '17.4', '117次'],
+  ];
+  for (const [i, [q, body, ...others]] of cases.entries()) {
+    const check = textMatch(q);
+    assert.equal(check(body).exact, true, q);
+    for (const other of others) assert.equal(check(other).exact, false, q + ' in ' + other);
+    const wanted = await put('正例 ' + body + '。', 'yes' + i);
+    await put('对照 ' + others.join('；') + '。', 'no' + i);
+    const rows = search(db, q, { id: wanted.id, originals: true, semantic: false }).matches;
+    assert.deepEqual(ids(rows), [wanted.id], q);
+    for (const matches of [read(q), cli(q), findPassages(db, q)])
+      assert.ok(ids(matches).includes(wanted.id), q);
+  }
+  for (const value of ['1.2', '1.2kg', '1.2 kg', '1.2毫秒', '1.2㎡', '1.2%', '1.2×', '1.2x', '1.2 倍'])
+    assert.equal(textMatch('1.2')(value).exact, true, value);
+  assert.equal(textMatch('1.2倍')('1.2 ×').exact, true);
+  const evidence = read('2.3%').map((r) => ({ ...r, text: '只有 1.2.3%。' }));
+  assert.equal(attributionConflict('结果是 2.3%。', [1], evidence), true);
+  assert.equal(attributionConflict('结果是 10%-20%。', [1], evidence), true);
+});
+
+test('dates, dimensions, coordinates and ranges are whole addresses', async (t) => {
+  const { db, put, read, cli } = fixture(t);
+  const cases = [
+    ['2026-12-27', '２０２６－１２－２７', '2026', '12', '27', '2026-12'],
+    ['12,345.67', '12,345.67', '12', '345.67', '12345.67'],
+    ['1920 × 1080', '1920x1080px', '1920', '1080', '1920×108', '1920×1080mm'],
+    ['3.5, -9.7', '3.5，−9.7', '3.5', '-9.7', '3.5,9.7'],
+    ['4.4–5.5', '4.4 – 5.5', '4.4', '5.5', '4.4–5'],
+    ['6%-8%', '6% - 8%', '6%', '8%', '-8%'],
+  ];
+  for (const [i, [q, body, ...partials]] of cases.entries()) {
+    const doc = await put('测试 ' + body + '。', 'compound' + i);
+    for (const matches of [read(q), cli(q), findPassages(db, q)])
+      assert.deepEqual(ids(matches), [doc.id], q);
+    for (const short of partials) {
+      assert.equal(textMatch(short)(body).exact, false, short + ' in ' + body);
+      for (const matches of [read(short), cli(short), findPassages(db, short)])
+        assert.deepEqual(matches, [], short);
+    }
+  }
+  for (const [query, value] of [
+    ['3.5,-9.7', '3.5,-9.7.8'],
+    ['1920×1080', '1920×1080.2.3'],
+    ['10:02', '2026-12-27T05:10:02Z'],
+  ])
+    assert.equal(textMatch(query)(value).exact, false, value);
+});
+
+test('distinct numeric requirements share a passage, scoped and current before ranking', async (t) => {
+  const { db, dir, read, cli, put } = fixture(t);
+  const target = await put('阈值 1.2 kg，偏差 2.3%。');
+  const split = await put('阈值 1.2kg。\n\n偏差 2.3%。', 'split');
+  const outside = await put('阈值 1.2 kg，偏差 2.3%。外部', 'other', 'foreign');
+  const wrong = await put('阈值 1.2 kg，偏差 2.30%。', 'decoy');
+  const query = '偏差2.3% 与阈值1.2kg';
+  for (const phrase of ['1.2kg，2.3 %', '2.3%, 1.2 kg', '1.2 kg,2.3%']) {
+    assert.equal(textMatch(query)(phrase).exact, true, phrase);
+  }
+  assert.equal(textMatch('1.2 和 2.3%')('1.2，2.3%').exact, true);
+  assert.equal(textMatch('1.2 kg 和 2.3')('1.2 kg，2.3').exact, true);
+  const selected = [target.id, split.id, outside.id, wrong.id];
+  const scoped = async () =>
+    (
+      (await runAgentTool(
+        db,
+        dir,
+        { name: 'find_sources', query, currentOnly: true, documentIds: selected },
+        { readOnly: true, project: 'press' },
+      )) as any
+    ).evidence;
+  assert.deepEqual(ids(await scoped()), [target.id]);
+  for (const matches of [read(query), cli(query), findPassages(db, query)])
+    assert.deepEqual(ids(matches).sort(), [target.id, outside.id].sort());
+  const changed = await put('阈值 1.2 kg，偏差 2.4%。');
+  assert.deepEqual(await scoped(), []);
+  selected.push(changed.id);
+  assert.deepEqual(await scoped(), []);
+  const restored = await put('阈值 1.2 kg，偏差 2.3%。');
+  assert.deepEqual(ids(await scoped()), [restored.id]);
+  decide(db, restored.id, restored.token, 'source');
+  assert.deepEqual(ids(await scoped()), [restored.id]);
+  withdraw(db, restored.id, restored.token);
+  assert.deepEqual(await scoped(), []);
+});
+
+test('the full question ranks above repeated numbers even beyond the lexical window', async (t) => {
+  const { db, put, read, cli } = fixture(t);
+  const target = await put('本次覆膜厚度1.2毫米。');
+  await put(Array.from({ length: 170 }, (_, i) => '备注 ' + i + ' 长度1.2毫米。').join('\n\n'), 'noise');
+  for (const q of ['覆膜厚度1.2毫米', '请核对覆膜厚度 1.2 毫米']) {
+    for (const matches of [read(q), cli(q), findPassages(db, q)])
+      assert.equal(matches[0]?.id, target.id, q);
+  }
+});
+
+test('query budgets keep whole addresses and never turn clipped values into evidence', async (t) => {
+  const { db, put, read } = fixture(t);
+  const bare = await put('记录 1.2。');
+  for (const value of ['1.2.3', '1.20', '1.2e3', '1.2 kg', '1.2元', '1.2℃', '1.2和7.8%']) {
+    assert.deepEqual(findPassages(db, '甲'.repeat(157) + value), [], value);
+    assert.deepEqual(read(retrievalQuery('甲'.repeat(353) + value)), [], value);
+  }
+  const exact = await put('记录 1.2kg 和 7.8%。', 'joined');
+  assert.deepEqual(ids(read('device7 的 1.2 kg 和 7.8%')), [exact.id]);
+  for (const prefix of ['甲'.repeat(157), '乙'.repeat(353)]) {
+    const question = prefix + '1.2 kg 和 7.8%';
+    assert.deepEqual(ids(findPassages(db, question)), [exact.id]);
+    assert.deepEqual(ids(read(retrievalQuery(question))), [exact.id]);
+    assert.deepEqual(ids(read(retrievalQuery(prefix + '1.2'))).sort(), [bare.id, exact.id].sort());
+  }
+  const oversized = '1.2 和 ' + '8'.repeat(351);
+  assert.deepEqual(findPassages(db, oversized), []);
+  assert.throws(() => retrievalQuery(oversized));
+});
+
+test('a wrap cannot turn a compound identifier into a different record', async (t) => {
+  const { db, put, read, cli } = fixture(t);
+  const cases = [
+    ['BR-17-2', 'BR-17'],
+    ['XX-BR-17', 'BR-17'],
+    ['BR-17.4', 'BR-17'],
+    ['ＢＲ－１７．４', 'BR-17'],
+    ['1.2.3.4', '1.2.3'],
+    ['BR-17.4a', 'BR-17'],
+    ['1.2.3-rc.1', '1.2.3'],
+    ['15.21kg', '15.2'],
+    ['−72.9 ℃', '72.9'],
+    ['2.7e-4', '2.7'],
+    ['17.9ms', '17.9 m'],
+    ['5.7 × 8.2', '5.7'],
+    ['2026-12-27', '27'],
+    ['6%-8%', '6%'],
+    ['3.5,-9.7', '-9.7'],
+  ];
+  for (const [i, [code, short]] of cases.entries()) {
+    for (let j = 1; j < code.length; j++) {
+      const body = '甲'.repeat(420 - j) + code + '已复核。';
+      const pieces = splitText(body);
+      assert.equal(pieces.join(''), body);
+      assert.ok(pieces.every((x) => x.length <= 420));
+      assert.ok(
+        pieces.some((x) => x.includes(code)),
+        code + ' @ ' + j,
+      );
+    }
+    await put('甲'.repeat(415) + code + '已复核。', 'sample' + i);
+    for (const rows of [read(short), cli(short), findPassages(db, short)]) assert.deepEqual(rows, [], code);
+    assert.ok(read(code).length);
+  }
+});
+
+test('a read-only search suppresses truncated old addresses and preserves independent paragraphs', async (t) => {
+  const { db, dir } = fixture(t);
+  const fixtureRows = [
+    ['甲'.repeat(415) + 'BR-17', '-2 更长编号'],
+    ['乙'.repeat(417) + 'XX-', 'BR-17 其他前缀'],
+    ['丙'.repeat(280) + 'BR-17.', '4 附加编号'],
+    ['丁'.repeat(300) + '1.2.3.', '4 扩展编号'],
+    ['甲'.repeat(416) + '15.2', '1kg 余下数字'],
+    ['乙'.repeat(415) + '17.9m', 's 不同单位'],
+    ['丙'.repeat(417) + '3.5', ',-9.7 余下坐标'],
+    ['丁'.repeat(419) + '−', '72.9℃ 负温度'],
+    ['戊'.repeat(417) + '6%-', '8% 余下区间'],
+    ['己'.repeat(418) + '4.', '5% 旧小数点'],
+  ];
+  for (const [i, pieces] of fixtureRows.entries()) {
+    const prepared = await prepareInput({
+      name: 'legacy' + i + '.txt',
+      bytes: Buffer.from(pieces.join('')),
+    });
+    prepared.parsed.parts = pieces.map((text, j) => ({
+      n: j + 1,
+      role: 'author' as const,
+      at: '行 1 · ' + (j + 1),
+      text,
+    }));
+    saveInput(db, prepared);
+  }
+  const separate = await stage(db, {
+    name: 'separate.md',
+    bytes: Buffer.from('甲'.repeat(417) + 'XX-\n\nBR-17 独立段落'),
+  });
+  const reader = openVault(dir, false, true);
+  t.after(() => reader.close());
+  const old = reader.prepare('SELECT * FROM parts ORDER BY item,n').all();
+  for (const legacyIndex of [false, true]) {
+    if (legacyIndex) db.prepare('DELETE FROM idx').run();
+    for (const query of [
+      'BR-17',
+      '1.2.3',
+      '15.2',
+      '1kg',
+      '17.9 m',
+      '3.5',
+      '-9.7',
+      '72.9',
+      '6%',
+      '8%',
+      '4',
+      '5%',
+    ]) {
+      const expected = query === 'BR-17' ? [separate.id] : [];
+      assert.deepEqual(ids(findPassages(reader, query)), expected);
+      assert.deepEqual(ids(search(reader, query, { originals: true, semantic: false }).matches), expected);
+      assert.deepEqual(
+        ids(researchTools(reader, dir).call({ name: 'find_sources', query }).evidence),
+        expected,
+      );
+    }
+  }
+  assert.deepEqual(reader.prepare('SELECT * FROM parts ORDER BY item,n').all(), old);
+  assert.equal(reader.prepare('SELECT total_changes() n').get()!.n, 0);
 });
 
 test('the project and topic are applied before capping candidates, even on a read-only legacy vault', async (t) => {
@@ -606,4 +925,82 @@ test('confirmation is tied to its own snapshot, not unrelated writes or a return
     layeredSearch(reader, 'Line shift', 'experience', { semantic: false }).experiences[0].id,
     lesson.id,
   );
+});
+
+test('questions can span Han word boundaries without lending weight to one common word', async (t) => {
+  const { db, put, read, cli } = fixture(t);
+  const first = await put('入库回执丢失，先查收件编号和原始入库批次。');
+  await put('独立记录每周收件流程，收件处每周三交班。', 'shift');
+  const q = '入库没有回执还能重新提交吗';
+  for (const result of [read(q), cli(q), findPassages(db, q)]) {
+    assert.deepEqual(ids(result), [first.id]);
+  }
+  assert.deepEqual(read('入库没有回执还能重新提交吗 ZX-195'), []);
+  assert.deepEqual(read('收件没有照片还能重新提交吗'), []);
+});
+
+test('negated questions keep the matching recommendation ahead of newer opposite advice', async (t) => {
+  const { db, dir, put } = fixture(t);
+  const doc = await put('Inspect all segments.');
+  const add = (title: string) => {
+    const { id } = proposeExperience(db, {
+      title,
+      when: 'Quality check',
+      action: 'Inspect',
+      result: 'Done',
+      exception: 'One sample',
+      topics: ['Line/Check'],
+      refs: [{ id: doc.id, revision: 1, part: 1, quote: 'Inspect all segments.' }],
+    });
+    decideExperience(db, id, 'approved');
+    return id;
+  };
+  const correct = add('不可以只检查首尾');
+  add('只检查首尾 A');
+  add('只检查首尾 B');
+  for (const phrase of ['不可以', '不应该', '不需要']) {
+    const score = textMatch('为什么' + phrase + '只检查首尾');
+    assert.ok(score(phrase + '只检查首尾').coverage > score('只检查首尾').coverage, phrase);
+  }
+  for (const selection of [{}, { documentIds: [doc.id] }]) {
+    const result = (await runAgentTool(
+      db,
+      dir,
+      { name: 'find_experience', query: '为什么不可以只检查首尾', currentOnly: true, ...selection },
+      { readOnly: true, project: 'press' },
+    )) as any;
+    assert.equal(result.evidence[0].id, correct);
+  }
+});
+
+test('document search narrows the current view before ranking and never grants access', async (t) => {
+  const { db, dir, put } = fixture(t);
+  const chosen = await put('ZX-141 历史回执的原件。');
+  const foreign = await put('ZX-141 其他项目的记录。', 'process', 'other');
+  for (let i = 0; i < 12; i++) await put('ZX-141 其余材料 ' + i, 'other-' + i);
+  const call = (v: object) =>
+    runAgentTool(
+      db,
+      dir,
+      { name: 'find_sources', query: 'ZX-141', currentOnly: true, ...v },
+      { readOnly: true, project: 'press' },
+    ) as Promise<any>;
+  const got = await call({ documentIds: [chosen.id, foreign.id] });
+  assert.deepEqual(ids(got.evidence), [chosen.id]);
+  assert.equal(got.info.currentOnly, true);
+  assert.deepEqual((await call({ documentIds: [foreign.id] })).evidence, []);
+  for (const invalid of [
+    [],
+    ['bad'],
+    [chosen.id, chosen.id],
+    [null],
+    'all',
+    Array.from({ length: 4097 }, (_, i) => i.toString(16).padStart(20, '0')),
+  ]) {
+    await assert.rejects(call({ documentIds: invalid }));
+  }
+  await assert.rejects(call({ currentOnly: false, documentIds: [chosen.id] }));
+  await assert.rejects(call({ name: 'list_sources', documentIds: [chosen.id] }));
+  await put('ZX-142 改版的回执。');
+  assert.deepEqual((await call({ documentIds: [chosen.id] })).evidence, []);
 });

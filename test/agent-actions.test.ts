@@ -54,6 +54,74 @@ const draft = {
   data: { title: 'Check earlier', when: 'handover', topics: ['Process/Check'] },
 };
 
+test('focused lesson review is opt-in, filters before grouping, and never silently adopts a draft', async (t) => {
+  const { a, host, owner, other, sync, count } = fixture(t);
+  const quote = 'Confirmed a blueprint and a packing list.';
+  const files = [
+    { path: 'dispatch.md', text: quote },
+    { path: 'checks.md', text: 'Checked two packages.' },
+  ];
+  const first = await sync(files);
+  const ids = files.map((f) => first.changes.find((r: { path: string }) => r.path === f.path).id);
+  const refs = evidence(ids[0], quote),
+    both = [...refs, ...evidence(ids[1], files[1].text)];
+  const add = (title: string, r: typeof refs, topics = ['Ops/Print']) =>
+    a('submit_draft', {
+      type: 'experience',
+      data: {
+        title,
+        topics,
+        when: 'Before shipping',
+        action: 'Check the proof',
+        result: 'The label was replaced.',
+        exception: 'Single run',
+        refs: r,
+      },
+    });
+  const left = await add('Proof A', both);
+  const right = await add('Proof B', [...both].reverse());
+  const single = await add('Proof C', refs, ['Ops/Other']);
+  const read = host({ project: 'demo', readOnly: true });
+  const focus = { type: 'experience', focus: true };
+  const before = count();
+  const list = await read('review_queue', focus);
+  assert.equal(list.total, 3);
+  assert.equal(list.groups, 2);
+  assert.equal(list.items.length, 1);
+  assert.equal(list.items[0].status, 'pending');
+  assert.equal(list.next, 2);
+  const pair = await a('review_queue', { ...focus, topic: 'Ops/Print', document: ids[1] });
+  assert.equal(pair.groupSize, 2);
+  assert.equal(pair.sourceCount, 2);
+  assert.equal(pair.nextGroup, undefined);
+  assert.equal(pair.groupStart, 1);
+  const second = await a('review_queue', { ...focus, topic: 'Ops/Print', part: 2 });
+  assert.deepEqual([pair.items[0].id, second.items[0].id].sort(), [left.id, right.id].sort());
+  assert.equal((await read('review_queue', { ...focus, query: 'proof c' })).items[0].id, single.id);
+  assert.equal((await read('review_queue', { ...focus, query: 'shipping MISSING987' })).total, 0);
+  assert.equal((await read('review_queue', { ...focus, part: 88 })).items.length, 0);
+  assert.equal((await other('review_queue', focus)).total, 0);
+  assert.equal((await a('find_experience', { query: 'Proof' })).evidence.length, 0);
+  await assert.rejects(() => a('review_queue', { ...focus, id: left.id }));
+  await assert.rejects(() => a('review_queue', { query: 'unused' }));
+  assert.equal(count(), before);
+  const request = { type: 'experience', id: single.id, action: 'approve', status: 'pending' };
+  await assert.rejects(() => a('request_decision', request));
+  await owner('request_decision', request);
+  assert.equal((await a('review_queue', focus)).total, 2);
+  assert.equal((await a('library_status')).approvedExperiences, 1);
+  await sync([{ ...files[0], text: 'New dispatch.' }, files[1]]);
+  const stale = await a('review_queue', focus);
+  assert.deepEqual([stale.total, stale.groups, stale.held, stale.items.length], [0, 0, 2, 0]);
+  assert.equal((await other('review_queue', focus)).held, 0);
+  const full = await a('review_queue', { type: 'experience' });
+  assert.equal(full.total, 2);
+  assert.ok(full.items.every((row: { recheck?: string }) => row.recheck === 'version'));
+  await assert.rejects(() => owner('request_decision', { ...request, id: left.id }));
+  await owner('request_decision', { ...request, id: left.id, action: 'discard' });
+  assert.equal((await a('review_queue', focus)).held, 1);
+});
+
 test('capabilities are bound by the host and owner-only readings cannot enter any tool', async (t) => {
   const { db, a, other, host, count } = fixture(t);
   const read = host({ project: 'demo', readOnly: true });
@@ -311,6 +379,12 @@ test('task reports stay in the project and a later challenge triggers rechecking
   const lesson = (await b('find_experience', { query: 'handover' })).evidence[0];
   assert.match(lesson.location, /反例/);
   assert.doesNotMatch(lesson.text, /Batch 2/);
+  const eligible = await b('find_experience', { query: 'handover', currentOnly: true });
+  assert.deepEqual(eligible.evidence, []);
+  assert.equal(eligible.info.experienceCount, 0);
+  const overview = await b('library_status');
+  assert.equal(overview.currentExperiences, 0);
+  assert.equal(overview.recheckExperiences, 1);
   await sync([{ path, text: 'Corrected' }]);
   assert.equal((await b('handoff')).recheck, 1);
   await sync([source]);
@@ -333,6 +407,107 @@ test('the rehearsal tests a second handoff with a new file and writes nothing to
   assert.ok(result.steps.length >= 5);
   assert.equal(count(), first);
   assert.deepEqual((await host()('library_status')).projects, []);
+});
+
+test('a later source fans out to edited topics and names other studies without refiling them', async (t) => {
+  const { host, a, other, count, db } = fixture(t);
+  const read = host({ project: 'demo', readOnly: true });
+  const study = async (topic: string, agent = a) => {
+    const request = { type: 'study', topic };
+    const packet = await agent('prepare_draft', request);
+    return agent('submit_draft', {
+      ...request,
+      token: packet.token,
+      data: {
+        intro: 'Editorial text only. Do not index me.',
+        sections: [
+          {
+            heading: 'Pin',
+            body: 'Old-only-finding',
+            refs: packet.documents.map(
+              (doc: { key: string; parts: { n: number }[] }) => doc.key + '#' + doc.parts[0].n,
+            ),
+          },
+        ],
+      },
+    });
+  };
+  const original = async (name: string, agent = a) => {
+    const path = 'Methods/' + name;
+    await agent('ingest', { path: name + '.md', data: { text: name + ' baseline.', topics: [path] } });
+    await study(path, agent);
+    return path;
+  };
+  const grpo = await original('GRPO'),
+    entropy = await original('Entropy'),
+    methods = await original('Training');
+  await original('Sandbox');
+  await original('OtherProject', other);
+  const incoming = await a('ingest', {
+    path: 'paper.json',
+    data: {
+      topics: ['Methods/DAPO', grpo, entropy],
+      messages: [
+        { role: 'system', content: 'Sandbox.' },
+        { role: 'user', content: 'Compare GRPO and Entropy.' },
+        { role: 'assistant', content: 'Training also touches OtherProject and SandboxPlus.' },
+      ],
+    },
+  });
+  const oldCount = count();
+  const { name, ...args } = incoming.wiki;
+  const diff = await read(name, args);
+  assert.equal(diff.navigationOnly, true);
+  assert.deepEqual(diff.items.map((x: { path: string }) => x.path).sort(), [grpo, entropy].sort());
+  assert.equal(diff.items[0].first.part, 2);
+  assert.deepEqual(diff.mentions, [{ path: methods, part: 3 }]);
+  assert.doesNotMatch(JSON.stringify(diff), /Old-only-finding|Editorial text|Sandbox|OtherProject/);
+  assert.equal((await read('browse_topics', { updates: true, topic: grpo })).total, 1);
+  assert.equal((await read('browse_topics', { topic: methods })).total, 1);
+  assert.equal((await read('find_knowledge', { query: 'Old-only-finding' })).evidence.length, 0);
+  assert.equal((await other('browse_topics', { updates: true })).total, 0);
+  await assert.rejects(other(name, args));
+  assert.equal(count(), oldCount);
+  const personal = archiveReading(db, {
+    name: 'personal.txt',
+    bytes: Buffer.from('Sealed reference to GRPO'),
+  });
+  await assert.rejects(read(name, { ...args, id: personal.id }));
+  const packet = await read('prepare_draft', { type: 'study', topic: grpo });
+  assert.equal(packet.delta.mode, 'supplement');
+  assert.doesNotMatch(JSON.stringify(packet), /Sandbox\.|Old-only-finding|Editorial text|Sealed reference/);
+  assert.equal((await study(grpo)).status, 'draft');
+  assert.equal((await read(name, args)).total, 1);
+  assert.equal((await read('find_knowledge', { query: 'Old-only-finding' })).evidence.length, 0);
+});
+
+test('a mixed project study cannot disclose past or current membership in a scoped change list', async (t) => {
+  const { host, a, other } = fixture(t);
+  const topic = 'Shared path';
+  const doc = await a('ingest', { path: 'a.md', data: { text: 'publicly shared terms', topics: [topic] } });
+  await other('ingest', { path: 'b.md', data: { text: 'foreign library entry', topics: [topic] } });
+  const all = host();
+  const packet = await all('prepare_draft', { type: 'study', topic });
+  await all('submit_draft', {
+    type: 'study',
+    topic,
+    token: packet.token,
+    data: {
+      intro: 'Cross-project draft',
+      sections: [
+        { heading: 'Outline', body: 'Unsuitable for either project alone.', refs: ['S1#1', 'S2#1'] },
+      ],
+    },
+  });
+  await a('ingest', { path: 'more.md', data: { text: 'New evidence', topics: [topic] } });
+  assert.equal((await all('browse_topics', { updates: true })).total, 1);
+  assert.equal((await a('browse_topics', { updates: true })).total, 0);
+  assert.equal((await other('browse_topics', { updates: true })).total, 0);
+  const { name, ...args } = doc.wiki;
+  assert.deepEqual((await a(name, args)).mentions, []);
+  await other('ingest', { path: 'b.md', data: { text: 'Other topic now', topics: ['Different'] } });
+  assert.equal((await a('browse_topics', { updates: true })).total, 0);
+  await assert.rejects(a('prepare_draft', { type: 'study', topic }));
 });
 
 test('a submitted study and research journal are reviewable without granting execution rights', async (t) => {

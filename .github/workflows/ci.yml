@@ -1,0 +1,42 @@
+name: Verify the personal library
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  local:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-26-intel]
+        node: ['24.12.0', '26.x']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-fund --no-audit
+      - run: npm run verify
+      - name: Check every tracked byte and rebuild from exported source
+        run: |
+          npm run release:source -- --check-index --out "$RUNNER_TEMP/library-export"
+          cd "$RUNNER_TEMP/library-export"
+          shasum -a 256 -c SHA256SUMS
+          tar -xzf agentic-personal-library.tar.gz
+          cd agentic-personal-library
+          npm ci --ignore-scripts --no-fund --no-audit
+          npm run verify

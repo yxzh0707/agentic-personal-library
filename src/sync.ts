@@ -16,7 +16,7 @@ import { basename, extname, join, resolve, sep } from 'node:path';
 import { textInput, uploadLimit } from './intake.ts';
 import { digest, topicLabels } from './knowledge.ts';
 import { vaultStamp } from './read-model.ts';
-import { guardReading, hasReadings } from './personal.ts';
+import { guardPassages, guardReading, hasReadings } from './personal.ts';
 import { ensure, fields } from './parse.ts';
 import { projectLink, projectState } from './projects.ts';
 import { insertBatch, prepareInput, tx, writeEvent } from './storage.ts';
@@ -214,6 +214,7 @@ export async function syncProject(db: DatabaseSync, project: string, input: unkn
     }
     const doc = textInput({ name: basename(path), base64: bytes.toString('base64'), topics });
     const data = await prepareInput({ ...doc, linked: projectLink(project, path) });
+    if (personal) guardPassages(db, data.parsed.parts);
     ensure(
       !(data.parsed.parts.length === 1 && /^https?:\/\/\S+$/iu.test(data.parsed.parts[0].text.trim())),
       '仅有网址，请先交付原文',
@@ -228,7 +229,12 @@ export async function syncProject(db: DatabaseSync, project: string, input: unkn
       warnings: data.parsed.warnings,
     });
   }
-  const missing = new Set(rows.filter((r) => r.change === 'missing').map((r) => r.previous));
+  const visible = new Set(state.rows.filter((s) => available(s.status)).map((s) => s.id));
+  const missing = new Set(
+    rows
+      .filter((r) => r.change === 'missing' && r.previous && visible.has(r.previous))
+      .map((r) => r.previous),
+  );
   for (const row of rows)
     if (row.change === 'added') {
       const prior = state.rows.filter((r) => r.sha === row.sha && missing.has(r.id));
@@ -240,6 +246,14 @@ export async function syncProject(db: DatabaseSync, project: string, input: unkn
     (r) => r.change !== 'unchanged' && (r.change !== 'blocked' || r.previous !== r.id),
   );
   const token = digest(JSON.stringify([initial, rows, skipped]));
+  // A blocked edition is still authoritative internally. Do not disclose
+  // its identity, fingerprint or prior location in either response.
+  function publicChange({ previous, ...row }: Row) {
+    const prior = previous && visible.has(previous) ? { previous } : {};
+    if (row.change === 'blocked') return { path: mounted ? '' : row.path, change: row.change, ...prior };
+    if (row.change === 'missing' && mounted && !prior.previous) return { path: '', change: row.change };
+    return { ...row, ...prior };
+  }
   const report = {
     project,
     scanned: seen.size,
@@ -247,8 +261,8 @@ export async function syncProject(db: DatabaseSync, project: string, input: unkn
     unchanged: rows.filter((r) => r.change === 'unchanged').length,
     blocked: rows.filter((r) => r.change === 'blocked').length,
     changed: changed.length,
-    changes: rows.filter((r) => r.change !== 'unchanged'),
-    recheck: changed.flatMap((r) => (r.previous ? [r.previous] : [])),
+    changes: rows.filter((r) => r.change !== 'unchanged').map(publicChange),
+    recheck: changed.flatMap((r) => (r.previous && visible.has(r.previous) ? [r.previous] : [])),
   };
   if (v.token === undefined)
     return {

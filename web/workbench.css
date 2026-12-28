@@ -592,6 +592,12 @@ kbd {
 .list-options .quiet {
   font-size: 12px;
 }
+.review-help {
+  margin: 8px var(--gutter) 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
 .review-links {
   display: flex;
   gap: 8px;

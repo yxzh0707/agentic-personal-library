@@ -53,6 +53,94 @@ function output(prompt: string) {
   };
 }
 
+test('a named work folder selects synced originals and cannot turn them into adopted feedback', async (t) => {
+  const { db, dir, add, tool, pick } = vault(t);
+  const target = await add(
+    'Task 4/Work logs/proof.md',
+    'Reviewed the matte proof and kept the last label.',
+  );
+  const prior = await add('Task 4/Work logs/return.md', 'Original check differed.');
+  const current = await add('Task 4/Work logs/return.md', 'Replacement proof from production.');
+  const nearby = await add('Task 14/Work logs/foo.md', 'Task 4/Work logs is printed on the old carton.');
+  const foreign = await add('Task 4/Work logs/outside.md', 'Do not expose this other team.', 'desk2');
+  const host = tool({ project: 'desk', readOnly: true });
+  const packet = await host('handoff');
+  const shelf = filing(db, dir)[target.id].path;
+  assert.ok(shelf.endsWith('Task 4/Work logs'));
+  assert.equal(packet.total.reports, 0);
+  assert.equal(packet.total.lessons, 0);
+  assert.equal(packet.workFiles.count, 3);
+  assert.equal(packet.workFiles.total, 2);
+  assert.equal(packet.workFiles.items.find((r: { shelf: string }) => r.shelf === shelf).files, 2);
+  assert.ok(!JSON.stringify(packet).includes(foreign.id));
+  assert.equal((await host('handoff', { task: 'unrelated' })).workFiles, undefined);
+  const expected = [target.id, current.id].sort();
+  const ids = (rows: { id: string }[]) => rows.map((r) => r.id).sort();
+  for (const query of [shelf, 'task 4/work logs', 'Task ４ / Work logs', 'Summarize Task 4/Work logs']) {
+    assert.deepEqual(ids((await host('list_sources', { query })).sources), expected);
+    const result = await host('find_sources', { query });
+    assert.deepEqual(ids(result.evidence), expected);
+    assert.ok(
+      result.evidence.every(
+        (e: { kind: string; match: string }) => e.kind === 'source' && e.match === 'preview',
+      ),
+    );
+    const brief = await host('research_brief', { goal: query });
+    assert.deepEqual(ids(brief.originals), expected);
+    assert.equal(brief.coverage.available, 2);
+    assert.deepEqual(brief.experience, []);
+  }
+  const query = 'Task 4/Work logs';
+  assert.deepEqual(
+    ids(
+      (
+        await host('find_sources', {
+          query,
+          currentOnly: true,
+          documentIds: [prior.id, nearby.id, foreign.id, current.id],
+        })
+      ).evidence,
+    ),
+    [current.id],
+  );
+  for (const goal of ['Task 7/Work logs', 'Summarize Task 7/Work logs']) {
+    assert.deepEqual((await host('list_sources', { query: goal })).sources, []);
+    assert.deepEqual((await host('find_sources', { query: goal })).evidence, []);
+    assert.deepEqual((await host('research_brief', { goal })).originals, []);
+  }
+  const cn = await add('第4组/工作回传/记录.txt', '只记录了当时的结果。');
+  await add('第14组/工作回传/记录.txt', '这个原文提到了第4组的工作回传。');
+  assert.deepEqual(ids((await host('find_sources', { query: '请总结第4组的工作回传。' })).evidence), [
+    cn.id,
+  ]);
+  assert.deepEqual((await host('find_sources', { query: '第24组的工作回传' })).evidence, []);
+  adjustFiling(db, dir, { items: [pick(target.id)], view: 'read', path: 'Review/Released' });
+  assert.deepEqual(ids((await host('find_sources', { query })).evidence), [current.id]);
+  assert.deepEqual(ids((await host('find_sources', { query: 'Review/Released' })).evidence), [target.id]);
+  assert.equal((await host('handoff')).workFiles.count, 4);
+  assert.equal((await host('review_queue', { type: 'experience' })).total, 0);
+});
+
+test('identically named work folders under separate channels require a full path before reading', async (t) => {
+  const { db, dir, add, tool } = vault(t);
+  const a = await add('Red/Shift 8/Work logs/check.md', 'Red finding.');
+  const b = await add('Blue/Shift 8/Work logs/check.md', 'Blue finding.');
+  const inspect = tool({ project: 'desk', readOnly: true });
+  const query = 'Shift 8/Work logs';
+  const listed = await inspect('list_sources', { query });
+  assert.equal(listed.sources.length, 2);
+  assert.deepEqual((await inspect('find_sources', { query })).evidence, []);
+  const ambiguous = await inspect('research_brief', { goal: query });
+  assert.equal(ambiguous.originals.length, 0);
+  assert.ok(ambiguous.checks.some((check: { code: string }) => check.code === 'ambiguous_shelf'));
+  for (const d of [a, b]) {
+    const shelf = filing(db, dir)[d.id].path;
+    const result = await inspect('find_sources', { query: shelf });
+    assert.equal(result.evidence.length, 1);
+    assert.equal(result.evidence[0].id, d.id);
+  }
+});
+
 test('projects, branches, tasks and versions are a reversible view, never source rewrites', async (t) => {
   const { db, dir, add, pick, tool } = vault(t);
   writeFileSync(

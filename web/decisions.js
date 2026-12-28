@@ -127,7 +127,7 @@ function reviewButtons(item, type = item.refs ? 'experience' : 'source', managed
             : d.reviewState === 'raw'
               ? ['discard', 'source']
               : ['discard', 'source', 'park', 'approve']
-          : type === 'observation' && d.recheck
+          : (type === 'observation' || type === 'experience') && d.recheck
             ? ['discard']
             : ['discard', 'approve']
         : status === 'draft'
@@ -256,4 +256,148 @@ function installReview({ onChange, onError, reader = false }) {
   });
 }
 
+// Local, opt-in review. No draft becomes a chat turn, an instruction or
+// a search result. A pass ends after one decision; skipping never writes.
+export function lessonReview(cite, roleLabel) {
+  let key,
+    query = '',
+    requested,
+    part = 1,
+    current = '',
+    done = false,
+    serial = 0;
+  function mount(root, scope, restricted) {
+    const { project, document: id, topic } = scope;
+    const target = { project, document: id, topic };
+    const nextKey = JSON.stringify(target);
+    if (key !== nextKey || restricted || requested !== undefined) {
+      key = nextKey;
+      query = restricted ? '' : (requested ?? '');
+      requested = undefined;
+      part = 1;
+      current = '';
+      done = false;
+    }
+    serial++;
+    if (restricted) {
+      root.innerHTML = `<p class="agent-none">${tr('离开仅供本人阅读的原件后再审阅经验。')}</p>`;
+      return;
+    }
+    root.innerHTML = `<form class="lesson-filter" role="search">
+      <input type="search" autocomplete="off" maxlength="350" placeholder="${tr('任务关键词，留空看当前范围')}" aria-label="${tr('筛选待审经验')}" value="${esc(query)}">
+      <button class="secondary" type="submit">${tr('筛选')}</button></form>
+      <div class="lesson-pick" aria-live="polite"></div>`;
+    const result = $('.lesson-pick', root);
+    const field = $('input', root);
+    const move = (n, label) =>
+      `<button type="button" class="quiet" data-review-part="${n}">${label}</button>`;
+    const show = async () => {
+      const run = ++serial;
+      current = '';
+      if (done) {
+        result.innerHTML = `<section class="lesson-done">${icon('checkCircle', 24)}
+          <h3>${tr('这次就到这里')}</h3><p>${done === 'pause' ? tr('没有改变任何审核状态。需要时再看。') : tr('已处理这一条。其他草稿保持原状。')}</p>
+          ${move(part, tr('再看一条'))}</section>`;
+        return;
+      }
+      result.setAttribute('aria-busy', 'true');
+      result.innerHTML = `<p>${tr('正在核对原件版本')}</p>`;
+      const fetchPart = (n) =>
+        post('action', {
+          name: 'review_queue',
+          type: 'experience',
+          focus: true,
+          ...target,
+          ...(query ? { query } : {}),
+          part: n,
+        });
+      try {
+        let info = await fetchPart(part);
+        if (run !== serial || !root.isConnected) return;
+        if (!info.items.length && info.total && part > 1) {
+          part = 1;
+          info = await fetchPart(1);
+          if (run !== serial || !root.isConnected) return;
+        }
+        const d = info.items[0]?.draft;
+        const held = info.held
+          ? `<p class="lesson-held">${tr('另有 {0} 条引用了旧版，已暂放。可在经验库回看。', info.held)}</p>`
+          : '';
+        if (!d) {
+          result.innerHTML = `<section class="lesson-done"><h3>${tr('这里暂时没有需要你决定的经验')}</h3><p>${tr('普通原件依然可以直接查阅和总结。')}</p>${query ? '<button type="button" class="quiet" data-review-clear>' + tr('清除筛选') + '</button>' : ''}</section>${held}`;
+          return;
+        }
+        current = d.id;
+        const line = (name, text) => `<div><dt>${name}</dt><dd>${esc(text)}</dd></div>`;
+        result.innerHTML = `<div class="lesson-progress">
+          <span>${tr('第 {0} / {1} 组', info.group, info.groups)}</span>
+          <span>${tr('同组第 {0} / {1} 条', part - info.groupStart + 1, info.groupSize)}</span></div>
+          <article><small>${tr('待审经验')} · ${esc(d.topics[0])}</small>
+          <h3>${esc(d.title)}</h3>
+          <dl>${line(tr('下一次怎么做'), d.action)}${line(tr('适用条件'), d.when)}
+          ${line(tr('观察结果'), d.result)}${line(tr('例外与未知'), d.exception)}</dl>
+          <details><summary>${tr('核对 {0} 份原件 · {1} 处引用', info.sourceCount, d.refs.length)}</summary>
+            ${d.refs.map((r) => `<blockquote>${esc(r.quote)}</blockquote>${cite(r.id, r.part, r.title + ' · ' + roleLabel(r.role) + ' · ' + tr('第 {0} 段', r.part), r.revision)}`).join('')}</details>
+          <p class="lesson-note">${tr('只决定这一条。批准后可供 Agent 引用，放弃可在审核记录恢复。')}</p>
+          <div class="lesson-actions"><button type="button" data-pause-review class="quiet">${tr('暂不决定')}</button>${reviewButtons(d, 'experience')}</div></article>
+          <nav aria-label="${tr('浏览其他草稿')}">
+            ${part > 1 ? move(part - 1, tr('上一条')) : ''}
+            ${info.next ? move(info.next, info.next === info.nextGroup ? tr('下一组') : tr('同组下一条')) : ''}
+            ${info.nextGroup && info.nextGroup !== info.next ? move(info.nextGroup, tr('跳过这组')) : ''}
+            ${!info.next && part > 1 ? move(1, tr('回到第一条')) : ''}
+          </nav>${held}`;
+      } catch (err) {
+        if (run === serial && root.isConnected)
+          result.innerHTML = `<p role="alert">${esc(err.message)}</p>${move(part, tr('重试'))}`;
+      } finally {
+        if (run === serial) result.removeAttribute('aria-busy');
+      }
+    };
+    function go(n) {
+      done = false;
+      part = n;
+      root.closest('.agent-body').scrollTop = 0;
+      show();
+    }
+    $('form', root).onsubmit = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      query = field.value.trim();
+      go(1);
+    };
+    result.onclick = (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.hasAttribute('data-pause-review')) {
+        done = 'pause';
+        root.closest('.agent-body').scrollTop = 0;
+        show();
+        return;
+      }
+      if (b.hasAttribute('data-review-clear')) {
+        query = field.value = '';
+        go(1);
+      }
+      if (b.dataset.reviewPart) {
+        field.value = query;
+        go(Number(b.dataset.reviewPart));
+      }
+    };
+    show();
+  }
+  return {
+    mount,
+    start(keywords = '') {
+      requested = keywords;
+    },
+    reviewed(change) {
+      if (
+        change?.type === 'experience' &&
+        change.id === current &&
+        ['approve', 'discard'].includes(change.action)
+      )
+        done = true;
+    },
+  };
+}
 export { reviewButtons, reviewHistory, installReview };

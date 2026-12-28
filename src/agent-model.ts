@@ -5,6 +5,7 @@ import { proposalSchema, studySchema, string, integer, array, object as record }
 import { tools } from './tool-contract.ts';
 import { roles } from './research.ts';
 import { verdicts } from './filing.ts';
+import { uses } from './clusters.ts';
 
 export const operations = [
   'none',
@@ -105,6 +106,17 @@ export const schemas = {
     },
   }),
   organize: proposalSchema,
+  grouping: record({
+    groups: array(
+      record({
+        document: integer,
+        use: { ...string, enum: Object.keys(uses) },
+        theme: string,
+        part: integer,
+        quote: string,
+      }),
+    ),
+  }),
   audit: record({
     findings: array(
       record({

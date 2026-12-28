@@ -2,12 +2,22 @@ import { tr, language } from './locale.ts';
 // Transport-neutral user tools. Read-only clients never receive mutation verbs.
 // The project / filesystem binding comes from the host, outside tool arguments.
 import type { DatabaseSync } from 'node:sqlite';
-import { agentInput, queueRequest, requests } from './agent-input.ts';
+import { agentInput, conditionalIngest, queueRequest, requests } from './agent-input.ts';
 import { runLibraryTool, scopeOf } from './agent-tools.ts';
 import { localBrief } from './brief.ts';
-import { projectId, projectLink, projectRows, sourceReview, legacyNote, projectState } from './projects.ts';
+import {
+  projectId,
+  projectLink,
+  projectRows,
+  sourceReview,
+  sourceVersion,
+  legacyNote,
+  projectState,
+} from './projects.ts';
 import { feedback, feedbackOptions, handoff, proposeFromFeedback } from './feedback.ts';
+import { readTrial } from './trials.ts';
 import { syncProject } from './sync.ts';
+import { contractLimits } from './agent-protocol.ts';
 import { ensure, fields, validText } from './parse.ts';
 import { applyCluster, entries, preview, principles, proposeBatch, stance, viewParts } from './storage.ts';
 import { sourceDirectory, visible } from './reading.ts';
@@ -22,10 +32,10 @@ import {
   saveReflection,
 } from './reflection.ts';
 import { studyPacket, proposeStudy } from './studies.ts';
-import { scopeFor, studyIndex, studyList, studyUpdates } from './study-index.ts';
-import { kinds, englishKinds } from './knowledge.ts';
+import { scopeFor, studyIndex, studyList, studyUpdates, studyChanges } from './study-index.ts';
+import { kinds, englishKinds, fold } from './knowledge.ts';
 import { groupPlans } from './semantic.ts';
-import { appendExperiments, experiments, guardResearch, previewExperiments } from './experiments.ts';
+import { appendExperiments, experiments, previewExperiments } from './experiments.ts';
 import { experimentFrontier } from './experiment-frontier.ts';
 import { experimentSchema } from './experiment-format.ts';
 import { strategyShelf, strategyStatus } from './strategies.ts';
@@ -33,8 +43,11 @@ import { reviewDesk, reviewHistory } from './review-desk.ts';
 import { bookmark, collections } from './collection.ts';
 import { auditPacket, auditQueue, saveAudit } from './audit.ts';
 import { filing } from './filing.ts';
+import { clusterDirectory, groupingPacket, saveGroups } from './clusters.ts';
 
-import { checkedTool, inspectTools, ownerTypes, type Binding } from './tool-contract.ts';
+import { checkedTool, inspectTools, ownerTypes, agentManifest, type Binding } from './tool-contract.ts';
+import { verifySources } from './source-check.ts';
+import { guardMaterial } from './personal.ts';
 export { agentManifest, maxToolBytes, type Binding } from './tool-contract.ts';
 
 type Props = Record<string, unknown>;
@@ -88,6 +101,8 @@ function status(db: DatabaseSync, dir: string, project?: string) {
     topics: studyIndex(db, dir, docs).tree.size,
     approvedExperiences: lessons.filter((e) => e.status === 'approved').length,
     pendingExperiences: lessons.filter((e) => e.status === 'pending').length,
+    currentExperiences: lessons.filter((e) => e.status === 'approved' && !e.recheck).length,
+    recheckExperiences: lessons.filter((e) => e.status === 'approved' && !!e.recheck).length,
     observations: observations(db, true).filter((o) => o.refs.every(included) && o.status === 'pending')
       .length,
     ...(!project ? { reflection: reflectionInfo(db).enabled } : {}),
@@ -96,7 +111,86 @@ function status(db: DatabaseSync, dir: string, project?: string) {
     ),
   };
 }
+// A review is opt-in. Neither the answer pipeline nor ordinary experience
+// search consumes these proposals. Group original revisions, not claims.
+function focusedReview(db: DatabaseSync, project: string | undefined, v: Props) {
+  ensure(v.type === 'experience' && v.id === undefined, '逐条审阅请指定经验类型，不要同时指定草稿编号');
+  const included = inProject(db, project);
+  const topic = v.topic === undefined ? undefined : validText(v.topic, 180, '主题');
+  const document = v.document === undefined ? undefined : validText(v.document, 20, '原件编号');
+  const query = v.query === undefined ? '' : fold(validText(v.query, 350, '任务关键词'));
+  const terms = query ? [...new Set(query.split(/\s+/u))] : [];
+  const matches = (text: string) => {
+    const tokens = new Set(text.match(/[a-z0-9]+/g));
+    return (term: string) => (/^[a-z0-9]+$/.test(term) ? tokens.has(term) : text.includes(term));
+  };
+  const part = v.part ?? 1;
+  ensure(typeof part === 'number' && Number.isSafeInteger(part) && part > 0, '起点从 1 开始');
+
+  let held = 0;
+  const eligible = [];
+  for (const e of experiences(db, true)) {
+    if (e.status !== 'pending' || !e.refs.every(included)) continue;
+    if (document && !e.refs.some((r) => r.id === document)) continue;
+    if (topic && !e.topics.some((t) => t === topic || t.startsWith(topic + '/'))) continue;
+    // An irrelevant nudge costs attention. Prefer no result to a fuzzy match.
+    let score = 0;
+    if (terms.length) {
+      const primary = fold([e.title, e.when, e.action].join('\n'));
+      const main = matches(primary);
+      const context = matches(
+        fold([e.result, e.exception, ...e.topics, ...e.refs.map((r) => r.title)].join('\n')),
+      );
+      if (!terms.every((t) => main(t) || context(t))) continue;
+      score = terms.filter(main).length + (primary.includes(query) ? terms.length : 0);
+    }
+    if (e.recheck) {
+      held++;
+      continue;
+    }
+    const files = [...new Set(e.refs.map((r) => r.id + '@' + r.revision))].sort();
+    eligible.push({ draft: e, key: files.join(','), files: files.length, score });
+  }
+  // Keep most recent first for ties. The scope filter runs before computing
+  // the counts, including when a draft cites more than one project.
+  eligible.sort((a, b) => b.score - a.score);
+  const groups = Map.groupBy(eligible, (row) => row.key);
+  const stats = {
+    total: eligible.length,
+    groups: groups.size,
+    held,
+    policy: tr('只供本人逐条审阅。共用原件不代表结论一致。换版草稿单列，未经采纳不得作为经验使用。'),
+  };
+  let start = 1,
+    group = 0;
+  for (const rows of groups.values()) {
+    group++;
+    const end = start + rows.length;
+    if (part < end) {
+      const { draft, files } = rows[part - start];
+      return {
+        ...stats,
+        part,
+        group,
+        groupStart: start,
+        groupSize: rows.length,
+        sourceCount: files,
+        items: [{ type: 'experience', id: draft.id, status: draft.status, title: draft.title, draft }],
+        next: part < eligible.length ? part + 1 : undefined,
+        nextGroup: end <= eligible.length ? end : undefined,
+      };
+    }
+    start = end;
+  }
+  return { ...stats, items: [] };
+}
+
 function drafts(db: DatabaseSync, dir: string, project: string | undefined, v: Props) {
+  if (v.focus === true) return focusedReview(db, project, v);
+  ensure(
+    v.query === undefined && v.topic === undefined && v.document === undefined,
+    '按任务筛选经验请启用逐条审阅',
+  );
   const included = inProject(db, project);
   const match = (type: string, id: string) => (!v.type || v.type === type) && (!v.id || v.id === id);
   const rows: unknown[] = [];
@@ -127,6 +221,7 @@ function drafts(db: DatabaseSync, dir: string, project: string | undefined, v: P
         id: e.id,
         title: e.title,
         status: e.status,
+        ...(e.recheck ? { recheck: e.recheck } : {}),
         ...(v.id ? { draft: e } : {}),
       });
   for (const o of observations(db, true))
@@ -169,6 +264,39 @@ function processDraft(
   const data = v.data;
   ensure(!submit || (data && typeof data === 'object' && !Array.isArray(data)), '请提供草稿 data');
   const token = () => validText(v.token, 128, '预览版本');
+  let batchIds: string[] | undefined;
+  if (v.batchIds !== undefined) {
+    const ids = v.batchIds;
+    ensure(
+      v.type === 'grouping' &&
+        v.id === undefined &&
+        Array.isArray(ids) &&
+        ids.length >= 1 &&
+        ids.length <= contractLimits.groupingSources &&
+        new Set(ids).size === ids.length &&
+        ids.every((id) => typeof id === 'string' && /^[a-f0-9]{20}$/.test(id)),
+      '请用 batchIds 为本次 Wiki 分组选定 1 到 500 份不同原件。',
+    );
+    batchIds = ids;
+  }
+  if (v.type === 'grouping') {
+    const id = v.id === undefined ? undefined : localSource(db, v.id, project).id;
+    const topic = v.topic === undefined ? undefined : validText(v.topic, 180, '主题');
+    const packet = groupingPacket(db, dir, { project, topic, id, batchIds });
+    if (!submit)
+      return packet
+        ? {
+            navigationOnly: true,
+            token: packet.token,
+            remaining: packet.remaining,
+            prompt: packet.prompt,
+            documents: packet.items.map((r) => r.id),
+            format: tr('沿用相同范围和 token，提交 data.groups。只更新 Wiki 分组，不写入原件或结论。'),
+          }
+        : { waiting: false };
+    ensure(packet && packet.token === token(), '批次已更新，请重新读取');
+    return saveGroups(db, dir, packet, data);
+  }
   if (v.type === 'audit') {
     const id = v.id === undefined ? undefined : localSource(db, v.id, project).id;
     const topic = v.topic === undefined ? undefined : validText(v.topic, 180, '主题');
@@ -232,26 +360,21 @@ function processDraft(
   if (v.type === 'study') {
     const path = validText(v.topic, 180, '主题');
     if (!submit) {
-      const packet = studyPacket(db, dir, path, v.full === true);
-      ensure(
-        !project || packet.documents.every(inProject(db, project)),
-        '专题含其他项目资料，请选择本项目独立的子主题',
-      );
+      const packet = studyPacket(db, dir, path, v.full === true, project);
       return {
         ...packet,
-        format: tr(
-          'data 含 intro、sections。每节含 heading、body、refs。用 S1#2 形式的原段。每份资料至少一处引用。保留 topic、full 和 token。',
-        ),
+        format:
+          tr(
+            'data 含 intro、sections。每节含 heading、body、refs。用 S1#2 形式的原段。每份资料至少一处引用。保留 topic、full 和 token。',
+          ) +
+          (packet.delta
+            ? tr(
+                ' 有变动时对照 added、revised 和 retained 的原段，说明条件变化与分歧。previousPins 只供回查。看不到的旧结论不可猜测。',
+              )
+            : ''),
       };
     }
-    if (project) {
-      const current = studyPacket(db, dir, path, v.full === true);
-      ensure(
-        current.token === token() && current.documents.every(inProject(db, project)),
-        '请重新核对项目和专题版本',
-      );
-    }
-    return proposeStudy(db, dir, path, token(), data, v.full === true);
+    return proposeStudy(db, dir, path, token(), data, v.full === true, project);
   }
   ensure(!project, '项目连接不能处理全库增量观察');
   ensure(v.type === 'observation', '不支持该类草稿');
@@ -523,6 +646,8 @@ async function ingest(db: DatabaseSync, project: string | undefined, v: Props) {
       typeof data.note === 'string' && !data.note.trim().startsWith(legacyNote),
       '请使用独立的项目字段',
     );
+  if (v.condition !== undefined)
+    return conditionalIngest(db, data, projectLink(project, v.path), v.condition);
   if (data.requestId !== undefined)
     ensure(
       requests(db).some((r) => r.requestId === data.requestId && r.project === project),
@@ -532,6 +657,7 @@ async function ingest(db: DatabaseSync, project: string | undefined, v: Props) {
     data.ask !== undefined ||
     (data.url !== undefined &&
       data.text === undefined &&
+      data.messages === undefined &&
       data.base64 === undefined &&
       data.clip === undefined &&
       data.twitter === undefined);
@@ -545,7 +671,50 @@ async function ingest(db: DatabaseSync, project: string | undefined, v: Props) {
 
 export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown, binding: Binding = {}) {
   const { name, args } = checkedTool(input, binding);
-  if (name !== 'rehearse_feedback') guardResearch(db, args);
+  if (name === 'read_trial') return readTrial(db, projectId(binding.project), args.id);
+  // Checking private, missing or out-of-scope references must produce the
+  // same unavailable result. The checker applies its guard inside the snapshot.
+  if (name === 'verify_sources') {
+    return verifySources(
+      db,
+      dir,
+      binding.project ? { project: binding.project } : scopeOf(args.scope),
+      args.refs,
+    );
+  }
+  // Resolve opaque ids only through the ordinary live-source view. A hidden
+  // id must fail exactly like an unknown one, including through document_info.
+  if (name === 'read_source' && typeof args.document === 'string')
+    ensure(visible(db, args.document), '原文不在当前范围');
+  if (name === 'document_info')
+    ensure(typeof args.id === 'string' && visible(db, args.id), '该原件不在可用范围');
+  if (args.scope && typeof args.scope === 'object' && Object.hasOwn(args.scope, 'document')) {
+    const id = (args.scope as Props).document;
+    ensure(typeof id === 'string' && visible(db, id), '这份资料不在助手可用范围内');
+  }
+  if (name === 'ingest') {
+    const sourceId = (args.data as Props | null)?.sourceId;
+    if (sourceId !== undefined)
+      ensure(typeof sourceId === 'string' && visible(db, sourceId), '该原件不在可用范围');
+  }
+  // Search ids are addresses, not text. Validate them in runLibraryTool
+  // and intersect them with the readable directory before ranking. Probing
+  // a hidden id must be indistinguishable from probing a nonexistent one.
+  if (
+    name === 'find_sources' ||
+    name === 'find_experience' ||
+    ((name === 'prepare_draft' || name === 'submit_draft') && args.type === 'grouping')
+  ) {
+    const { documentIds: _, batchIds: _batch, ...material } = args;
+    guardMaterial(db, material);
+  } else if (name === 'ingest' && args.condition !== undefined) {
+    // A handoff digest is an opaque version, never material to ingest.
+    const { condition: _, ...material } = args;
+    guardMaterial(db, material);
+  } else if (name !== 'rehearse_feedback' && name !== 'feedback') {
+    // The feedback write checks the whole payload under the write lock.
+    guardMaterial(db, args);
+  }
   if (Object.hasOwn(inspectTools, name)) {
     const scope = binding.project ? { project: binding.project } : scopeOf(args.scope);
     return runLibraryTool(db, dir, { name, ...args, scope });
@@ -553,6 +722,7 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
   const { project: requested, ...v } = args;
   const selected = binding.project ?? (requested === undefined ? undefined : projectId(requested));
   const needProject = () => projectId(selected);
+  const projectArgs = selected && !binding.project ? { project: selected } : {};
   switch (name) {
     case 'research_brief':
       return localBrief(db, dir, v.goal, selected ? { project: selected } : v.scope, v.budget);
@@ -560,6 +730,7 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
       return (await import('./feedback.ts')).rehearseFeedback();
     case 'library_status':
       return {
+        contract: agentManifest(binding).contract,
         ...status(db, dir, selected),
         access: {
           mode: binding.readOnly ? 'read-only' : 'contribute',
@@ -599,6 +770,7 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
       return {
         id: d.id,
         sha: d.sha,
+        sourceVersion: sourceVersion({ ...d, ...state }),
         title: d.title,
         topics: d.content.topics,
         revision: d.revision,
@@ -631,6 +803,19 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
       };
     }
     case 'browse_topics': {
+      if (v.groups === true || v.group !== undefined) {
+        ensure(!v.updates && v.id === undefined, '请分别查询 Wiki 分组和专题变动。');
+        const topic = v.topic === undefined ? undefined : validText(v.topic, 180, '主题');
+        const group = v.group === undefined ? undefined : validText(v.group, 24, '分组');
+        const records = clusterDirectory(db, dir, { project: selected, topic }, group);
+        return { navigationOnly: true, ...paginate<unknown>(records, v.part) };
+      }
+      if (v.updates === true || v.id !== undefined) {
+        const id = v.id === undefined ? undefined : localSource(db, v.id, selected).id;
+        const topic = v.topic === undefined ? undefined : validText(v.topic, 180, '主题');
+        const { items, ...report } = studyChanges(db, dir, { project: selected, id, topic });
+        return { ...report, ...paginate(items, v.part) };
+      }
       const docs = sourceDirectory(db, dir).filter((d) => !selected || d.linked?.project === selected);
       const index = studyIndex(db, dir, docs);
       if (v.topic === undefined)
@@ -672,18 +857,70 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
     case 'prepare_draft':
     case 'submit_draft':
       return processDraft(db, dir, selected, v, name === 'submit_draft');
-    case 'ingest':
-      return ingest(db, selected, v);
-    case 'sync_project':
-      return syncProject(db, needProject(), v, binding.folder);
+    case 'ingest': {
+      const result = await ingest(db, selected, v);
+      // Keep source receipts cheap and stable on replay. Resolve updates at
+      // read time so this hint cannot go stale or fail a successful write.
+      if ('type' in result && result.type === 'source' && 'id' in result)
+        return {
+          ...result,
+          wiki: { name: 'browse_topics', updates: true, id: result.id, ...projectArgs },
+          grouping: { name: 'prepare_draft', type: 'grouping', id: result.id, ...projectArgs },
+        };
+      return result;
+    }
+    case 'sync_project': {
+      const result = await syncProject(db, needProject(), v, binding.folder);
+      if (!result.applied || !result.changed) return result;
+      // Follow the receipt to process just this delivery, even if unrelated
+      // sources arrive while the calling workflow is waiting for the agent.
+      const batchIds = result.changes.flatMap((r) =>
+        'id' in r && r.id && ['added', 'changed', 'restored'].includes(r.change) ? [r.id] : [],
+      );
+      return {
+        ...result,
+        wiki: { name: 'browse_topics', updates: true, ...projectArgs },
+        ...(batchIds.length
+          ? { grouping: { name: 'prepare_draft', type: 'grouping', batchIds, ...projectArgs } }
+          : {}),
+      };
+    }
     case 'handoff': {
       const { references, ...rest } = v;
-      if (!references) return handoff(db, needProject(), rest);
+      if (!references) {
+        const project = needProject();
+        const packet = handoff(db, project, rest);
+        if (!packet.total.files || rest.task !== undefined || rest.query !== undefined) return packet;
+        // File imports have no task-feedback event. Expose a bounded index of
+        // the folded originals without copying them into reports or lessons.
+        const { rows, active } = projectState(db, project);
+        const index = filing(db, dir);
+        const groups = new Map<string, number>();
+        let count = 0;
+        for (const row of rows) {
+          const f = index[row.id];
+          if (!active(row) || !f?.fold || !f.path) continue;
+          groups.set(f.path, (groups.get(f.path) ?? 0) + 1);
+          count++;
+        }
+        if (!count) return packet;
+        const paths = [...groups].map(([shelf, files]) => ({ shelf, files }));
+        return {
+          ...packet,
+          workFiles: {
+            count,
+            ...paginate(paths, rest.part, 10),
+            policy: tr(
+              '收起的原件可能含工作回传。按 shelf 在本项目用 list_sources 列出当前原件，find_sources 查看原段。仅供查证，业务状态须另核。',
+            ),
+          },
+        };
+      }
       ensure(!Object.keys(rest).length, '仅查引用时无需任务和页码');
       return feedbackOptions(db, needProject());
     }
     case 'feedback':
-      return feedback(db, needProject(), v);
+      return feedback(db, needProject(), v, !!binding.project);
     case 'experiment_handoff': {
       const p = needProject();
       if (v.id !== undefined) return experiments(db, p, { id: validText(v.id, 120, '实验编号') });

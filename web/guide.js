@@ -67,7 +67,7 @@ function guideHTML(p, byId, sourceTitle, summary) {
   ${(g.course || []).map((step, i) => `<button data-jump="chapter-${i}"><small>${String(i + 1).padStart(2, '0')}</small>${esc(step.label)}</button>`).join('')}
   ${g.comparison ? `<button data-jump="guide-comparison">${tr('对照表')}</button>` : ''}<button data-jump="guide-steps">${tr('判断顺序')}</button>${cases ? `<button data-jump="guide-cases">${tr('案例对照')}</button>` : ''}${g.applications.length ? `<button data-jump="guide-uses">${tr('如何应用')}</button>` : ''}<button data-jump="source-notes">${sourceTitle} ${icon('next', 13)}</button></nav>
   <header id="guide-overview" class="guide-hero${p.art ? ' with-chart' : ''}">
-    <div><div class="study-type">${esc(p.path.split('/').at(-1))}<i></i>${p.info.reviewOnly ? tr('专题草稿 · 待审阅') : tr('专题 · 已审核')}${p.info.coverage === 'selected' ? ` · ${tr('依据选段')}` : ''}</div>
+    <div><div class="study-type">${esc(p.path.split('/').at(-1))}<i></i>${p.info.status === 'previous' ? tr('上版对照') : p.info.reviewOnly ? tr('专题草稿 · 待审阅') : tr('专题 · 已审核')}${p.info.coverage === 'selected' ? ` · ${tr('依据选段')}` : ''}</div>
     <h1>${esc(g.headline)}</h1>${summary}<p>${diagramText(intro)}</p><p class="guide-answer">${esc(g.takeaway)}</p>
     ${exercise >= 0 ? `<button class="exercise-jump" data-jump="guide-uses" data-exercise="${exercise}">${tr('先做一道题')} ${icon('next', 15)}</button>` : ''}</div>
     ${

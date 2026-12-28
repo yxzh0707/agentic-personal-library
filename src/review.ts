@@ -19,6 +19,7 @@ import { describePlan, groupPlans } from './semantic.ts';
 import { ensure } from './parse.ts';
 import { reviewPoint } from './projects.ts';
 import { experiences, decideExperience } from './experience.ts';
+import { reviewTrial } from './trials.ts';
 
 export async function reviewStudy(db: DatabaseSync, dir: string, path: string, published = false) {
   ensure(process.stdin.isTTY && process.stdout.isTTY, '专题审批只接受本人在交互终端操作');
@@ -206,6 +207,7 @@ export async function review(db: DatabaseSync, args: string[], scope?: string) {
     const ask = async (options: string) =>
       (await rl.question('\n' + options + tr('  回车保留原状\n> '))).trim().toLowerCase();
     let [id, key, value] = args;
+    if (id === 'trial') return await reviewTrial(db, args.slice(1), ask, print);
     if (id === 'promote') {
       ensure(args.length === 2, '请指定一篇特殊标记原文');
       const row = readingRow(db, key);

@@ -23,6 +23,7 @@ import { readingDesk } from './reading-feed.ts';
 import { bookmarks, bookmark } from './collection.ts';
 import { adjustFiling, filing } from './filing.ts';
 import { auditQueue } from './audit.ts';
+import { wikiGroups, resetGroups, uses } from './clusters.ts';
 
 async function readBody(req: IncomingMessage, limit: number) {
   const items: Buffer[] = [];
@@ -88,6 +89,8 @@ export function workbench(dir: string, db: DatabaseSync) {
       ...(owner
         ? {
             filing: filing(db, dir),
+            wikiGroups: wikiGroups(db, dir),
+            uses: Object.fromEntries(Object.entries(uses).map(([k, v]) => [k, tr(v)])),
             auditQueue: auditQueue(db, dir).map(({ id, compare }) => ({ id, compare: compare?.id })),
           }
         : {}),
@@ -123,6 +126,16 @@ export function workbench(dir: string, db: DatabaseSync) {
     }
     if (path === 'action') {
       ensure(owner && !personal, '请在本机助手操作。');
+      if (
+        input &&
+        typeof input === 'object' &&
+        'name' in input &&
+        (input.name === 'review_queue' ||
+          input.name === 'handoff' ||
+          input.name === 'list_sources' ||
+          input.name === 'browse_topics')
+      )
+        return runAgentTool(db, dir, input, { readOnly: true });
       const w = openVault(dir);
       try {
         return await runAgentTool(w, dir, input);
@@ -154,13 +167,14 @@ export function workbench(dir: string, db: DatabaseSync) {
       ensure(owner && !personal, '请在本机助手操作。');
       const w = openVault(dir);
       try {
+        if ((input as { view?: string } | null)?.view === 'reset-groups') return resetGroups(w, dir, input);
         return adjustFiling(w, dir, input);
       } finally {
         w.close();
       }
     }
     if (path === 'agent') {
-      if ((input as { mode?: string } | null)?.mode === 'audit')
+      if (['audit', 'grouping'].includes((input as { mode?: string } | null)?.mode || ''))
         ensure(owner && !personal, '请在本机助手操作。');
       return agent.post(input);
     }

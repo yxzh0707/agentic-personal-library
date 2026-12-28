@@ -6,6 +6,14 @@
 
 你可以让正在使用的 Agent 通过 CLI 或本机 MCP 操作知识库。Agent、模型和推理档位由你在接入端选择，知识库不指定默认值。知识库负责保存资料、检索依据、管理版本和审核。工作台共用同一份 SQLite 数据，安装依赖后即可独立运行。工作台和只读页都支持简体中文和英文。
 
+[接入契约与示例](INTERFACES.md) · [开发与验收](.github/CONTRIBUTING.md) · [安全边界](.github/SECURITY.md)
+
+要把一条做法试用到另一个项目，可以在终端运行 `LIBRARY_LANG=zh node scripts/trial-example.mjs`。演练使用临时库。本人只分享选中的做法和引文，目标项目回传反例后，来源项目暂停推荐并请本人复核。详见[跨项目试用与撤销](TRIALS.md)。
+
+`npm run demo:agent` 用独立临时库演示两个客户端交接。先记录用户要求、助手回答和一份交付报告，再从只读连接回查原文。报告被更正后，旧引文失效，回传保留为历史，个人经验仍待本人判断。无需配置账号。只有本人准许的材料才能换到真实项目。
+
+需要重试的单条写入请先确认贡献端支持 [`source.conditional.v1`](INTERFACES.md#单条写入与重试)。示例演示丢失回执、拒绝旧请求、主动恢复。普通 `ingest` 的 `duplicate: true` 也可能把较旧的内容切回当前版本。
+
 ## 从一份资料开始
 
 使用 Node.js **24.12 或更高版本**、npm 和 POSIX shell。首次使用可以先下载源码。
@@ -19,9 +27,19 @@ cd agentic-personal-library
 
 ```sh
 npm ci
+```
+
+```sh
 ./library init
 printf '%s\n' '交接前核对来源版本。' '本次记录的编号是 QA-172。' |
-  ./library stage - --name handoff.txt --topic '项目/交接' --json
+  ./library stage - --name handoff.txt --project example --path notes/handoff.txt --topic '项目/交接' --json
+```
+
+这份示例写入项目 `example`，位置是 `notes/handoff.txt`。主题用于分类。现在可以在同一终端直接运行 [QA-172 只读核验](INTERFACES.md#qa-172)，应看到 `{"project":"example","hits":1,"verified":true}`。查不到、结果不唯一或引文失效都会报错。只需接入 Agent 时可以到此为止。
+
+需要图形界面时再启动工作台。
+
+```sh
 ./library workbench --offline --port 4178
 ```
 
@@ -100,6 +118,16 @@ Agent 可在指定项目内用 `list_sources` 的 `query` 查 `shelf`，`working
 
 </details>
 
+## 让 Wiki 跟着项目更新
+
+同一批投进「视频制作」的资料，可能包含频道定位、Agent 配置、学习模板和十几个选题。保留项目名和相对路径（如 `channels/Alpha/EP1/`），不用提前分好每个主题。
+
+1. 打开[主题 Wiki](http://127.0.0.1:4178/#wiki)，点一个主题，按项目、目录和「用途」缩小范围。在图谱中点「看用途图」，再点一种用途，查看共同对象或标明「目录」的文件组。点「收起过程资料」可保留日常资料。窗口重新获得焦点时，空闲的 Wiki 会核对本地版本并刷新变动。本机按标题、文件名和目录给出线索。相同范围和用途内出现两份内容不同、对象同名的原件，才显示细分主题。换版、移走或撤回后重新计算。
+2. 在知识助手输入「整理 Wiki」，或点「整理增量」。可只选待细分的原件，也能排除过程资料。从当前主题整理时，助手会沿用可见的筛选结果。确认后，接入的 Agent 只收到所选版本的标题、用途提示和每份最多三段节选，每段最多 320 字。一次最多选择 192 份，每批最多 8 份，项目和目录分开。点原件里的「分组依据」看原段，点「恢复本地分组」可撤销。
+3. 输入「检查 Wiki」或查看[有变动的专题](http://127.0.0.1:4178/#study?updates)。旧依据仍有效时可对照上版。原段变动或依据缺失时先复核。可以沿用读者的问题重新研读原文，回答本身不会变成证据。
+
+分组是找资料的线索。它不改源文件、原主题、审批状态或检索权限。导入不会自动把全文发送给模型。专题和经验需要本人采纳才能作为已审结论使用。
+
 ## 选一个顺手的入口
 
 - **自己查阅**。打开[知识助手](http://127.0.0.1:4178/?assistant=ask)，输入问题，点**查依据**。问题留在输入框里，原文、已审知识、已审经验分栏展示。点段号回到原文。此操作在本机完成，不会发送问题给生成模型或启动公开搜索。默认可查全部普通原文。可以限定主题、项目或单篇，也可以主动切换到「仅已审」。
@@ -146,7 +174,7 @@ flowchart TB
 | 变化 | 由谁处理 |
 | --- | --- |
 | 文件新增、改动、移走或还原 | [同步](src/sync.ts)预览差异，[存储](src/storage.ts)在事务中写入，[来源版本](src/projects.ts)按项目路径或自动采集的网址确定当前稿 |
-| 分组和质检 | [整理视图](src/filing.ts)按当前原件计算分组，[质量检查](src/audit.ts)约束样本、核对逐字引用并绑定版本。 |
+| 分组和质检 | [整理视图](src/filing.ts)收起过程文件，[Wiki 分组](src/clusters.ts)按项目和用途组织原件，[质量检查](src/audit.ts)约束样本、核对逐字引用并绑定版本。 |
 | 找出相关原段 | [全文检索](src/lexical.ts)先限定范围再选候选段落。[专题索引](src/study-index.ts)维护成员和版本关系，[Wiki](src/wiki.ts)呈现这些关系 |
 | 决定本次交给人或 Agent 看什么 | [依据](src/evidence.ts)定位原文，[分层结果](src/brief.ts)控制篇幅、展开引用、标记缺口。[工具定义](src/tool-contract.ts)同时用于公布能力与核对入参 |
 | 其他会话刚刚写入 | [只读缓存](src/read-model.ts)按 SQLite 连接、数据库变化和查询参数复用目录。事务内重新读取，确认时再检查相关版本 |
@@ -167,12 +195,21 @@ printf '%s' '{"name":"find_sources","scope":{"topic":"项目/交接"},"query":"Q
   ./library inspect tool --json
 printf '%s' '{"name":"find_sources","scope":{},"query":"QA-172"}' |
   ./library inspect tool --json
+printf '%s' '{"name":"browse_topics","topic":"项目","groups":true}' | ./library inspect tool --json
+./library inspect study --updates --json
 ./library inspect study '项目/交接' --updates --json
 ```
 
+`ingest` 和已提交的 `sync_project` 可返回 `grouping` 与 `wiki`。前者限定本批原件，后者指向受影响专题的只读检查。按[接口约定](INTERFACES.md)在原授权范围内调用。`inspect study --updates` 列出有变化的已有专题，带路径则看该专题的当前来源。`--prepare` 优先给新增和修订的原文留出篇幅，保留旧引文供核对。需要全文时用 `--prepare --full`，超出预算先缩小主题。
+
+在持续增长的专题里，使用 `./library inspect study 主题 --sources 编号1,编号2 --json` 逐份核对。每次可列 1 至 32 个不同的原件编号。只返回当前专题中可读原件的版本、状态和完整段落。未匹配数量记为 `missing`，不返回其他专题内容或提案令牌。所选原件仍受全文预算约束。
+
 在刚初始化的库中，第一条查询应返回带有 `id`、`revision`、`part` 和 `text` 的原文依据。第二条显式传 `scope: {}`，只看已核对来源，此时 `evidence` 为空。省略 `scope` 默认查普通原文。主题、项目、文档 ID 和 `{"raw":true}` 是互斥的研读范围。`read_source` 可凭 ID、版本和段号继续读。
 
-- `find_knowledge` 查询已审知识，`find_experience` 单独查询已审经验。`./library inspect search '交接' --layer both --json` 并列返回两层结果。`./library inspect grep 'QA-172' --json` 精确匹配普通原文。两条命令都可以加 `--approved` 限定已核对来源。
+如果宿主只允许使用选中的几篇，先确认连接具备 [`search.documents.v1`](INTERFACES.md)。给 `find_sources` 或 `find_experience` 同时传入 `currentOnly: true` 和 `documentIds`。库在排序前取交集，经验的所有原件都要在选中范围内。没有可用编号或连接缺少能力时，停止这次检索。用户还可以显式使用[本地语义定位](RELATED.md)查找相关原件。使用前仍须核对原段和版本。
+
+- `find_knowledge` 查询已审知识，`find_experience` 单独查询已审经验。`./library inspect search '交接' --layer both --json` 并列返回两层结果。`./library inspect grep 'QA-172' --json` 按子串匹配普通原文。两条命令都可以加 `--approved` 限定已核对来源。
+- 查数值时用 `./library inspect search '1.2 kg' --json`。它能找到 `1.2kg`，排除 `1.20 kg`、`1.2 g` 和 `1.2.3`。只查 `1.2` 会保留带常见单位的完整数值。多个数值、版本号及含混写法见[检索边界](INTERFACES.md#检索边界)。
 - `./library intake --ask '查找公开的交接检查清单' --json` 只登记采集要求。`./library inspect requests --json` 查看进度。Agent 可用 `./library intake 文件 --for 采集编号 --json` 交付原件，或用 `intake -` 传入 JSON。
 - `./library review` 在本人终端审阅。也可以在工作台逐项处理。只读工具没有批准动作。修改后需用新版本重新核对。运行 `./library --help` 查看其余命令。
 
@@ -238,6 +275,18 @@ printf '%s' '{"name":"rehearse_feedback"}' | ./library inspect tool --json
 | 查证与整理 | `browse_topics` 找主题，`find_sources` 和 `read_source` 核对原文，`find_knowledge`、`find_experience` 分别查判断和经验。`prepare_draft`、`submit_draft` 生成待审项 |
 | 查阅与管理 | `list_requests`、`review_queue`、`list_collection` 和 `list_principles` 查看任务、草稿、收藏与原则。`request_decision` 交给本人确认 |
 | 研究与复核 | `research_brief` 取库内依据与主题变动。`find_experiments`、`experiment_handoff` 和 `append_experiments` 分别查找、交接和追加实验。研究结果不授予执行权限 |
+
+### 先查上次做了什么
+
+在「知识助手 → 项目工具」选择项目，展开「收起的原件」即可按目录回看。直接回传只统计通过反馈工具提交的记录，按文件导入的日志仍在原件中。二者都可以留作工作记录，不要求提炼。
+
+Agent 用 `handoff` 无筛选地查看项目。若有 `workFiles`，其中的 `count` 是收起的当前文件数，`total` 是目录数。取 `items` 里的 `shelf`，在同一项目用作 `list_sources` 或 `find_sources` 的 `query`。可用完整路径，或只写末两级，如 `Shift 4/Work logs`。同名路径先列目录再选完整路径。结果是原文预览，最多 8 段，按需用 `read_source` 核对原话。上次同步的文件不能证明工作今天仍在继续。
+
+### 需要时只审一条经验
+
+普通原件可随时查阅。一次回传可以只留作项目记录，无需全部提炼或清空待审列表。在[知识助手的审经验面板](http://127.0.0.1:4178/?assistant=lessons)选择范围，或在对话里输入 `审经验 交接`。用空格隔开多个关键词。此操作在本机筛选，不调用模型，也不会将草稿送入对话。按共同引用的原件版本分组，优先显示标题、适用条件或建议符合关键词的草稿。每次只看一条，可展开原段、跳过整组或暂不决定。批准仅作用于该条。已换版的依据单列，原文和旧稿仍可回看。
+
+外部 Agent 仅在受托审核时调用 `review_queue`，传 `{"type":"experience","focus":true,"query":"交接"}`。可用 `project`、`topic`、`document` 限定，`next` 与 `nextGroup` 是下一次的 `part`，`held` 统计换版草稿。看过不等于采纳，日常问答仍用 `find_experience` 查已审经验。
 
 ### 增量更新与回传
 

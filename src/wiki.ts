@@ -119,7 +119,7 @@ export function reviewTopic(
 function atlasRevision(db: DatabaseSync) {
   const row = db
     .prepare(
-      "SELECT seq FROM events WHERE action IN ('experiment-record','experiment-review','project-link','project-current','research-current') OR action LIKE 'study-%' ORDER BY seq DESC LIMIT 1",
+      "SELECT seq FROM events WHERE action IN ('experiment-record','experiment-review','project-link','project-current','research-current','wiki-group','filing-choice') OR action LIKE 'study-%' ORDER BY seq DESC LIMIT 1",
     )
     .get();
   return Number(row?.seq || 0);
@@ -203,7 +203,7 @@ function pageSet(db: DatabaseSync, dir: string, figures?: Record<string, Figure>
 
 // The shell already has the shelf. The graph needs addresses and explanations,
 // the directory needs only introductions. Only the selected study sends quotes.
-export function wikiView(db: DatabaseSync, dir: string, study: string | null) {
+export function wikiView(db: DatabaseSync, dir: string, study: string | null, comparePrevious = false) {
   const atlas = study === null;
   const revision = atlas ? atlasRevision(db) : undefined;
   const { pages, all, index } = pageSet(
@@ -212,6 +212,18 @@ export function wikiView(db: DatabaseSync, dir: string, study: string | null) {
     atlas || !study ? undefined : localData<Record<string, Figure>>(dir, 'figures'),
   );
   const selected = pages.find((p) => p.path === study);
+  // The owner explicitly opened a single study. Only additive changes
+  // permit comparison to the exact prior evidence. Never return that text
+  // to the atlas, catalogue, agent tools or a current edition's review.
+  const compare =
+    comparePrevious && selected?.info.maintenance?.mode === 'supplement' && !selected.published
+      ? index.get(selected.path)
+      : undefined;
+  const previous = compare?.prior && {
+    ids: [...compare.cited],
+    draft: compare.prior,
+    info: { ...compare.info, status: 'previous', sourceCount: compare.cited.size, reviewOnly: true },
+  };
   const members = new Set(selected?.ids);
   const docs = all
     .filter((d) => (atlas ? d.topics.length > 0 : members.has(d.id)))
@@ -221,7 +233,7 @@ export function wikiView(db: DatabaseSync, dir: string, study: string | null) {
     docs,
     related: atlas && hasNavigation(db) ? relatedReading(db, navigation(db, dir, all, index)) : undefined,
     pages: pages.map((p) => {
-      if (p === selected) return p;
+      if (p === selected) return previous ? { ...p, previous } : p;
       const { path, info, draft, published } = p,
         guide = draft?.guide;
       return {

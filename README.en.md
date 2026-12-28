@@ -6,6 +6,14 @@ A local knowledge base for people and agents. Keep the original material, read a
 
 Your agent can use the library through the command line or MCP over standard input and output. You choose the agent, model and reasoning settings on the client side. The library supplies no defaults for them. The library handles storage, retrieval, evidence and owner review. The local workbench uses the same SQLite store and works on its own after installation. Both the workbench and the read-only reader support English and Simplified Chinese.
 
+[Interface contract and example](INTERFACES.md#english) · [Contributing](.github/CONTRIBUTING.md) · [Security](.github/SECURITY.md)
+
+Run `LIBRARY_LANG=en node scripts/trial-example.mjs` in a terminal to [try a single lesson in another project](TRIALS.md#english). In a disposable vault, the owner shares only the selected lesson and quotes. A challenge from the destination pauses reuse in the source project until the owner reviews it.
+
+Run `npm run demo:agent` for a disposable, two-client handoff. A contributor records a conversation and a report. A read-only client verifies both. A correction invalidates the old passage and marks the report as historical. No lesson is adopted. The demo requires no account. Use only owner-authorized material in a live project.
+
+For retryable single-source writes, first check the contributor for [`source.conditional.v1`](INTERFACES.md#retrying-a-single-source). The demo covers lost acknowledgements, stale requests and deliberate restoration. An unconditional `ingest` can return `duplicate: true` while making an earlier source current again.
+
 ## Start with one document
 
 Use Node.js **24.12 or newer**, npm and a POSIX shell. To get a fresh copy, run the following commands.
@@ -19,9 +27,19 @@ Run the remaining commands from the repository root. The default vault is `vault
 
 ```sh
 npm ci
+```
+
+```sh
 ./library init
 printf '%s\n' 'Check the source revision before handoff.' 'The reference is QA-172.' |
-  ./library stage - --name handoff.txt --topic 'Project/Handoff' --json
+  ./library stage - --name handoff.txt --project example --path notes/handoff.txt --topic 'Project/Handoff' --json
+```
+
+This saves `notes/handoff.txt` in project `example`. The topic organizes the document for reading. Run the [read-only QA-172 check](INTERFACES.md#qa-172) in the same terminal. Expect `{"project":"example","hits":1,"verified":true}`. A missing or ambiguous match or an invalid quote fails the check. You can stop here to use the CLI or connect an agent.
+
+To open the workbench, start its local server.
+
+```sh
 ./library workbench --offline --port 4178
 ```
 
@@ -100,6 +118,16 @@ In a project, `list_sources` accepts a `query` matching the `shelf` and returns 
 
 </details>
 
+## Keep the Wiki current as a project changes
+
+A single video project can contain channel guidelines, agent instructions, learning templates and story pitches. Keep the project name and relative paths such as `channels/Alpha/EP1/`. One broad topic is enough to start.
+
+1. Open the [topic Wiki](http://127.0.0.1:4178/#wiki), select a topic and filter by project, folder or use. Choose **Map uses**, then select a use to see shared subjects and groups labeled **Directory**. **Hide working files** narrows the list to main sources. When you return to an idle Wiki window, the desk checks the local revision and refreshes changes. Local hints come from titles, file names and folders. A recurring subject needs two distinct originals with a matching subject in the same context and use. Groups adjust when sources change, disappear or are withdrawn.
+2. Type `wiki organize` in the assistant or select **Group new items**. Grouping in the current topic respects the visible filters. You can keep unclassified items only and exclude working files. On confirmation the connected agent receives a title, a hint and up to three excerpts of 320 characters each per selected revision. Select up to 192 items per run. Each batch contains up to eight sources from a single project and context. Follow **Grouping evidence** in the original or choose **Restore local grouping** to undo the change.
+3. Type `wiki lint` or open [studies with changes](http://127.0.0.1:4178/#study?updates). Compare the previous edition when its references still hold. Recheck the evidence when sources have changed or disappeared. A reader's question can guide a new draft. Its answer is never used as evidence.
+
+Groups help you find things. They leave files, original topics, reviews and access unchanged. Importing a file does not send its contents to a model. Studies and lessons need owner approval before they can serve as reviewed conclusions.
+
 ## Choose an entry point
 
 - **Read and search locally.** Open the [assistant panel](http://127.0.0.1:4178/?assistant=ask) and enter a question. Choose **Evidence** to compare passages, reviewed knowledge and approved lessons in separate tabs. Your draft stays in place. Follow a passage number to the original. This lookup runs locally without calling a generative model or searching the web. Ordinary imports are available by default. Narrow the scope to a topic, project, document or reviewed sources.
@@ -146,7 +174,7 @@ Ordinary imports can be searched, cited, compared and summarized immediately. A 
 | When | What happens |
 | --- | --- |
 | Files arrive, change, disappear or return | [Sync](src/sync.ts) previews the changes. [Storage](src/storage.ts) applies the batch in a transaction. [Version tracking](src/projects.ts) resolves the current snapshot for a project path or an automatically captured URL. |
-| Filing and quality checks | [Grouping](src/filing.ts) computes a reversible view. [Audits](src/audit.ts) validate samples, quotes and revision-bound suggestions. |
+| Filing and quality checks | [Filing](src/filing.ts) folds working files. [Wiki groups](src/clusters.ts) organize sources by project and use. [Audits](src/audit.ts) validate samples, quotes and revision-bound suggestions. |
 | Someone searches | [Full-text search](src/lexical.ts) restricts candidates before ranking. The [topic index](src/study-index.ts) tracks membership and editions. The [Wiki](src/wiki.ts) renders that structure. |
 | A reader or agent needs context | [Evidence selection](src/evidence.ts) locates passages. The [brief](src/brief.ts) budgets text, follows citations and flags gaps. [Tool definitions](src/tool-contract.ts) drive both discovery and input checks. |
 | Another session writes | [Read projections](src/read-model.ts) reuse the catalogue per SQLite connection, database state and parameters. Transactions read through to SQLite. Confirmation rechecks the relevant versions. |
@@ -167,12 +195,21 @@ printf '%s' '{"name":"find_sources","scope":{"topic":"Project/Handoff"},"query":
   ./library inspect tool --json
 printf '%s' '{"name":"find_sources","scope":{},"query":"QA-172"}' |
   ./library inspect tool --json
+printf '%s' '{"name":"browse_topics","topic":"Project","groups":true}' | ./library inspect tool --json
+./library inspect study --updates --json
 ./library inspect study 'Project/Handoff' --updates --json
 ```
 
+`ingest` and an applied `sync_project` can return `grouping` for the delivered sources and `wiki` for read-only change checks. Follow the [tool contract](INTERFACES.md) within the authorized scope. `inspect study --updates` lists changed studies. Add a path to inspect the sources of one topic. `--prepare` budgets space for new or revised originals and revisits cited passages. For a full read, use `--prepare --full` and narrow the topic if it exceeds the budget.
+
+Use `./library inspect study TOPIC --sources ID,ID --json` to check 1 to 32 distinct originals in a growing topic. Only current readable members are returned with revisions, status and complete passages. Check `missing` before relying on the set. The original text budget still applies. The response contains no proposal token.
+
 On a fresh vault, the first lookup returns source evidence with `id`, `revision`, `part` and `text`. The second explicitly passes `scope: {}` to request reviewed sources only, so `evidence` is empty. Omitting `scope` includes ordinary originals by default. Choose one reading scope per call — topic, project, document ID or `{"raw":true}`. To continue reading, call `read_source` with the document ID, revision and passage number.
 
-- Use `find_knowledge` for reviewed conclusions and `find_experience` for reviewed lessons. `./library inspect search 'handoff' --layer both --json` returns separate lists. `./library inspect grep 'QA-172' --json` matches exact text in ordinary sources. Both commands support `--approved` to restrict the source layer to reviewed records.
+When the host permits only selected originals, check for [`search.documents.v1`](INTERFACES.md#english). Pass `currentOnly: true` and `documentIds` together to `find_sources` or `find_experience`. The library applies the selection before ranking, and every citation of a lesson must be in scope. Stop if the capability or selection is missing. You can also request [local semantic lookup](RELATED.md) explicitly. Verify the original passage and its version before use.
+
+- Use `find_knowledge` for reviewed conclusions and `find_experience` for reviewed lessons. `./library inspect search 'handoff' --layer both --json` returns separate lists. `./library inspect grep 'QA-172' --json` matches substrings in ordinary sources. Both commands support `--approved` to restrict the source layer to reviewed records.
+- Use `./library inspect search '1.2 kg' --json` to find `1.2kg` while excluding `1.20 kg`, `1.2 g` and `1.2.3`. A bare `1.2` also finds the complete value with common units. See [search boundaries](INTERFACES.md#search-boundaries) for multiple quantities, versions and ambiguous forms.
 - `./library intake --ask 'Find a published handoff checklist' --json` records a collection request. Check `./library inspect requests --json` for progress. An agent can deliver a source with `./library intake FILE --for REQUEST_ID --json` or use `intake -` for JSON.
 - The owner reviews items in the workbench or interactively with `./library review`. Read-only tools cannot approve. Check the current revision again after an edit. Run `./library --help` to list commands.
 
@@ -238,6 +275,18 @@ printf '%s' '{"name":"rehearse_feedback"}' | ./library inspect tool --json
 | Verify and organize | `browse_topics` navigates topics. Check originals with `find_sources` and `read_source`. Query judgments and lessons separately with `find_knowledge` and `find_experience`. Use `prepare_draft` and `submit_draft` for review |
 | Review and manage | `list_requests`, `review_queue`, `list_collection` and `list_principles` expose requests, drafts, bookmarks and principles. `request_decision` asks the owner to decide |
 | Research | `research_brief` retrieves local evidence and changes. `find_experiments`, `experiment_handoff` and `append_experiments` find, hand over and append experiments. Research does not authorize execution |
+
+### Pick up a task from its originals
+
+Choose a project in **Assistant → Project tools**, then expand **Folded originals** to open a folder. Submitted feedback counts entries made with the feedback tool. Work logs imported as files stay with the originals. Either can remain a project record.
+
+For an agent, use `handoff` without filters. When present, `workFiles.count` counts current folded originals and `workFiles.total` counts their folders. Use an item’s `shelf` as the `query` in `list_sources` or `find_sources` within that project. Try the full path or its final two levels, such as `Shift 4/Work logs`. If multiple folders match, list them and use the full path. A directory preview contains up to eight passages. Follow up with `read_source` to check the original wording. Verify live work status separately.
+
+### Review one lesson when it matters
+
+A report may stay a project record. You can use ordinary sources without clearing the review queue. Open [Review in the assistant](http://127.0.0.1:4178/?assistant=lessons) or type `review lesson handoff` in chat. Separate keywords with spaces. Filtering runs locally without sending a draft or query to a model. The assistant groups drafts that cite the same set of source revisions and prioritizes matches in titles, conditions and proposed actions. Check the original passage, skip a group or choose **Decide later**. Each approval covers a single lesson. Drafts citing superseded sources are set aside for inspection.
+
+When asked to help with review, call `review_queue` with `{"type":"experience","focus":true,"query":"handoff"}`. Narrow with `project`, `topic` or `document`. Use `next` or `nextGroup` as the next `part`. The `held` count covers superseded evidence. Use `find_experience` for approved lessons in ordinary answers.
 
 ### Incremental updates and task feedback
 

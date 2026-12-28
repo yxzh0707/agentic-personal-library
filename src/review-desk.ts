@@ -180,6 +180,8 @@ function plan(db: DatabaseSync, dir: string, input: unknown) {
       (l) => l.id === id,
     );
     ensure(lesson && lesson.status === status, stale);
+    if (action === 'approve')
+      ensure('refs' in lesson && !lesson.recheck, '引用的原件已换版，请依据当前原件重新提案');
     ensure(
       (status === 'pending' && (action === 'approve' || action === 'discard')) ||
         (status === 'approved' && action === 'withdraw') ||

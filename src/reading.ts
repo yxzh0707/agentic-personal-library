@@ -2,6 +2,7 @@ import { projection, immutable } from './read-model.ts';
 import { tr, sourceLocation, sourceWarning, language } from './locale.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { hasSignal, lexical, originalScope, ranked, type Selection } from './lexical.ts';
+import { compactAddress } from './knowledge.ts';
 import { localData } from './local.ts';
 import { sourceReview } from './projects.ts';
 import { readingMeta, readingCopy } from './reading-copy.ts';
@@ -320,9 +321,11 @@ export function documentData(db: DatabaseSync, id: string, names: Labels) {
 // The shelf and the assistant read the same originals. An owner-only reading
 // is joined separately by the desk and is never part of this search.
 export function findPassages(db: DatabaseSync, query: string, selection: Selection = {}) {
-  const q = query.trim().slice(0, 160);
+  const text = query.trim();
+  const prefix = text.slice(0, 160);
+  const q = text.length > 160 ? (compactAddress(text, 160) ?? prefix) : prefix;
   if (!q) return [];
-  const hits = lexical(db, q, originalScope(db, q, { originals: true, ...selection }), {
+  const hits = lexical(db, q, originalScope(db, prefix, { originals: true, ...selection }), {
     perItem: 4,
     limit: 120,
   });

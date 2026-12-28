@@ -289,9 +289,16 @@ const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 const num = (n) => String(n).padStart(2, '0');
 function centerNode(v, count, search) {
   const tag = v.path ? 'button' : 'div';
+  const kind = v.byTheme
+    ? unit('个分组', count)
+    : v.byUse
+      ? tr('种用途')
+      : search || v.path
+        ? unit('个主题', count)
+        : unit('个领域', count);
   return `<${tag} class="map-core" ${v.path ? `data-center aria-label="${tr('查看')}` + esc(v.label) + `${tr('全部资料')}"` : ''}>
     <span class="map-art">${(mark ??= engraving())}</span><strong>${esc(v.label)}</strong>
-    <span class="core-info">${tr('{0} 份资料', v.page.ids.length)}${count ? '　·　' + count + (search || v.path ? ` ${unit('个主题', count)}` : ` ${unit('个领域', count)}`) : ''}</span>
+    <span class="core-info">${tr('{0} 份资料', v.page.ids.length)}${count ? '　·　' + count + ` ${kind}` : ''}</span>
   </${tag}>`;
 }
 function node(v, i, center, search) {
@@ -304,7 +311,7 @@ function node(v, i, center, search) {
         ? v.children.length + ` ${tr('个子主题')}`
         : '');
   const glyph = v === center ? 'stack' : v.icon || (v.page.draft?.guide ? 'book' : 'folder');
-  return `<button class="map-joint" data-node="${i}" data-topic="${esc(v.path)}" aria-label="${esc([title, hint, v.page.ids.length + ` ${unit('份资料', v.page.ids.length)}`].filter(Boolean).join('，'))}" title="${esc(v.project ? v.label : v.path)}">
+  return `<button class="map-joint" data-node="${i}" data-topic="${esc(v.key || v.path)}" aria-label="${esc([title, hint, v.page.ids.length + ` ${unit('份资料', v.page.ids.length)}`].filter(Boolean).join('，'))}" title="${esc(v.filter ? [v.label, hint].filter(Boolean).join(' · ') : v.project ? v.label : v.path)}">
     <span class="joint-icon">${icon(glyph, 22)}</span>
     <span class="joint-text"><b>${esc(title)}</b>${hint ? '<small>' + esc(hint) + '</small>' : ''}</span>
     <span class="joint-count">${num(v.page.ids.length)}</span>
@@ -337,7 +344,7 @@ function wire(stage) {
       .join('') + `<circle cx="${x}" cy="${y}" r="3" fill="var(--ink)"/>`;
 }
 
-export function mountGraph(el, graph, state, { pick, flip }) {
+export function mountGraph(el, graph, state, { pick, flip, uses }) {
   const field = $('[data-canvas]', el),
     stage = $('[data-transform]', field),
     pager = $('[data-map-pages]', el);
@@ -388,6 +395,11 @@ export function mountGraph(el, graph, state, { pick, flip }) {
         page: { ids: [...new Set(hits.flatMap((v) => v.page.ids))] },
       };
     }
+    // Purpose nodes are view filters. Never add them to byPath or give them
+    // the permissions, links or study state of a stored topic.
+    const roles = uses?.();
+    if (roles) center = roles;
+    const selected = roles?.byTheme ? state.wikiTheme : roles ? state.wikiUse : state.path;
     const children = center.children.length ? center.children : [center];
     // Keep the usable height stable across pages, including the last one.
     field.classList.toggle('paginated', children.length > 3);
@@ -397,10 +409,16 @@ export function mountGraph(el, graph, state, { pick, flip }) {
     );
     const total = Math.ceil(children.length / limit);
     const size = Math.ceil(children.length / total);
-    const chosen = children.findIndex((v) => v.path === state.path);
+    const chosen = children.findIndex((v) => (v.key || v.path) === selected);
     state.slice = !paging && chosen >= 0 ? Math.floor(chosen / size) : clamp(state.slice, 0, total - 1);
     nodes = children.slice(state.slice * size, (state.slice + 1) * size);
-    const stamp = JSON.stringify([center.path, search, state.slice, size]);
+    const stamp = JSON.stringify([
+      center.path,
+      search,
+      state.slice,
+      size,
+      roles && [roles.label, children.map((c) => [c.key, c.label, c.hint, c.page.ids.length])],
+    ]);
     if (stamp !== painted) {
       const focused = document.activeElement?.dataset.topic;
       painted = stamp;
@@ -420,8 +438,11 @@ export function mountGraph(el, graph, state, { pick, flip }) {
           ?.focus({ preventScroll: true });
     }
     for (const b of $$('[data-node]', stage))
-      b.setAttribute('aria-pressed', String(b.dataset.topic === state.path));
-    $('[data-center]', stage)?.setAttribute('aria-pressed', String(state.path === center.path));
+      b.setAttribute('aria-pressed', String(b.dataset.topic === selected));
+    $('[data-center]', stage)?.setAttribute(
+      'aria-pressed',
+      String(roles ? !selected : state.path === center.path),
+    );
     transform();
     wire(stage);
   }

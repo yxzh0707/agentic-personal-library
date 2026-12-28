@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
+import { fold, measuredValues, numericAnchors, recordCodes } from './identifiers.ts';
 import { ensure, validText, type Part } from './parse.ts';
+export { fold, recordCodes };
 
 export function digest(input: string | Buffer) {
   return createHash('sha256').update(input).digest('hex');
@@ -11,39 +13,40 @@ const stop = new Set(
     ' ',
   ),
 );
-export const fold = (t: string) => t.normalize('NFKC').toLowerCase();
-// Keep structured record numbers intact. Tokenizing "QA-172" as two words
-// would also accept QA-1729, QB-172 and a document containing only "QA".
-export function recordCodes(value: string) {
-  return [
-    ...new Set(
-      fold(value).match(
-        /(?<![a-z0-9_-])[a-z]{1,24}[-_]\d{1,24}[a-z0-9]*(?:\.\d+)*(?:[-_][a-z0-9]+)*(?![a-z0-9_-])/g,
-      ) ?? [],
-    ),
-  ];
-}
 export function codeFilter(query: string) {
   const codes = recordCodes(query);
   if (!codes.length) return;
   return (text: string) => recordCodes(text).some((code) => codes.includes(code));
 }
-export function metrics(text: string) {
-  return (
-    fold(text)
-      .match(/[+-]?\d+(?:\.\d+)?\s*(?:%|×|倍|x\b)/gu)
-      ?.map((x) => x.replace(/\s/g, '').replace(/[x倍]$/, '×')) ?? []
-  );
-}
+export const metrics = measuredValues;
 
 // An identifier or a measured value is an address, not a loose bag of words.
 // Compare normalized anchors, never substring-match a neighbouring record.
 export function anchors(query: string) {
   const codes = recordCodes(query);
-  const keys = codes.length ? codes : [...new Set(metrics(query))];
-  if (!keys.length) return;
-  const extract = codes.length ? recordCodes : metrics;
-  return { keys, extract, matches: (s: string) => extract(s).some((k) => keys.includes(k)) };
+  if (!codes.length) return numericAnchors(query);
+  return {
+    keys: codes,
+    extract: recordCodes,
+    matches: (s: string) => recordCodes(s).some((k) => codes.includes(k)),
+    numeric: false as const,
+  };
+}
+
+// Long search boxes and research goals have different budgets. Keep every
+// address whole. A separator prevents adjacent terms becoming a new unit or
+// coordinate. Empty means that the required spelling itself would not fit.
+export function compactAddress(text: string, limit: number) {
+  const fixed = anchors(text);
+  if (!fixed) return;
+  let query = fixed.keys.join('；');
+  if (query.length > limit) return '';
+  for (const term of new Set(words(text).reverse())) {
+    if (/\d/.test(term)) continue;
+    if (query.length + term.length + 1 > limit) break;
+    query += '；' + term;
+  }
+  return query;
 }
 
 export function words(t: string) {
