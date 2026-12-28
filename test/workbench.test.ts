@@ -6,6 +6,9 @@ import { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync, symlinkSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDesk } from '../src/desk.ts';
+import { runAgentTool } from '../src/agent-actions.ts';
+import { contractLimits } from '../src/agent-protocol.ts';
+import { sourceDirectory } from '../src/reading.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   decideExperience,
@@ -121,6 +124,53 @@ async function run(t: TestContext) {
   assert.ok(addr && typeof addr === 'object');
   return { dir, db, ...(await client('http://127.0.0.1:' + addr.port)) };
 }
+
+test('HTTP accepts a full version selection and document filter without widening a stale selection', async (t) => {
+  const { db, dir, post } = await run(t);
+  const files = Array.from({ length: contractLimits.selectionSources }, (_, i) => ({
+    path: 'reports/' + i + '.md',
+    text: 'QA-' + (5000 + i) + ' was inspected.',
+  }));
+  const sync = async (files: { path: string; text: string }[]) => {
+    const args = { name: 'sync_project', files, topics: ['Work'] };
+    const binding = { project: 'Desk' };
+    const plan = await runAgentTool(db, dir, args, binding);
+    assert.ok(plan && typeof plan === 'object' && 'token' in plan);
+    await runAgentTool(db, dir, { ...args, token: plan.token }, binding);
+  };
+  await sync(files);
+  const docs = sourceDirectory(db, dir);
+  const selection = docs.map((d) => d.sourceVersion);
+  assert.equal(selection.length, files.length);
+  const question = { op: 'brief', question: 'Which report mentions QA-5001?', scope: { selection } };
+  const result = await post('agent', question);
+  assert.equal(result.status, 200);
+  const brief = await result.json();
+  assert.equal(brief.total, files.length);
+  assert.match(brief.originals[0].text, /QA-5001/);
+  const documentIds = Array.from({ length: contractLimits.searchDocuments }, (_, i) =>
+    i ? i.toString(16).padStart(20, '0') : brief.originals[0].id,
+  );
+  const search = {
+    name: 'find_sources',
+    query: 'QA-5001',
+    currentOnly: true,
+    documentIds,
+    scope: { selection },
+  };
+  assert.equal((await post('tool', search)).status, 200);
+  assert.equal(
+    (await post('tool', { ...search, documentIds: [...documentIds, 'e'.repeat(20)] })).status,
+    400,
+  );
+  assert.equal(
+    (await post('agent', { ...question, scope: { selection: [...selection, 'f'.repeat(64)] } })).status,
+    400,
+  );
+  await sync([{ path: files[0].path, text: 'QA-5000 was updated.' }]);
+  assert.equal((await post('agent', question)).status, 400);
+  assert.equal((await post('tool', search)).status, 400);
+});
 
 test('workbench, reader, Wiki, study and APIs share one origin and reject unconfirmed or cross-site review', async (t) => {
   const { dir, base, post } = await run(t);

@@ -17,6 +17,7 @@ import { appendExperiments, previewExperiments } from './experiments.ts';
 import { projectLinks } from './projects.ts';
 import { runAgentTool, maxToolBytes } from './agent-actions.ts';
 import { runLibraryTool } from './agent-tools.ts';
+import { contractLimits } from './agent-protocol.ts';
 import { navigationStatus } from './navigation.ts';
 import { localVector, queryEncoder, requestIndexRefresh } from './query.ts';
 import { readingDesk } from './reading-feed.ts';
@@ -24,6 +25,20 @@ import { bookmarks, bookmark } from './collection.ts';
 import { adjustFiling, filing } from './filing.ts';
 import { auditQueue } from './audit.ts';
 import { wikiGroups, resetGroups, uses } from './clusters.ts';
+
+function bodyLimit(path: string) {
+  if (path === 'action') return maxToolBytes;
+  if (path === 'preview' || path === 'stage') return uploadLimit * 2 + 65536;
+  if (path.startsWith('experiment-')) return experimentLimit + 1024;
+  if (path === 'review-preview') return 131072;
+  const envelope = 32768;
+  // Allow the complete selection in addition to the question. Each hex ID
+  // also needs two JSON quotes and a separator. Field limits still apply.
+  const selection = contractLimits.selectionSources * (64 + 3);
+  if (path === 'agent') return envelope + selection;
+  if (path === 'tool') return envelope + selection + contractLimits.searchDocuments * (20 + 3);
+  return envelope;
+}
 
 async function readBody(req: IncomingMessage, limit: number) {
   const items: Buffer[] = [];
@@ -106,18 +121,7 @@ export function workbench(dir: string, db: DatabaseSync) {
     };
   }
   async function post(path: string, req: IncomingMessage) {
-    const input = await readBody(
-      req,
-      path === 'action'
-        ? maxToolBytes
-        : ['preview', 'stage'].includes(path)
-          ? uploadLimit * 2 + 65536
-          : path.startsWith('experiment-')
-            ? experimentLimit + 1024
-            : path === 'review-preview'
-              ? 131072
-              : 32768,
-    );
+    const input = await readBody(req, bodyLimit(path));
     const owner = req.headers['sec-fetch-site'] === 'same-origin';
     const personal = owner && req.headers['x-library-view'] === 'personal';
     if (path === 'connection') {
