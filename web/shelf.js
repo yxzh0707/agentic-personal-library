@@ -57,12 +57,12 @@ function mark(text, q) {
 // Keep the full ordering for search, counts and keyboard navigation. Only
 // materialize groups near the viewport. Preserve measured heights on eviction
 // so variable-length titles and excerpts do not move the reader's place.
-export function mountEntries(list, items, selection, found, query) {
+export function mountEntries(list, items, selection, found, query, shelf) {
   const size = 24;
   const render = (start, count) =>
     items
       .slice(start, start + count)
-      .map((d, i) => card(d, selection(), found, query, start + i))
+      .map((d, i) => card(d, selection(), found, query, start + i, shelf?.(d)))
       .join('');
   if (items.length <= size * 6 || !window.IntersectionObserver) {
     list.innerHTML = render(0, items.length);
@@ -107,7 +107,7 @@ export function mountEntries(list, items, selection, found, query) {
   at(items.findIndex((d) => d.id === selection()));
   return { length: items.length, at, destroy: () => observer.disconnect() };
 }
-function card(d, selected, found, q, index) {
+function card(d, selected, found, q, index, shelf) {
   const passage = found.get(d.id);
   let summary = d.status === 'personal' ? d.note : d.brief || d.action || passage?.text || d.filename;
   if (passage && q) {
@@ -120,7 +120,7 @@ function card(d, selected, found, q, index) {
     ? tr('实践经验')
     : d.status === 'personal'
       ? tr('特殊标记')
-      : d.topics[0]?.split('/').at(-1) || author(d);
+      : shelf || d.topics[0]?.split('/').at(-1) || author(d);
   const symbol = d.refs
     ? 'idea'
     : d.video

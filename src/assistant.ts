@@ -14,6 +14,7 @@ import { researchTools, toolManifest, sourceIdentity, type Scope } from './agent
 import { AnswerIssue, respond, type Reply, type LastTurn, type Synthesis } from './answer.ts';
 import { requestIndexRefresh } from './query.ts';
 import { localBrief } from './brief.ts';
+import { auditPacket, auditPlan, saveAudit } from './audit.ts';
 import { type Plan, type Round, channels, researchPlan, roundLimit } from './research.ts';
 import {
   filterReflection,
@@ -26,7 +27,7 @@ import {
   saveReflection,
 } from './reflection.ts';
 
-type Mode = 'ask' | 'outline' | 'research' | 'organize' | 'study' | 'reflect';
+type Mode = 'ask' | 'outline' | 'research' | 'organize' | 'study' | 'reflect' | 'audit';
 type Job = {
   id: string;
   mode: Mode;
@@ -40,6 +41,7 @@ type Job = {
   trace: string[];
   plan?: Plan;
   limit?: number;
+  audit?: ReturnType<typeof auditPlan>;
   seed?: Reply;
   controller: AbortController;
   status: 'running' | 'done' | 'failed' | 'stopped';
@@ -138,6 +140,7 @@ export function assistant(
     channels: Object.fromEntries(Object.entries(channels).map(([key, label]) => [key, tr(label)])),
     active: !!(running(true) || running(false)),
     activeReflection: running(true)?.id,
+    activeAudit: running(false)?.mode === 'audit' ? running(false)?.id : undefined,
     reflection: reflectionInfo(db),
     observations: observations(db, true),
   });
@@ -205,7 +208,26 @@ export function assistant(
     }
     try {
       let result: Reply;
-      if (j.mode === 'reflect') {
+      if (j.mode === 'audit') {
+        let remaining = j.audit!;
+        const total = remaining.length;
+        let issues = 0;
+        while (remaining.length) {
+          signal.throwIfAborted();
+          const packet = auditPacket(db, dir, {}, remaining)!;
+          progress(
+            tr('正在比对 {0} 份原件，已检查 {1}/{2}', packet.items.length, total - remaining.length, total),
+          );
+          const { data } = await run('audit', packet.prompt, signal, progress);
+          signal.throwIfAborted();
+          const result = writer((w) => saveAudit(w, dir, packet, data));
+          issues += result.issues;
+          const done = new Set(packet.items.map((i) => i.id));
+          remaining = remaining.filter((d) => !done.has(d.id));
+          progress(tr('已检查 {0}/{1}，发现 {2} 份有疑点。', total - remaining.length, total, issues));
+        }
+        result = say(tr('已检查 {0}/{1}，发现 {2} 份有疑点。', total, total, issues));
+      } else if (j.mode === 'reflect') {
         const queue = reflectionInfo(db);
         const waiting = j.scope.topic
           ? (queue.groups.find((g) => g.topic === j.scope.topic)?.count ?? 0)
@@ -342,7 +364,7 @@ export function assistant(
         });
       }
       signal.throwIfAborted();
-      if (j.mode !== 'reflect') context.assertCurrent();
+      if (j.mode !== 'reflect' && j.mode !== 'audit') context.assertCurrent();
       await collect(result);
       signal.throwIfAborted();
       if (j.archiveError) context.assertCurrent();
@@ -360,6 +382,7 @@ export function assistant(
   }
   function start(value: unknown) {
     const input = fields(value, [
+      'items',
       'op',
       'mode',
       'question',
@@ -374,7 +397,7 @@ export function assistant(
     // A goal alone can only prepare a plan. Live search requires a separate public brief.
     const mode = input.mode === 'research' && input.plan === undefined ? 'outline' : (input.mode as Mode);
     ensure(
-      ['ask', 'outline', 'research', 'organize', 'study', 'reflect'].includes(mode),
+      ['ask', 'outline', 'research', 'organize', 'study', 'reflect', 'audit'].includes(mode),
       '不支持的助手任务',
     );
     ensure(
@@ -385,6 +408,8 @@ export function assistant(
     // automatic requests from tabs that predate an on-demand restart.
     if (onDemand && mode === 'reflect')
       ensure(input.includeToday === true, '本次启动只接受手动增量处理，请在每日观察中选择处理范围。');
+    if (mode === 'audit') fields(value, ['op', 'mode', 'question', 'items']);
+    else ensure(input.items === undefined, '请核对提交的字段');
     const context = researchTools(
       db,
       dir,
@@ -470,6 +495,7 @@ export function assistant(
       plan,
       seed,
       limit: mode === 'outline' ? roundLimit(input.limit) : undefined,
+      audit: mode === 'audit' ? auditPlan(db, dir, input.items) : undefined,
       status: 'running',
       trace: [],
       controller: new AbortController(),
@@ -557,6 +583,7 @@ export function assistant(
       'scope',
       'plan',
       'limit',
+      'items',
       'outlineId',
       'previous',
       'includeToday',

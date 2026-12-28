@@ -4,6 +4,7 @@ import { ensure } from './parse.ts';
 import { proposalSchema, studySchema, string, integer, array, object as record } from './agent-tasks.ts';
 import { tools } from './tool-contract.ts';
 import { roles } from './research.ts';
+import { verdicts } from './filing.ts';
 
 export const operations = [
   'none',
@@ -104,6 +105,21 @@ export const schemas = {
     },
   }),
   organize: proposalSchema,
+  audit: record({
+    findings: array(
+      record({
+        document: integer,
+        code: { ...string, enum: verdicts },
+        part: integer,
+        quote: string,
+        reason: string,
+        target: string,
+        other: integer,
+        otherPart: integer,
+        otherQuote: string,
+      }),
+    ),
+  }),
 };
 export type Step = keyof typeof schemas;
 // Only the local HTTPS verifier can attach a body. Model output never

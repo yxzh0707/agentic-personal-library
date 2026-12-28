@@ -28,6 +28,7 @@ import { installReview, reviewHistory } from './decisions.js';
 import { intake, reflect, requestList, requestIntake, xIntake } from './intake.js';
 import { study } from './study.js';
 import { installAssistant } from './assistant.js';
+import { installFiling } from './filing.js';
 const main = $('#main'),
   look = $('#look'),
   root = document.documentElement;
@@ -68,6 +69,11 @@ function hint() {
 }
 compact.addEventListener('change', hint);
 let stream, feedPlace;
+const filing = installFiling({
+  render: pageList,
+  refresh: () => refresh('', false, true),
+  read: inlineRead,
+});
 const pathNames = {
   feed: tr('阅读流'),
   library: tr('资料库'),
@@ -242,6 +248,9 @@ function projectHeader() {
   return `<div class="project-header"><small>${tr('库内快照 · 按保存版本查看')}</small>
     ${i >= 0 ? `<button class="quiet" data-do="project" data-value="${i}" title="${tr('离开资料库，前往本机项目工作台')}">${tr('前往项目')} ${icon('link', 13)}</button>` : ''}</div>`;
 }
+function filingContext() {
+  return { page, query: look.value.trim(), roll: filter };
+}
 function visible() {
   const needle = look.value.trim();
   const { match, compare } = readingQuery(needle, found);
@@ -254,7 +263,7 @@ function visible() {
         : topic
           ? [...docs, ...lessons]
           : docs;
-  return list
+  const candidates = list
     .filter((d) => {
       if (projectId && (d.status === 'personal' || d.linked?.project !== projectId)) return false;
       if (needle && d.superseded && !found.has(d.id)) return false;
@@ -283,6 +292,7 @@ function visible() {
           d.exception,
           d.note,
           d.status !== 'personal' && !d.refs ? directory.keywords.get(d.id) : '',
+          filing.index()[d.id]?.path,
           ...d.topics,
           ...(d.tags ?? []),
           ...(d.refs ?? []).map((x) => x.quote),
@@ -295,6 +305,7 @@ function visible() {
       const byMatch = order === 'match' ? compare(a, b) : 0;
       return byMatch || b.created.localeCompare(a.created);
     });
+  return filing.filter(candidates, filingContext());
 }
 function reviewLinks() {
   if (page !== 'pending' || (!pendingStudies && !pendingObservations)) return '';
@@ -323,12 +334,12 @@ function pageList() {
   const tabs =
     page === 'pending' || topic
       ? [
-          ['all', page === 'pending' ? tr('本页全部') : tr('全部')],
+          ['all', tr('全部类型')],
           ['source', page === 'pending' ? tr('单篇整理') : tr('原始资料')],
           ['experience', tr('经验')],
         ]
       : [
-          ['all', tr('全部')],
+          ['all', tr('不限状态')],
           ['pending', tr('待审阅')],
           ['approved', tr('已核对来源')],
         ];
@@ -359,12 +370,20 @@ function pageList() {
     .join('')}</select>${icon('down', 13)}</label></div>
   ${projectHeader()}
   ${otherReviews}
+  ${filing.tools(filingContext())}
   <div class="list-options"><div class="seg">${tabs.map(([v, name]) => `<button data-do="filter" data-value="${v}" aria-pressed="${filter === v}">${name}</button>`).join('')}</div>${page === 'pending' ? `<button class="quiet" data-do="history">${tr('审核记录')}</button>` : isLessons ? `<small>${tr('已绑定原文依据')}</small>` : ''}</div>
-  <div class="entries" id="entries">${items.length ? '' : emptyReviews || empty(isLessons ? 'idea' : 'book', look.value ? tr('没有匹配的资料') : isLessons ? tr('暂时没有经验') : tr('这里还没有资料'), look.value ? tr('可更换关键词，或清除当前筛选。') : isLessons ? tr('从原文中选择一段依据，再提交一条有适用条件的经验。') : tr('添加文字资料后，可在这里逐篇核对内容。'), look.value || filter !== 'all' ? `<button data-do="clear" class="secondary">${tr('清除筛选')}</button>` : isLessons ? `<a href="#library" class="secondary">${tr('查看原始资料')}</a>` : `<button data-do="add" class="secondary">${tr('添加资料')}</button>`)}</div>
+  <div class="entries" id="entries">${items.length ? '' : filing.emptyView(filingContext()) || emptyReviews || empty(isLessons ? 'idea' : 'book', look.value ? tr('没有匹配的资料') : isLessons ? tr('暂时没有经验') : tr('这里还没有资料'), look.value ? tr('可更换关键词，或清除当前筛选。') : isLessons ? tr('从原文中选择一段依据，再提交一条有适用条件的经验。') : tr('添加文字资料后，可在这里逐篇核对内容。'), look.value || filter !== 'all' ? `<button data-do="clear" class="secondary">${tr('清除筛选')}</button>` : isLessons ? `<a href="#library" class="secondary">${tr('查看原始资料')}</a>` : `<button data-do="add" class="secondary">${tr('添加资料')}</button>`)}</div>
   </section>
   <aside id="preview" class="preview" aria-label="${tr('资料检视')}"></aside>`;
   if (items.length) {
-    entriesView = mountEntries($('#entries'), items, () => selected, found, look.value.trim());
+    entriesView = mountEntries(
+      $('#entries'),
+      items,
+      () => selected,
+      found,
+      look.value.trim(),
+      filing.rowLabel,
+    );
     $('.entry.chosen')?.scrollIntoView({ block: 'nearest' });
     return showItem(selected);
   } else {
@@ -487,6 +506,7 @@ function drawPanel(part = 0) {
   const target = $('#preview');
   if (!current || !target) return;
   target.innerHTML = preview(current, { detail, docs, guides, part, query: look.value.trim() });
+  $('.source-title', target)?.insertAdjacentHTML('beforeend', filing.describe(current.card.id));
   if (part > 0) {
     const node =
       $(`[data-row-parts~="${Number(part)}"]`, target) || $(`.part[data-at~="${Number(part)}"]`, target);
@@ -521,6 +541,7 @@ function draw() {
       main,
       {
         sources,
+        filing: filing.index(),
         lessons,
         guides,
         found,
@@ -764,6 +785,7 @@ document.addEventListener('library:read', async (e) => {
 const trail = visits(main, () => ({
   page,
   topic,
+  filing: filing.snapshot(),
   sort,
   searchOrder,
   selected,
@@ -801,6 +823,7 @@ async function go(key, area = '', suffix = '', wiki = {}) {
         ? { topic: wiki.feedPath }
         : saved?.feed || {};
   projectId = key === 'library' ? new URLSearchParams(suffix).get('project') || '' : '';
+  filing.reset(saved?.filing || (projectId || area ? { view: 'all' } : undefined));
   topic = area;
   filter = saved?.filter ?? 'all';
   detail = saved?.detail ?? (page === 'pending' ? 'summary' : 'text');
@@ -894,6 +917,7 @@ async function refresh(focusId = '', initial = false, afterReview = false) {
     meaningButton();
     // Build the shareable scope once per refresh, never on each navigation or drag.
     sources = docs.filter((d) => d.status !== 'personal');
+    filing.configure(info, sources);
     sourceTopics = [
       ...new Set(
         sources
@@ -934,6 +958,7 @@ async function refresh(focusId = '', initial = false, afterReview = false) {
     if (focusId) {
       trail.remember();
       const entry = [...docs, ...lessons].find((d) => d.id === focusId);
+      filing.reset({ view: 'all' });
       projectId = '';
       page = needsReview(entry) ? 'pending' : 'library';
       topic = '';
@@ -1207,6 +1232,7 @@ document.addEventListener('click', async (e) => {
   if (action === 'topic') return go('library', path);
   if (action === 'clear-topic') return go('library');
   if (action === 'clear') {
+    filing.reset();
     clearTimeout(queryTimer);
     filter = 'all';
     searchOrder = 'match';
@@ -1224,6 +1250,7 @@ document.addEventListener('click', async (e) => {
   }
   if (action === 'filter') {
     filter = value;
+    if (filter === 'personal') filing.reset();
     meaningButton();
     if (look.value.trim()) return searchHere();
     detail = page === 'pending' ? 'summary' : 'text';

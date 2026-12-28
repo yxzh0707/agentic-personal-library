@@ -233,6 +233,8 @@ export function readingFeed(main, host, saved) {
     .filter((d) => !d.superseded)
     .sort((a, b) => b.created.localeCompare(a.created));
   const current = new Set(ordinary.map((d) => d.id));
+  const folded = new Set(ordinary.filter((d) => host.filing?.[d.id]?.fold).map((d) => d.id));
+  let showWorking = !!previous?.showWorking || folded.has(saved?.added);
   const context = { ...host, byId, ordinary, current };
   const previews = new Map(),
     full = new Map();
@@ -320,6 +322,7 @@ export function readingFeed(main, host, saved) {
       tab,
       batchId,
       topic,
+      showWorking,
       query,
       focus,
       visited,
@@ -342,11 +345,17 @@ export function readingFeed(main, host, saved) {
           ? batch.items.map((m) => byId.get(m.id)).filter(Boolean)
           : ordinary;
     rows = bucket.filter((d) => (tab !== 'topics' || !topic || under(d, topic)) && filtered(d));
+    if (tab === 'latest' && !query && !showWorking) rows = rows.filter((d) => !folded.has(d.id));
     if (query) rows.sort(compare);
     if (tab === 'topics' && topic) top.querySelector('[data-topic]').value = topic;
   }
   function header() {
     top.innerHTML = '';
+    if (tab === 'latest' && !query && folded.size) {
+      top.innerHTML = `<div class="feed-fold"><button data-feed="fold" aria-expanded="${showWorking}">${icon('layers', 16)}
+        ${showWorking ? tr('收起 {0} 份过程资料', folded.size) : tr('已收起 {0} 份过程资料，展开', folded.size)}
+      </button><a href="#library">${tr('整理资料')} ${icon('right', 13)}</a></div>`;
+    }
     if (tab === 'topics') {
       const areas = new Map();
       for (const d of ordinary) {
@@ -487,6 +496,8 @@ export function readingFeed(main, host, saved) {
     }
   }
   function emptyView() {
+    if (!query && tab === 'latest' && folded.size && !showWorking)
+      return empty('layers', tr('当前只有过程资料'), tr('展开上方分组即可继续阅读。'));
     if (query)
       return empty(
         'search',
@@ -613,6 +624,11 @@ export function readingFeed(main, host, saved) {
     const op = b?.dataset.feed;
     if (!op) return;
     if (op === 'tab') return changeTab(b.dataset.tab);
+    if (op === 'fold') {
+      showWorking = !showWorking;
+      visited = 8;
+      return render();
+    }
     if (op === 'batch') return changeTab('research', b.dataset.batch);
     if (op === 'back') return back();
 

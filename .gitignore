@@ -34,6 +34,7 @@
 !/src/answer.ts
 !/src/assistant.ts
 !/src/atlas.ts
+!/src/audit.ts
 !/src/brief.ts
 !/src/cli.ts
 !/src/clipping.ts
@@ -48,6 +49,7 @@
 !/src/experiment-frontier.ts
 !/src/experiments.ts
 !/src/feedback.ts
+!/src/filing.ts
 !/src/groups.ts
 !/src/intake.ts
 !/src/knowledge.ts
@@ -88,6 +90,7 @@
 !/src/x.ts
 !/test/agent-actions.test.ts
 !/test/agent-bridge.test.ts
+!/test/curation.test.ts
 !/test/diagrams.test.ts
 !/test/feed.test.ts
 !/test/framework.test.ts
@@ -115,6 +118,8 @@
 !/web/experiments.js
 !/web/feed.css
 !/web/feed.js
+!/web/filing.css
+!/web/filing.js
 !/web/graph.js
 !/web/guide.js
 !/web/i18n.js

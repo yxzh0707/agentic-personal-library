@@ -324,3 +324,78 @@ test('a large shelf keeps its ordering, keyboard boundaries, search and mobile p
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('working sources stay searchable, reversible filing leaves raw approval intact on desktop and mobile', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'library-filing-'));
+  const db = openVault(dir, true);
+  const browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' });
+  const server = createDesk(dir, true);
+  try {
+    const add = (path: string, body: string) =>
+      stage(db, {
+        name: path.split('/').at(-1)!,
+        bytes: Buffer.from(body),
+        topics: ['Newsletter'],
+        linked: { project: 'paper', path },
+      });
+    const draft = await add('Volume 3/Work logs/note.md', 'Record XY-4198 for the intermediate run.');
+    const final = await add('Volume 3/release.md', 'Final instructions for the printer.');
+    const original = preview(db, draft.id);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const base = 'http://127.0.0.1:' + address.port;
+    const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1280, height: 800 } });
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.setDefaultTimeout(6000);
+    await page.route('**/*', (r) =>
+      new URL(r.request().url()).origin === base ? r.continue() : r.abort(),
+    );
+    const entry = (id: string) => page.locator('.entry[data-id="' + id + '"]');
+    const click = (s: string) => page.locator(s).click();
+    await page.goto(base + '/#feed');
+    await page.locator('[data-feed-id="' + final.id + '"]').waitFor();
+    assert.equal(await page.locator('[data-feed-id]').count(), 1);
+    await click('[data-feed=fold]');
+    await page.locator('[data-feed-id="' + draft.id + '"]').waitFor();
+    await click('[data-feed=fold]');
+    await page.locator('#look').fill('XY-4198');
+    await page.locator('[data-feed-id="' + draft.id + '"]').waitFor();
+    await page.locator('#look').fill('');
+    await click('#navigation a[href="#library"]');
+    await entry(final.id).waitFor();
+    assert.equal(await entry(draft.id).count(), 0);
+    await click('[data-file=folders]');
+    await page.locator('[data-branch]').filter({ hasText: 'paper' }).click();
+    await page.locator('[data-branch]').filter({ hasText: 'Newsletter' }).click();
+    await click('[data-show]');
+    await click('[data-file=view][data-view=working]');
+    await entry(draft.id).click();
+    await click('[data-file=edit]');
+    await page.locator('[data-path-value]').fill('Newsletter/Archive');
+    await click('#modal [data-view=read]');
+    await page.locator('[data-file=undo]').waitFor();
+    await click('[data-file=undo]');
+    await entry(draft.id).waitFor();
+    await click('[data-file=audit]');
+    assert.match(await page.locator('.filing-dialog').innerText(), /No agent connected/);
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 375, height: 750 });
+    await entry(draft.id).click();
+    await click('[data-file=edit]');
+    await fits(page);
+    assert.equal(
+      await page.locator('[data-path-value]').inputValue(),
+      'paper/Newsletter/Volume 3/Work logs',
+    );
+    assert.deepEqual(preview(db, draft.id), original);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    server.close();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

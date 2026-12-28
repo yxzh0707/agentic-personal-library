@@ -24,6 +24,7 @@ import { experiments } from './experiments.ts';
 import { guardReading } from './personal.ts';
 import { navigation, route, type Navigation } from './navigation.ts';
 import { localVector, queryEncoder } from './query.ts';
+import { filing } from './filing.ts';
 
 import { inspectTools } from './tool-contract.ts';
 export { tools, toolManifest } from './tool-contract.ts';
@@ -245,10 +246,31 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
       const extra = pool.filter((d) => !seen.has(d.id));
       // Spread a bounded preview across the directory. For a small topic,
       // also sample endings and middles, after each original has a slot.
-      const sample =
-        extra.length <= 24
-          ? extra
-          : Array.from({ length: 24 }, (_, i) => extra[Math.round((i * (extra.length - 1)) / 23)]);
+      const spread = (set: Doc[], n: number) =>
+        set.length <= n
+          ? set
+          : Array.from(
+              { length: n },
+              (_, i) => set[Math.round((i * (set.length - 1)) / Math.max(1, n - 1))],
+            );
+      let sample = spread(extra, 24);
+      // Only overview sampling is softened. Keep approved reading pins, leave
+      // room for process evidence and never filter explicit searches or lists.
+      if (
+        extra.length > 1 &&
+        !historyRequested(query) &&
+        !/过程|底稿|日志|草稿|回传|交审|原始数据|\b(?:drafts?|logs?|process|raw data|working notes)\b/i.test(
+          query,
+        )
+      ) {
+        const index = filing(db, dir);
+        const groups = Map.groupBy(extra, (d) => !!index[d.id]?.fold);
+        const working = groups.get(true) ?? [];
+        if (working.length) {
+          const main = spread(groups.get(false) ?? [], Math.max(20, 24 - working.length));
+          sample = [...main, ...spread(working, 24 - main.length)];
+        }
+      }
       anchors = [...readingOrder];
       for (const d of sample) {
         const part = first(d.id);
@@ -422,14 +444,18 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
     if (tool === 'list_sources') {
       const keyword = current ? currentKeyword(query) : query;
       const code = codeFilter(keyword);
-      const filtered = items.filter(
-        (d) =>
-          (!current || current.has(d.id)) &&
-          (code
-            ? code([d.title, d.originalTitle, d.author, d.path].join(' '))
-            : fold([d.title, d.originalTitle, d.author, d.path].join(' ')).includes(fold(keyword))),
-      );
-      sources = filtered.slice(offset - 1, offset + 39);
+      // A virtual shelf may contain directory headings. Keep it behind
+      // the same boundary as a project path. Never expand the source set.
+      const shelves = scope.project ? filing(db, dir) : undefined;
+      const filtered = items.filter((d) => {
+        if (current && !current.has(d.id)) return false;
+        const text = [d.title, d.originalTitle, d.author, d.path, shelves?.[d.id]?.path].join(' ');
+        return code ? code(text) : fold(text).includes(fold(keyword));
+      });
+      sources = filtered.slice(offset - 1, offset + 39).map((d) => {
+        const f = shelves?.[d.id];
+        return f ? { ...d, shelf: f.path, working: !!f.fold } : d;
+      });
       if (offset + 39 < filtered.length) next = offset + 40;
     } else if (tool === 'read_source') {
       const stable = typeof args.document === 'string';

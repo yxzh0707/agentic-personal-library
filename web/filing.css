@@ -1,0 +1,240 @@
+.filing-bar {
+  padding: 13px var(--gutter) 0;
+  font-size: 13px;
+}
+.filing-bar > div,
+.filing-bar nav,
+.file-note > div,
+.feed-fold,
+.filing-actions,
+.filing-trail,
+.filing-bar button,
+.file-note button,
+.feed-fold :is(button, a),
+.filing-tree button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.filing-bar button,
+.file-note button,
+.feed-fold :is(button, a),
+.filing-tree button,
+.filing-trail button {
+  color: var(--muted);
+  text-align: left;
+  line-height: 1.5;
+  font-size: inherit;
+  font-weight: 500;
+}
+.filing-bar button:hover,
+.file-note button:hover,
+.feed-fold :is(button, a):hover,
+.filing-trail button:hover {
+  color: var(--ink);
+}
+.filing-bar svg,
+.file-note svg,
+.feed-fold svg {
+  flex-shrink: 0;
+}
+.filing-bar .file-folder {
+  min-height: 32px;
+}
+.file-folder span,
+.file-note > div > span {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.filing-bar .file-audit {
+  flex: none;
+  margin-left: auto;
+  padding: 5px 10px;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--ink);
+  font-weight: 600;
+}
+.filing-bar nav {
+  margin-top: 11px;
+  flex-wrap: wrap;
+  column-gap: 15px;
+  row-gap: 0;
+}
+.filing-bar nav button {
+  padding: 7px 0;
+  gap: 4px;
+  border-bottom: 2px solid transparent;
+}
+.filing-bar nav [aria-pressed='true'] {
+  color: var(--ink);
+  font-weight: 650;
+  border-bottom-color: currentColor;
+}
+.filing-bar nav small {
+  font-size: 11px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+}
+.filing-bar .audit-progress,
+.filing-bar .audit-groups {
+  margin-top: 9px;
+  font-size: 12px;
+}
+.audit-groups {
+  flex-wrap: wrap;
+}
+.audit-groups button {
+  background: var(--wash);
+  padding: 5px 9px;
+  border-radius: 6px;
+}
+.filing-bar + .list-options {
+  padding-block: 10px;
+}
+.feed-fold {
+  padding: 10px 5%;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.feed-fold a {
+  flex: none;
+}
+.file-note {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 12px;
+}
+.file-note > div {
+  justify-content: space-between;
+}
+.file-note > div > span svg {
+  vertical-align: -2px;
+}
+.file-note > div > button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.file-note > small,
+.file-note > small button {
+  display: inline-flex;
+  gap: 8px;
+  margin-top: 3px;
+}
+.file-note details {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.file-note summary {
+  cursor: pointer;
+  color: var(--ink);
+  font-weight: 600;
+}
+.file-note details p {
+  margin: 10px 0 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.file-note details button {
+  display: grid;
+  text-align: left;
+  gap: 4px;
+  margin-top: 10px;
+  padding-left: 12px;
+  border-left: 2px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.filing-dialog .modal-body {
+  gap: 13px;
+}
+.filing-dialog p {
+  margin: 0;
+  color: var(--muted);
+}
+.filing-dialog [role='alert']:empty {
+  display: none;
+}
+.filing-dialog .failure {
+  color: var(--error);
+}
+.filing-trail,
+.filing-actions {
+  flex-wrap: wrap;
+}
+.filing-trail button:last-child {
+  color: var(--ink);
+  font-weight: 650;
+}
+.filing-tree {
+  max-height: 43dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.filing-tree p {
+  padding: 9px 5px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+}
+.filing-tree button {
+  width: 100%;
+  padding: 11px 8px;
+  border-radius: 8px;
+  gap: 10px;
+}
+.filing-tree button span {
+  flex: 1;
+  color: var(--ink);
+}
+.filing-tree button:hover,
+.filing-bar .file-audit:hover {
+  background: var(--wash);
+}
+@container (max-width:380px) {
+  .filing-bar nav {
+    column-gap: 10px;
+    font-size: 12px;
+  }
+  .filing-bar button {
+    gap: 4px;
+  }
+}
+@media (max-width: 560px) {
+  .feed-fold {
+    font-size: 12px;
+  }
+  .filing-dialog .modal-body {
+    padding: 15px 18px 20px;
+  }
+}
+
+.filing-bar .audit-undo {
+  color: var(--ink);
+  font-size: 12px;
+  padding-top: 8px;
+}
+.file-note > div > span svg {
+  display: inline-block;
+}
+.filing-bar + .list-options .seg button[aria-pressed='true'] {
+  background: var(--wash);
+  color: var(--ink);
+}
+.filing-bar + .list-options .seg button {
+  font-size: 12px;
+  padding: 5px 8px;
+}
+
+.filing-dialog .file-compare input {
+  width: auto;
+  margin: 0 5px 0 0;
+  vertical-align: middle;
+}

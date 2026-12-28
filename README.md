@@ -59,6 +59,47 @@ printf '%s\n' '交接前核对来源版本。' '本次记录的编号是 QA-172�
 - **提出问题**。点「问这篇」，或选中一段正文后点「问选段」。助手限定在当前原件，选段与位置会先放进可编辑的输入框。提交前可以修改或放弃。离线时使用本地查找。滚动阅读不调用模型。
 - **留给自己**。用时钟加入「稍后读」，用书签收藏，点笔形图标给这份原件留一条可编辑的本机笔记。笔记与原文索引、助手上下文和审批分开。删除原件前有确认，可以从回收站恢复。「仅供本人阅读」的原件只在专用范围内查阅。
 
+## 管理过程资料和错分
+
+打开[资料库](http://127.0.0.1:4178/#library) > **按项目与任务浏览**。新导入的项目原件会按主主题分组。只有宽泛主题时，目录名能补充频道、期数或任务。同一文件的旧快照保留在历史里。阅读流默认收起明确的工作日志、同一任务的重复副本和同名文件较早的版本目录。用「过程」找底稿，「全部」查看历史。搜索仍能找到原文。
+
+- **本地整理**随目录更新，无需模型。点原件标题下的「整理位置」，可以改浏览分组、放入日常或收为过程资料。原件、主题、项目链接和审批保持不变。当前窗口可撤销上一批操作。
+- **AI 质检**由你启动。先看清单，再把标题、主题、未审摘要片段和原文选段交给接入的 Agent。一次最多选 48 份，每批最多 8 份，按项目分开。勾选对照后，每批可带一份同主题、同项目的旧原文。模型调用的费用和隐私边界由接入端决定。
+- **疑点**集中列出缺引文、疑似错分、内容单薄、草稿出错或可能冲突等情况。点类别可批量处理，分类建议可以预览后一起应用。冲突和重复需要两边的可定位原句。程序校验引文和版本，抽查无法证明全文正确。中途停止保留完成的批次。已检查的版本会跳过，换版后旧提示失效。
+- **采纳**仍由本人决定。普通原文直接可读可用。质检不删文件，不批准草稿，不将建议送入已审知识。折叠只减少浏览噪声，不释放磁盘空间。
+
+<details>
+<summary>可选的本地分组规则和 Agent 接口</summary>
+
+可在资料库目录的 `atlas.json` 中合并以下示例。`id` 和 `include` 引用已有项目，`path` 指原主题。规则只按字面匹配。若已有 `projects` 数组，向其中添加项目即可。
+
+```json
+{
+  "projects": [{
+    "id": "journal",
+    "label": "Field journal",
+    "include": ["references"],
+    "branches": [
+      {
+        "path": "Production",
+        "label": "Editions",
+        "replaceLeaf": ["Ideas"],
+        "tasks": {"Writing": ["script", "outline"], "Editing": ["rough-cut", "edit-plan"]},
+        "working": ["/Scratch/", "/Drafts/"],
+        "retain": ["/Delivery/", "retrospective"]
+      },
+      {"path": "Examples", "label": "References"}
+    ]
+  }]
+}
+```
+
+例如，主主题 `Production/Issue 4/Ideas` 下的 `script.md` 显示在 `Field journal / Editions / Issue 4 / Writing`。`replaceLeaf` 限定要细分的末级主题，`tasks` 按文件名依次匹配。`retain` 的保留规则优先于 `working`。这些规则保存在本机。
+
+Agent 可在指定项目内用 `list_sources` 的 `query` 查 `shelf`，`working` 标出过程资料。用 `prepare_draft` 加 `type=audit` 取一批样本，显式传 `full=true` 可带同主题对照。按返回格式用 `submit_draft` 交回 `data.findings` 和原 `token`，保留相同筛选条件。用 `review_queue` 加 `type=audit` 查看建议。仅查询时使用 `./library inspect tool --json`。只读连接不能提交结果。
+
+</details>
+
 ## 选一个顺手的入口
 
 - **自己查阅**。打开[知识助手](http://127.0.0.1:4178/?assistant=ask)，输入问题，点**查依据**。问题留在输入框里，原文、已审知识、已审经验分栏展示。点段号回到原文。此操作在本机完成，不会发送问题给生成模型或启动公开搜索。默认可查全部普通原文。可以限定主题、项目或单篇，也可以主动切换到「仅已审」。
@@ -75,6 +116,8 @@ flowchart TB
   B -->|结构化结果| I
   I --> S[("SQLite · 原件、版本与草稿")]
   S --> D["阅读流 · 原文与调研合集"]
+  S --> P["自动分组 · 可选 AI 质检"]
+  P -.->|浏览顺序| D
   S --> F["按范围与版本检索 · FTS5"]
   S --> N["主题 Wiki · 可选向量"]
   S --> R{"本人审阅草稿"}
@@ -92,7 +135,7 @@ flowchart TB
   classDef record fill:#f4f5f7,stroke:#89929e,color:#1a2028
   classDef check fill:#364152,stroke:#98a6b8,color:#ffffff
   class H,A,B,Q surface
-  class S,D,F,N,E,K,L,T,V record
+  class S,D,F,N,E,K,L,T,V,P record
   class I,R check
 ```
 
@@ -103,6 +146,7 @@ flowchart TB
 | 变化 | 由谁处理 |
 | --- | --- |
 | 文件新增、改动、移走或还原 | [同步](src/sync.ts)预览差异，[存储](src/storage.ts)在事务中写入，[来源版本](src/projects.ts)按项目路径或自动采集的网址确定当前稿 |
+| 分组和质检 | [整理视图](src/filing.ts)按当前原件计算分组，[质量检查](src/audit.ts)约束样本、核对逐字引用并绑定版本。 |
 | 找出相关原段 | [全文检索](src/lexical.ts)先限定范围再选候选段落。[专题索引](src/study-index.ts)维护成员和版本关系，[Wiki](src/wiki.ts)呈现这些关系 |
 | 决定本次交给人或 Agent 看什么 | [依据](src/evidence.ts)定位原文，[分层结果](src/brief.ts)控制篇幅、展开引用、标记缺口。[工具定义](src/tool-contract.ts)同时用于公布能力与核对入参 |
 | 其他会话刚刚写入 | [只读缓存](src/read-model.ts)按 SQLite 连接、数据库变化和查询参数复用目录。事务内重新读取，确认时再检查相关版本 |
@@ -255,7 +299,7 @@ LIBRARY_AGENT="/absolute/path/to/adapter" ./library workbench --on-demand
 | 字段 | 含义 |
 | --- | --- |
 | `version` | 协议版本，当前为 `1` |
-| `task` | 问答 `answer`、整理 `organize`、观察 `reflect`、专题 `study`、调研计划 `outline`、公开搜索 `web`、综合 `report`、截图识别 `identify` 或公开原帖查找 `discover` |
+| `task` | 问答 `answer`、整理 `organize`、质检 `audit`、观察 `reflect`、专题 `study`、调研计划 `outline`、公开搜索 `web`、综合 `report`、截图识别 `identify` 或公开原帖查找 `discover` |
 | `prompt`、`schema` | 任务说明与已选材料，以及返回数据应满足的 JSON Schema |
 | `web` | 只有 `web` 和 `discover` 两类任务可以使用公开搜索。由接入程序执行此约束 |
 | `images` | 仅截图识别时包含临时图片路径，其余为空数组 |

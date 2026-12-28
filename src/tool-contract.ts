@@ -35,6 +35,9 @@ export const toolManifest = {
     get description() {
       return (
         tr(description) +
+        (name === 'list_sources'
+          ? tr(' 项目范围可用 query 筛选浏览分组 shelf，working 标记过程资料。')
+          : '') +
         (name === 'read_source' ? tr(' 分次调用请用 document 传资料 ID，并提供 revision 核对版本。') : '')
       );
     },
@@ -102,7 +105,7 @@ const scope = shape({
   document: string,
   project: string,
 });
-const draft = choice('document', 'study', 'experience', 'observation', 'feedback');
+const draft = choice('document', 'study', 'experience', 'observation', 'feedback', 'audit');
 export const ownerTypes = choice(
   'source',
   'experience',
@@ -179,7 +182,12 @@ function operations() {
       'read',
       'any',
       tr('列出待审稿，按 id 查单份详情。不得当作已审结论。研究用 experiment_handoff 查看。'),
-      { ...project, id: string, type: choice('source', 'experience', 'study', 'observation'), ...part },
+      {
+        ...project,
+        id: string,
+        type: choice('source', 'experience', 'study', 'observation', 'audit'),
+        ...part,
+      },
     ),
     list_collection: tool(
       'read',
@@ -204,7 +212,8 @@ function operations() {
     prepare_draft: tool(
       'read',
       'any',
-      tr('获取整理模板与证据版本。单篇用 id，专题用 topic，观察只处理已开启的增量。'),
+      tr('获取整理模板与证据版本。单篇用 id，专题用 topic，观察只处理已开启的增量。') +
+        tr(' type=audit 按项目分批质检未整理原件，保存后用 review_queue(type=audit) 查看疑点。'),
       { ...project, type: draft, id: string, topic: string, full: boolean, includeToday: boolean },
       ['type'],
     ),
@@ -399,7 +408,7 @@ export function agentManifest(binding: Binding = {}) {
       }
       if (!binding.folder) delete keys.fromFolder;
       if (binding.project && (name === 'prepare_draft' || name === 'submit_draft'))
-        keys.type = choice('document', 'feedback', 'experience', 'study');
+        keys.type = choice('document', 'feedback', 'experience', 'study', 'audit');
       const needs = target === 'project' && !binding.project ? [...required, 'project'] : required;
       return [{ name, description, effect, inputSchema: shape(keys, needs) }];
     },

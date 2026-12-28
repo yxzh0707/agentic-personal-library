@@ -21,6 +21,8 @@ import { navigationStatus } from './navigation.ts';
 import { localVector, queryEncoder, requestIndexRefresh } from './query.ts';
 import { readingDesk } from './reading-feed.ts';
 import { bookmarks, bookmark } from './collection.ts';
+import { adjustFiling, filing } from './filing.ts';
+import { auditQueue } from './audit.ts';
 
 async function readBody(req: IncomingMessage, limit: number) {
   const items: Buffer[] = [];
@@ -83,6 +85,12 @@ export function workbench(dir: string, db: DatabaseSync) {
     return {
       token,
       saved: owner ? bookmarks(db, personal) : [],
+      ...(owner
+        ? {
+            filing: filing(db, dir),
+            auditQueue: auditQueue(db, dir).map(({ id, compare }) => ({ id, compare: compare?.id })),
+          }
+        : {}),
       agent: { ...agent.overview(), libraryRevision: vaultStamp(db) },
       navigation: navigationStatus(db),
       uploadLimit,
@@ -142,7 +150,20 @@ export function workbench(dir: string, db: DatabaseSync) {
         writer.close();
       }
     }
-    if (path === 'agent') return agent.post(input);
+    if (path === 'filing') {
+      ensure(owner && !personal, '请在本机助手操作。');
+      const w = openVault(dir);
+      try {
+        return adjustFiling(w, dir, input);
+      } finally {
+        w.close();
+      }
+    }
+    if (path === 'agent') {
+      if ((input as { mode?: string } | null)?.mode === 'audit')
+        ensure(owner && !personal, '请在本机助手操作。');
+      return agent.post(input);
+    }
     if (path === 'tool') return runLibraryTool(db, dir, input);
     if (path === 'review-preview' || path === 'review-confirm') {
       return review(path, input, { owner, personal });

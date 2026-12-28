@@ -59,6 +59,47 @@ The [reading feed](http://127.0.0.1:4178/#feed) opens on recent additions. Selec
 - **Ask.** Choose **Ask about this** to scope the assistant to the source. Select text and use **Ask about selection** to prepare an editable question with a passage reference. Sending is a separate action. Offline mode uses local lookup. Scrolling does not run a model.
 - **Keep a place.** Use the clock to read later, the bookmark to save a favorite, and the pen to keep one editable local note per source. Notes stay out of search, agent context and review. Removal requires confirmation and items can be restored from the trash. Owner-only documents stay outside the feed.
 
+## Keep working files out of the way
+
+Open [Library](http://127.0.0.1:4178/#library) and choose **Browse by project and task**. A project source gets a primary browsing group. If its topic is broad, directory headings can supply a channel, issue or task. Earlier snapshots remain in history. The feed folds explicit work logs, identical copies in the same context and older version folders of the same file. **Working** reveals process records and **All** includes history. A search can still find the text.
+
+- **Local filing** follows the directory without a model. Choose **File this** under a title to change its group or move it between Reading and Working. The original, topics, sync path and approval stay intact. You can undo the last batch in the current window.
+- **AI check** starts on request. Preview the list before sending titles, topics, draft snippets and source excerpts to your connected agent. Select up to 48 items per run. Each batch contains at most eight sources from one project or one unbound subject. Opt in to compare with an earlier source in the same scope and topic. Your adapter determines model costs and data handling.
+- **Flags** collect missing citations, possible misfilings, thin leads, draft mismatches and potential conflicts. Select a flag to handle a group or apply previewed shelf suggestions together. Conflicts and overlaps require exact quotes from both sources. The library checks quotes and versions. Sampling cannot establish the accuracy of an entire document. Stopping keeps completed batches. Checks skip unchanged versions and expire on revision.
+- **Adoption** stays with the owner. Ordinary originals are ready to read. Checks never delete files, approve drafts or put suggestions into reviewed knowledge. Folding reduces browsing noise without reclaiming disk space.
+
+<details>
+<summary>Optional local grouping rules and agent tools</summary>
+
+Merge the following example into `atlas.json` in the vault. `id` and `include` refer to existing projects. `path` names an original topic. Append to the existing `projects` array if one is present.
+
+```json
+{
+  "projects": [{
+    "id": "journal",
+    "label": "Field journal",
+    "include": ["references"],
+    "branches": [
+      {
+        "path": "Production",
+        "label": "Editions",
+        "replaceLeaf": ["Ideas"],
+        "tasks": {"Writing": ["script", "outline"], "Editing": ["rough-cut", "edit-plan"]},
+        "working": ["/Scratch/", "/Drafts/"],
+        "retain": ["/Delivery/", "retrospective"]
+      },
+      {"path": "Examples", "label": "References"}
+    ]
+  }]
+}
+```
+
+For example, `script.md` in `Production/Issue 4/Ideas` appears at `Field journal / Editions / Issue 4 / Writing`. `replaceLeaf` restricts task matching to selected leaf topics. `tasks` matches literal filename fragments in order. `retain` takes precedence over `working`. Rules stay local.
+
+In a project, `list_sources` accepts a `query` matching the `shelf` and returns a `working` flag. Use `prepare_draft` with `type=audit` for one sample batch. Set `full=true` to allow a same-topic comparison. Submit `data.findings` and the original `token` via `submit_draft` with the same filters. Inspect suggestions using `review_queue` with `type=audit`. Use `./library inspect tool --json` for queries. Read-only clients cannot submit results.
+
+</details>
+
 ## Choose an entry point
 
 - **Read and search locally.** Open the [assistant panel](http://127.0.0.1:4178/?assistant=ask) and enter a question. Choose **Evidence** to compare passages, reviewed knowledge and approved lessons in separate tabs. Your draft stays in place. Follow a passage number to the original. This lookup runs locally without calling a generative model or searching the web. Ordinary imports are available by default. Narrow the scope to a topic, project, document or reviewed sources.
@@ -75,6 +116,8 @@ flowchart TB
   B -->|Structured result| I
   I --> S[("SQLite · originals, versions and drafts")]
   S --> D["Reading feed and research collections"]
+  S --> P["Local grouping · optional AI checks"]
+  P -.->|Filing only| D
   S --> F["Scoped, version-aware search · FTS5"]
   S --> N["Wiki · optional vectors"]
   S --> R{"Owner review"}
@@ -92,7 +135,7 @@ flowchart TB
   classDef record fill:#f4f5f7,stroke:#89929e,color:#1a2028
   classDef check fill:#364152,stroke:#98a6b8,color:#ffffff
   class H,A,B,Q surface
-  class S,D,F,N,E,K,L,T,V record
+  class S,D,F,N,E,K,L,T,V,P record
   class I,R check
 ```
 
@@ -103,6 +146,7 @@ Ordinary imports can be searched, cited, compared and summarized immediately. A 
 | When | What happens |
 | --- | --- |
 | Files arrive, change, disappear or return | [Sync](src/sync.ts) previews the changes. [Storage](src/storage.ts) applies the batch in a transaction. [Version tracking](src/projects.ts) resolves the current snapshot for a project path or an automatically captured URL. |
+| Filing and quality checks | [Grouping](src/filing.ts) computes a reversible view. [Audits](src/audit.ts) validate samples, quotes and revision-bound suggestions. |
 | Someone searches | [Full-text search](src/lexical.ts) restricts candidates before ranking. The [topic index](src/study-index.ts) tracks membership and editions. The [Wiki](src/wiki.ts) renders that structure. |
 | A reader or agent needs context | [Evidence selection](src/evidence.ts) locates passages. The [brief](src/brief.ts) budgets text, follows citations and flags gaps. [Tool definitions](src/tool-contract.ts) drive both discovery and input checks. |
 | Another session writes | [Read projections](src/read-model.ts) reuse the catalogue per SQLite connection, database state and parameters. Transactions read through to SQLite. Confirmation rechecks the relevant versions. |
@@ -255,7 +299,7 @@ Each task starts a fresh process in a temporary directory. The executable path m
 | Field | Meaning |
 | --- | --- |
 | `version` | Protocol version, currently `1` |
-| `task` | `answer`, `organize`, `reflect`, `study`, `outline`, `web`, `report`, `identify` for screenshots or `discover` for public post lookup |
+| `task` | `answer`, `organize`, `audit` for quality checks, `reflect`, `study`, `outline`, `web`, `report`, `identify` for screenshots or `discover` for public post lookup |
 | `prompt`, `schema` | Instructions and selected material, plus the JSON Schema for the result |
 | `web` | Only `web` and `discover` permit public searches. The adapter must enforce this restriction |
 | `images` | Temporary image paths for `identify`, otherwise an empty array |

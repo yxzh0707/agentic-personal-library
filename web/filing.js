@@ -1,0 +1,436 @@
+import { tr, locale } from './i18n.js';
+import { $, $$, empty, esc, icon, post, toast, openModal, closeButton } from './ui.js';
+
+const below = (path, parent) => !parent || path === parent || path?.startsWith(parent + '/');
+const issue = (f) => f?.flag;
+const label = (code) =>
+  ({
+    copy: tr('相同内容'),
+    version: tr('较早版本'),
+    working: tr('过程资料'),
+    manual: tr('手动收起'),
+    unfiled: tr('缺少主题'),
+    uncited: tr('整理缺引文'),
+    stale: tr('依据已变化'),
+    clear: tr('已抽查'),
+    misfiled: tr('可能归错主题'),
+    thin: tr('内容单薄'),
+    unsupported: tr('整理与原文不符'),
+    conflict: tr('可能有分歧'),
+    overlap: tr('内容可能重复'),
+  })[code] || '';
+const crumb = (s) => esc(s.split('/').join(' / '));
+const section = (title, body) =>
+  openModal(
+    `<div class="modal-h"><h2 id="modal-title">${title}</h2>${closeButton()}</div><div class="modal-body">${body}</div>`,
+    'filing-dialog',
+  );
+
+// Filters live in this window. They never rewrite a source's topics or
+// authorize the assistant to read something outside its current scope.
+export function installFiling({ render, refresh, read }) {
+  let files = {},
+    queue = [],
+    online = false,
+    active = '',
+    progress = '';
+  let path = '',
+    view = 'read',
+    pool = [],
+    group = [],
+    shown = [],
+    currentView = '';
+  let docs = new Map(),
+    undo = [];
+  function filter(items, { page, query, roll, scoped }) {
+    if (!['library', 'pending'].includes(page)) return items;
+    pool = items;
+    const library = page === 'library';
+    group = library && path ? items.filter((d) => below(files[d.id]?.path, path)) : items;
+    currentView =
+      query || roll !== 'all' || scoped ? 'all' : library ? view : view === 'issues' ? 'issues' : 'all';
+    shown = group.filter((d) => {
+      const f = files[d.id];
+      return currentView === 'issues'
+        ? !!issue(f)
+        : currentView === 'working'
+          ? !!f?.fold
+          : currentView === 'read'
+            ? !d.superseded && !f?.fold
+            : true;
+    });
+    return shown;
+  }
+  function tools({ page, query, roll, scoped }) {
+    if (roll === 'personal' || !['library', 'pending'].includes(page)) return '';
+    const library = page === 'library';
+    const total = group.length;
+    const work = group.filter((d) => files[d.id]?.fold).length;
+    const history = group.filter((d) => d.superseded).length;
+    const issues = group.filter((d) => issue(files[d.id])).length;
+    const modes = library
+      ? [
+          ['read', tr('日常'), total - work - history],
+          ['working', tr('过程'), work],
+          ['issues', tr('疑点'), issues],
+          ['all', tr('全部'), total],
+        ]
+      : [
+          ['all', tr('全部待审'), total],
+          ['issues', tr('先看疑点'), issues],
+        ];
+    const folder = path || tr('按项目与任务浏览');
+    const short = path.split('/').length > 2 ? '…/' + path.split('/').slice(-2).join('/') : folder;
+    return `<section class="filing-bar">
+      <div>${
+        library
+          ? `<button data-file="folders" class="file-folder" title="${crumb(folder)}">${icon('folder', 16)}<span>${crumb(short)}</span>${icon('down', 13)}</button>
+        ${path ? `<button data-file="root" aria-label="${tr('退出分组')}">${icon('close', 15)}</button>` : ''}`
+          : `<small>${tr('原文已可用，按需采纳整理。')}</small>`
+      }
+      <button class="file-audit" data-file="audit">${icon('spark', 15)}<span>${active ? tr('检查中') : tr('AI 质检')}</span></button></div>
+      ${
+        !query && roll === 'all' && !scoped && (library || issues || currentView === 'issues')
+          ? `<nav aria-label="${tr('整理视图')}">${modes
+              .map(
+                ([key, text, n]) =>
+                  `<button data-file="view" data-view="${key}" aria-pressed="${key === currentView}">${text} <small>${n}</small></button>`,
+              )
+              .join('')}</nav>`
+          : ''
+      }
+      ${query && work ? `<small>${tr('搜索包含过程资料')}</small>` : ''}
+      ${undo.length ? `<button class="audit-undo" data-file="undo">${icon('restore', 13)} ${tr('撤销上次整理 · {0} 份', undo.length)}</button>` : ''}
+      ${active ? `<button class="audit-progress" data-file="audit" data-audit-progress>${esc(progress)}</button>` : ''}
+      ${currentView === 'issues' && shown.length ? batchButtons() : ''}
+    </section>`;
+  }
+  function emptyView({ page, query, roll }) {
+    if (query || roll !== 'all' || !['library', 'pending'].includes(page)) return '';
+    if (page === 'library' && path && !group.length)
+      return empty(
+        'folder',
+        tr('这个分组下没有资料'),
+        '',
+        `<button class="secondary" data-file="root">${tr('退出分组')}</button>`,
+      );
+    if (!group.length || currentView === 'all') return '';
+    const title =
+      currentView === 'issues'
+        ? tr('当前范围没有待核对的疑点')
+        : currentView === 'working'
+          ? tr('当前范围没有过程资料')
+          : tr('其余资料已收起');
+    return empty(
+      'inbox',
+      title,
+      '',
+      `<button class="secondary" data-file="view" data-view="all">${page === 'library' ? tr('全部') : tr('全部待审')} · ${group.length}</button>`,
+    );
+  }
+  function batchButtons() {
+    const counts = new Map();
+    for (const d of shown) {
+      const code = issue(files[d.id]);
+      counts.set(code, (counts.get(code) || 0) + 1);
+    }
+    return `<div class="audit-groups">${[...counts]
+      .map(
+        ([k, n]) =>
+          `<button data-file="group" data-group="${k}">${label(k)} · ${n} ${icon('next', 12)}</button>`,
+      )
+      .join('')}</div>`;
+  }
+  function describe(id) {
+    const f = files[id];
+    if (!f) return '';
+    const { finding: a, choice } = f;
+    const flag = issue(f);
+    const status = label(flag || f.fold || a?.code);
+    const cite = (key, c) =>
+      `<button data-file="read" data-id="${key}" data-part="${c.part}"><strong>${esc(docs.get(key)?.label || tr('原文'))} · ${tr('段 {0}', c.part)}</strong><span>${esc(c.quote)}</span></button>`;
+    return `<div class="file-note">
+      <div><span title="${crumb(f.path)}">${icon('folder', 15)} ${crumb(f.path) || tr('未分组')}</span>
+      <button data-file="edit" data-id="${id}">${choice ? tr('已手动整理') : tr('整理位置')} ${icon('down', 13)}</button></div>
+      ${
+        a && a.code !== 'clear' && !choice
+          ? `<details ${currentView === 'issues' ? 'open' : ''}><summary>${tr('AI 提示')} · ${status}</summary>
+        <p>${esc(a.reason)}</p>${a.target ? `<p>${tr('建议分组')} · ${crumb(a.target)}</p>` : ''}
+        ${cite(id, a)}${a.other ? cite(a.other.id, a.other) : ''}</details>`
+          : status && (flag || f.fold)
+            ? `<small>${status}${f.sameAs ? ` <button data-file="read" data-id="${f.sameAs}">${tr('对照原件')}</button>` : ''}</small>`
+            : ''
+      }
+    </div>`;
+  }
+
+  function folders(at = path) {
+    const entries = pool.filter((d) => files[d.id] && below(files[d.id].path, at));
+    const children = new Map();
+    for (const d of entries) {
+      const key = files[d.id].path.slice(at ? at.length + 1 : 0).split('/')[0];
+      if (!key) continue;
+      if (!children.has(key)) children.set(key, { total: 0, work: 0 });
+      const group = children.get(key);
+      group.total++;
+      if (files[d.id].fold) group.work++;
+    }
+    const trail = at ? at.split('/') : [];
+    const list = [...children].sort(([a, g], [b, h]) =>
+      at ? a.localeCompare(b, locale, { numeric: true }) : h.total - g.total || a.localeCompare(b, locale),
+    );
+    const win = section(
+      tr('按项目与任务浏览'),
+      `
+      <div class="filing-trail">${[tr('全部分组'), ...trail]
+        .map((name, i) => `<button data-at="${i}">${esc(name)}</button>`)
+        .join(icon('next', 14))}</div>
+      <div class="filing-tree">${list
+        .map(
+          ([k, n], i) =>
+            `<button data-branch="${i}">${icon('folder', 18)}<span>${esc(k)}</span><small>${n.work ? tr('过程 {0}', n.work) + ' · ' : ''}${n.total}</small>${icon('next', 15)}</button>`,
+        )
+        .join('')}</div>
+      <button class="primary" data-show>${tr('查看这组资料 · {0}', entries.length)}</button>`,
+    );
+    for (const b of $$('[data-at]', win))
+      b.onclick = () => folders(trail.slice(0, Number(b.dataset.at)).join('/'));
+    for (const b of $$('[data-branch]', win))
+      b.onclick = () => {
+        const next = [at, list[b.dataset.branch][0]].filter(Boolean).join('/');
+        if (entries.some((d) => files[d.id].path.startsWith(next + '/'))) folders(next);
+        else choose(next);
+      };
+    function choose(next) {
+      path = next;
+      view = 'all';
+      win.close();
+      render();
+    }
+    $('[data-show]', win).onclick = () => choose(at);
+  }
+
+  function edit(rows, code) {
+    const first = files[rows[0]?.id];
+    if (!first || rows.length > 200) return toast(tr('一次最多整理 200 份资料。'));
+    const items = rows.map(({ id }) => ({ id, token: files[id].token }));
+    const names = rows.map(
+      (d) =>
+        (d.label || d.title) +
+        (code === 'misfiled' && rows.length > 1 ? ' → ' + files[d.id].finding.target : ''),
+    );
+    const target = first.finding?.target;
+    const single = rows.length === 1;
+    const win = section(
+      single ? tr('整理位置') : tr('整理 {0} 份资料', items.length),
+      `
+      ${
+        single
+          ? `<strong>${esc(names[0])}</strong>`
+          : `<p>${label(code)} · ${tr('对以下所有原件应用同一操作')}</p>
+        <div class="filing-tree">${names.map((name) => `<p>${esc(name)}</p>`).join('')}</div>`
+      }
+      <p>${tr('只改变浏览分组和阅读顺序。原件、出处、审批和同步路径保持不变。')}</p>
+      ${
+        single
+          ? `<label>${tr('浏览分组')}<input data-path-value maxlength="180" placeholder="${tr('项目 / 目标 / 任务')}" value="${esc(first.path)}"></label>
+        ${target ? `<button class="quiet" data-target>${tr('填入建议')} · ${esc(target)}</button>` : ''}
+        <small>${tr('原分组')} · ${crumb(first.base) || tr('未分组')}</small>`
+          : ''
+      }
+      <p class="failure" role="alert"></p><div class="filing-actions">
+      ${!single && code === 'misfiled' ? `<button class="primary" data-view="suggested">${tr('应用以上分组')}</button>` : ''}
+      <button class="${!single && code === 'misfiled' ? 'secondary' : 'primary'}" data-view="read">${tr('放入日常')}</button>
+      <button class="secondary" data-view="working">${tr('收为过程资料')}</button>
+      ${rows.some((d) => files[d.id].choice || files[d.id].finding) ? `<button class="quiet" data-view="reset">${tr('恢复自动整理')}</button>` : ''}
+      </div>`,
+    );
+    const input = $('[data-path-value]', win);
+    if (single && target)
+      $('[data-target]', win).onclick = () => {
+        input.value = target;
+        input.focus();
+      };
+    const actions = $$('[data-view]', win);
+    for (const b of actions)
+      b.onclick = async () => {
+        const view = b.dataset.view;
+        for (const el of actions) el.disabled = true;
+        try {
+          const path =
+            view !== 'reset' && single && input.value.trim() !== first.path
+              ? input.value.trim()
+              : undefined;
+          undo = (await post('filing', { items, view, path })).undo;
+          if (win.contains(b)) win.close();
+          await refresh();
+          toast(tr('更新了 {0} 份资料的浏览设置。', items.length));
+        } catch (e) {
+          if (win.contains(b)) $('.failure', win).textContent = e.message;
+          for (const el of actions) el.disabled = false;
+        }
+      };
+  }
+  function auditDialog() {
+    if (active) {
+      const win = section(
+        tr('AI 质检'),
+        `<p data-audit-progress>${esc(progress)}</p>
+        <p>${tr('关闭窗口后仍会继续。停止会保留已核对的批次。')}</p>
+        <button class="secondary" data-stop>${tr('停止检查')}</button>`,
+      );
+      const id = active;
+      $('[data-stop]', win).onclick = async () => {
+        try {
+          await post('agent', { op: 'stop', id });
+          win.close();
+        } catch (e) {
+          toast(e.message);
+        }
+      };
+      return;
+    }
+    const scope = new Set(shown.map((d) => d.id));
+    const remaining = queue.filter(({ id }) => scope.has(id));
+    // A refresh while the dialog is open must never silently replace the
+    // material the owner previewed, including the optional comparisons.
+    const preview = files;
+    const picks = remaining.slice(0, 48);
+    const peers = [...new Set(picks.map((p) => p.compare).filter(Boolean))];
+    const win = section(
+      tr('AI 质检'),
+      `
+      <strong>${remaining.length ? tr('当前列表有 {0} 份可检查', remaining.length) : tr('当前列表没有需要检查的新版本')}</strong>
+      <p>${tr('跳过过程资料、历史版本、本人专读和已处理项。优先检查缺引文和未分类的原件。')}</p>
+      <p>${tr('按项目分批，把标题、主题、草稿片段和原文选段交给已连接的 Agent。检查结果仅供核对，不会删除或批准内容。')}</p>
+      ${
+        !online
+          ? `<p>${tr('尚未连接 Agent。本地分组、折叠与检索仍可用。')}</p>`
+          : !picks.length
+            ? ''
+            : `<div class="filing-tree">${picks.map((p, i) => `<p>${i + 1} · ${esc(docs.get(p.id)?.label || '')}</p>`).join('')}</div>
+        ${
+          peers.length
+            ? `<label class="file-compare"><input type="checkbox" data-peer> ${tr('附同一范围和主题的旧原件作对照，每批最多一份')}</label>
+        <details><summary>${tr('可对照的原件 · {0}', peers.length)}</summary><div class="filing-tree">${peers.map((id) => `<p>${esc(docs.get(id)?.label || '')}</p>`).join('')}</div></details>`
+            : ''
+        }
+        <div class="filing-actions"><button class="primary" data-count="8">${tr('检查前 {0} 份', Math.min(8, picks.length))}</button>
+        ${picks.length > 8 ? `<button class="secondary" data-count="48">${tr('连续检查 {0} 份', picks.length)}</button>` : ''}</div>`
+      }
+      <p role="alert" class="failure"></p>`,
+    );
+    for (const b of $$('[data-count]', win))
+      b.onclick = async () => {
+        const buttons = $$('[data-count]', win);
+        buttons.forEach((el) => (el.disabled = true));
+        try {
+          const include = $('[data-peer]', win)?.checked;
+          const items = picks.slice(0, Number(b.dataset.count)).map(({ id, compare }) => ({
+            id,
+            token: preview[id].token,
+            ...(include && compare ? { compare: { id: compare, token: preview[compare].token } } : {}),
+          }));
+          const job = await post('agent', {
+            op: 'start',
+            mode: 'audit',
+            question: tr('检查资料整理质量'),
+            items,
+          });
+          if (win.contains(b)) win.close();
+          watch(job.id);
+        } catch (e) {
+          if (win.contains(b)) $('.failure', win).textContent = e.message;
+          buttons.forEach((el) => (el.disabled = false));
+        }
+      };
+  }
+  async function watch(id) {
+    active = id;
+    progress = tr('正在检查…');
+    for (const el of $$('.file-audit span')) el.textContent = tr('检查中');
+    try {
+      while (active === id) {
+        const job = await post('agent', { op: 'poll', id });
+        if (active !== id) return;
+        progress = job.error || job.trace.at(-1) || progress;
+        for (const el of $$('[data-audit-progress]')) el.textContent = progress;
+        if (job.status !== 'running') break;
+        await new Promise((done) => setTimeout(done, 1200));
+      }
+    } catch (e) {
+      progress = e.message;
+    }
+    if (active !== id) return;
+    active = '';
+    const stop = $('#modal [data-stop]');
+    if (stop) {
+      stop.disabled = true;
+      stop.textContent = tr('已结束');
+    }
+    await refresh();
+    toast(progress);
+  }
+  document.addEventListener('click', async (e) => {
+    const button = e.target.closest('[data-file]');
+    if (!button) return;
+    const { file, id, part, group: code } = button.dataset;
+    if (file === 'undo' && undo.length) {
+      button.disabled = true;
+      try {
+        await post('filing', { items: undo, view: 'undo' });
+        undo = [];
+        await refresh();
+        toast(tr('已撤销上次整理。'));
+      } catch (e) {
+        button.disabled = false;
+        toast(e.message);
+      }
+      return;
+    }
+    if (file === 'edit') return edit([docs.get(id)]);
+    if (file === 'read') return read(id, Number(part) || 0);
+    if (file === 'folders') return folders();
+    if (file === 'root') {
+      path = '';
+      view = 'read';
+      return render();
+    }
+    if (file === 'view') {
+      view = button.dataset.view;
+      return render();
+    }
+    if (file === 'audit') return auditDialog();
+    if (file === 'group')
+      return edit(
+        shown.filter((d) => issue(files[d.id]) === code),
+        code,
+      );
+  });
+  return {
+    configure(info, sources) {
+      files = info.filing || {};
+      queue = info.auditQueue || [];
+      if (undo.some(({ id, token }) => files[id]?.token !== token)) undo = [];
+      online = info.agent.online;
+      docs = new Map(sources.map((d) => [d.id, d]));
+      if (info.agent.activeAudit && info.agent.activeAudit !== active) watch(info.agent.activeAudit);
+    },
+    reset(saved) {
+      path = saved?.path || '';
+      view = saved?.view || 'read';
+    },
+    snapshot: () => ({ path, view }),
+    index: () => files,
+    rowLabel(d) {
+      const f = files[d.id];
+      if (!f) return '';
+      const name = currentView === 'issues' ? label(f.flag) : f.path.split('/').slice(-2).join(' / ');
+      return f.fold && currentView !== 'issues' ? [label(f.fold), name].filter(Boolean).join(' · ') : name;
+    },
+    filter,
+    emptyView,
+    tools,
+    describe,
+  };
+}

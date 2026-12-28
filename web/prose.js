@@ -71,7 +71,14 @@ function parseTable(blocks, i, cited) {
       } else {
         const decimal = /\d\.$/.test(text) && /^\d/.test(item.text);
         const cellEnd = /[。！？；.!?]$/.test(text) && item.text.startsWith('|');
-        if (!decimal && !cellEnd) return;
+        // A tokenizer may keep a number or record ID together and cut
+        // immediately after the preceding delimiter. Only join an unfinished
+        // row. table() still checks all column counts after reconstruction.
+        const nextCell =
+          text.endsWith('|') &&
+          text.slice(text.lastIndexOf('\n') + 1).split('|').length <
+            text.split('\n', 1)[0].split('|').length;
+        if (!decimal && !cellEnd && !nextCell) return;
       }
     }
     parts.push(item);

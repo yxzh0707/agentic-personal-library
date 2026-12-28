@@ -115,3 +115,28 @@ test('direct Mermaid files use the same preview, intake and source controls as t
   assert.equal((await fetch(url + '/node_modules/@mermaid-js/tiny/dist/mermaid.tiny.js')).status, 404);
   assert.equal((await fetch(url + '/')).headers.get('x-frame-options'), 'DENY');
 });
+
+test('Markdown table cells survive a passage boundary immediately before a number or ID', async () => {
+  const { displayBlocks } = await web('prose');
+  const card = { filename: 'records.md', kind: 'document' };
+  const runs = [
+    '| Item | Amount | Batch |\n| --- | --- | --- |\n| Pin |',
+    '28.934 |',
+    'AB-735.1 |\n| Nut | 3.1 | AB-822 |',
+  ];
+  const parts = runs.map((text, i) => ({
+    kind: 'paragraph',
+    text,
+    positions: [{ n: i + 1 }],
+    location: 'Line 3 · Parts · ' + (i + 1),
+  }));
+  const [result] = displayBlocks(card, parts);
+  assert.deepEqual(result.table, [
+    ['Item', 'Amount', 'Batch'],
+    ['Pin', '28.934', 'AB-735.1'],
+    ['Nut', '3.1', 'AB-822'],
+  ]);
+  assert.deepEqual(result.rowNumbers, [0, 1, 1]);
+  assert.equal(displayBlocks(card, parts.slice(0, 2))[0].table, undefined);
+  assert.equal(displayBlocks({ ...card, citations: [{ part: 2 }] }, parts).length, 3);
+});

@@ -31,6 +31,8 @@ import { experimentSchema } from './experiment-format.ts';
 import { strategyShelf, strategyStatus } from './strategies.ts';
 import { reviewDesk, reviewHistory } from './review-desk.ts';
 import { bookmark, collections } from './collection.ts';
+import { auditPacket, auditQueue, saveAudit } from './audit.ts';
+import { filing } from './filing.ts';
 
 import { checkedTool, inspectTools, ownerTypes, type Binding } from './tool-contract.ts';
 export { agentManifest, maxToolBytes, type Binding } from './tool-contract.ts';
@@ -82,6 +84,7 @@ function status(db: DatabaseSync, dir: string, project?: string) {
     sources: docs.length,
     currentSources: docs.filter((d) => !d.superseded).length,
     pending,
+    awaitingAudit: auditQueue(db, dir, { project }).length,
     topics: studyIndex(db, dir, docs).tree.size,
     approvedExperiences: lessons.filter((e) => e.status === 'approved').length,
     pendingExperiences: lessons.filter((e) => e.status === 'pending').length,
@@ -97,6 +100,16 @@ function drafts(db: DatabaseSync, dir: string, project: string | undefined, v: P
   const included = inProject(db, project);
   const match = (type: string, id: string) => (!v.type || v.type === type) && (!v.id || v.id === id);
   const rows: unknown[] = [];
+  if (v.type === 'audit') {
+    const index = filing(db, dir);
+    for (const d of sourceDirectory(db, dir)) {
+      if (!included(d) || !match('audit', d.id)) continue;
+      const f = index[d.id];
+      if (!f?.flag) continue;
+      rows.push({ id: d.id, title: d.title, revision: d.revision, check: f.check, suggestion: f.finding });
+    }
+    return { policy: tr('质检只提示疑点，不是已审判断。请回到原文核对。'), ...paginate(rows, v.part) };
+  }
   for (const d of sourceDirectory(db, dir))
     if (d.reviewState === 'pending' && included(d) && match('source', d.id))
       rows.push({
@@ -156,6 +169,24 @@ function processDraft(
   const data = v.data;
   ensure(!submit || (data && typeof data === 'object' && !Array.isArray(data)), '请提供草稿 data');
   const token = () => validText(v.token, 128, '预览版本');
+  if (v.type === 'audit') {
+    const id = v.id === undefined ? undefined : localSource(db, v.id, project).id;
+    const topic = v.topic === undefined ? undefined : validText(v.topic, 180, '主题');
+    const packet = auditPacket(db, dir, { project, id, topic }, undefined, v.full === true);
+    if (!submit)
+      return packet
+        ? {
+            token: packet.token,
+            remaining: packet.remaining,
+            prompt: packet.prompt,
+            documents: packet.items.map((d) => d.id),
+            comparison: packet.reference?.id,
+            format: tr('原样回传 token 与筛选范围，data.findings 按顺序逐份提交。只记录质检建议。'),
+          }
+        : { waiting: false };
+    ensure(packet && packet.token === token(), '批次已更新，请重新读取');
+    return saveAudit(db, dir, packet, data);
+  }
   if (v.type === 'document') {
     const d = localSource(db, v.id, project);
     ensure(d.status === 'pending', '该原件已审，不能直接覆盖');
