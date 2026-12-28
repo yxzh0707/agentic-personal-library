@@ -413,6 +413,43 @@ body.dragging * {
   font-weight: 550;
   color: var(--ink);
 }
+.agent-selection {
+  flex: none;
+  margin: 6px var(--space) 0;
+  font-size: 12px;
+  color: var(--body);
+}
+.agent-selection summary {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 2px;
+  cursor: pointer;
+  list-style: none;
+}
+.agent-selection summary::-webkit-details-marker {
+  display: none;
+}
+.agent-selection summary::after {
+  content: '';
+  margin-inline-start: auto;
+  width: 6px;
+  height: 6px;
+  border: solid var(--muted);
+  border-width: 0 1px 1px 0;
+  transform: translate(-4px, -2px) rotate(45deg);
+}
+.agent-selection[open] summary::after {
+  transform: translate(-4px, 1px) rotate(-135deg);
+}
+.agent-selection > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  max-height: min(20vh, 160px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
 .agent-current:hover span {
   color: var(--ink);
 }

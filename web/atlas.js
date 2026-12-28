@@ -25,6 +25,7 @@ const initial = () => ({
   wikiArea: '',
   wikiUse: '',
   wikiTheme: '',
+  folderMode: false,
   useGraph: null,
   byUse: false,
   camera: { x: 0, y: 0, scale: 1 },
@@ -36,14 +37,15 @@ export function startAtlas(path, { view, source = '', part = 0, tab }, saved) {
   const mode =
     view === 'list'
       ? 'list'
-      : !path || ['project', 'all', 'graph', 'uses'].includes(view)
+      : !path || ['project', 'all', 'graph', 'uses', 'folders'].includes(view)
         ? 'graph'
         : 'branch';
   Object.assign(atlasState, initial(), {
     path,
     mode,
-    cluster: ['graph', 'project', 'uses'].includes(view) ? path : '',
-    useGraph: view === 'uses' ? true : null,
+    cluster: ['graph', 'project', 'uses', 'folders'].includes(view) ? path : '',
+    useGraph: ['uses', 'folders'].includes(view) ? true : null,
+    folderMode: view === 'folders',
     selectFirst: view === 'project',
     tab: tab || (mode === 'graph' ? 'overview' : 'intro'),
     ...saved,
@@ -187,6 +189,23 @@ function readingLinks(p, byId) {
     ${rest.length ? `<details><summary>${tr('其余 {0} 组', rest.length)}</summary>${rest.map(row).join('')}</details>` : ''}
     </details>`;
 }
+function askVisible(v, n, state) {
+  if (!n) return '';
+  if (
+    n === v.page.ids.length &&
+    !v.project &&
+    !state?.filter &&
+    !state?.wikiTheme &&
+    !state?.wikiUse &&
+    !state?.wikiArea &&
+    !state?.hideWork
+  )
+    return button('chat', tr('问这个主题'), `data-ask-topic="${esc(v.path)}"`);
+  return n <= 500
+    ? `<button class="ask-visible" data-ask-visible>${icon('chat', 15)}${tr('只问这 {0} 份', n)}</button>`
+    : `<small>${tr('请先筛选 1 至 500 份当前原件。')}</small>`;
+}
+
 function overview(v, { items: list, html }, graph, state, byId, filing) {
   const p = v.page,
     domain = graph.domainFor(v.path, state.cluster);
@@ -218,7 +237,7 @@ function overview(v, { items: list, html }, graph, state, byId, filing) {
   return `<div class="glance atlas-scroll" tabindex="0">
     <div class="glance-head"><h2>${esc(v.label)}</h2><small>${tr('{0} 份资料', list.length === p.ids.length ? list.length : list.length + ' / ' + p.ids.length)}</small></div>
     <div class="glance-meta"><span>${esc(subtitle)}</span>
-      ${v.project ? '' : button('chat', list.length === p.ids.length ? tr('问这个主题') : tr('问整个主题'), `data-ask-topic="${esc(v.path)}"`)}
+      ${askVisible(v, list.length, state)}
     </div>
     ${studyCard(p)}
     ${updates(p, byId)}${readingLinks(p, byId)}
@@ -346,8 +365,8 @@ function branchView(v, byId, graph, { items: list, html }, filing) {
       <p class="branch-empty" hidden>${tr('没有匹配的资料')}</p>
     </div>
     <footer><span data-branch-count aria-live="polite">${tr('{0} 份原文', docs.length)}${count ? ' · ' + count + ` ${tr('篇整理待审')}` : ''}</span>
-      ${v.project ? '' : `<button class="quiet" data-show-guide>${icon('book', 15)}${v.page.info.status === 'missing' ? tr('原文预览') : tr('主题导读')}</button>`}
-      ${v.project ? `<button class="quiet" data-rules>${tr('归类说明')}</button>` : `<button class="quiet" data-ask-topic="${esc(v.path)}">${icon('chat', 15)}${list.length === docs.length ? tr('问这个主题') : tr('问整个主题')}</button>`}
+      ${v.project ? `<button class="quiet" data-rules>${tr('归类说明')}</button>` : `<button class="quiet" data-show-guide>${icon('book', 15)}${v.page.info.status === 'missing' ? tr('原文预览') : tr('主题导读')}</button>`}
+      <span data-branch-ask>${askVisible(v, list.length)}</span>
     </footer>
   </div>`;
 }
@@ -761,12 +780,13 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
       byUse: true,
       byTheme: !!subjectOf,
       page: { ids: nodes.flatMap((n) => n.ids) },
-      children: nodes.map(({ key, label, hint, ids }) => ({
+      children: nodes.map(({ key, label, hint, context, ids }) => ({
         path: center.path,
         filter: subjectOf ? 'wikiTheme' : 'wikiUse',
         key,
         label,
         hint,
+        context,
         icon: subjectOf ? 'folder' : icons[key],
         children: [],
         page: { ids },
@@ -790,6 +810,7 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
     $('.branch-empty', branch).hidden = count > 0;
     const total = current().page.ids.length;
     const status = $('[data-branch-count]', branch);
+    $('[data-branch-ask]', branch).innerHTML = askVisible(current(), count, state);
     status.textContent =
       filter || count !== total
         ? `${tr('显示')} ` + count + ' / ' + total + ` ${unit('份原文', total)}`
@@ -892,7 +913,7 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
         flip: (v) => {
           state.wide = false;
           if (v.filter) return narrowBy(v.filter, v.key);
-          if (v.byUse) return narrowBy('wikiUse', '');
+          if (v.byUse) return narrowBy(state.folderMode ? 'wikiTheme' : 'wikiUse', '');
           pick(v.path, 'overview', true);
         },
       });
@@ -953,6 +974,7 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
         wikiArea: '',
         wikiUse: '',
         wikiTheme: '',
+        folderMode: false,
         useGraph: null,
       });
     state.path = path;
@@ -1136,7 +1158,7 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
     scroll.scrollTop = state.scroll;
   }
   function narrowBy(key, value) {
-    if (key === 'wikiUse' || key === 'wikiArea') state.wikiTheme = '';
+    if ((key === 'wikiUse' && !state.folderMode) || key === 'wikiArea') state.wikiTheme = '';
     state[key] = value;
     const scroller = branch.hidden ? $('.atlas-scroll', pane) : $('.branch-body', branch);
     const scroll = scroller?.scrollTop || 0;
@@ -1162,6 +1184,23 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
     const b = e.target.closest('button');
     if (!b) return;
     const ds = b.dataset;
+    if (ds.askVisible !== undefined) return navigation.askSelection(visibleSources());
+    if (ds.resetDirectory !== undefined) return narrowBy('wikiTheme', '');
+    if (ds.axis) {
+      const next = ds.axis === 'folder';
+      if (next === state.folderMode) return;
+      state.folderMode = next;
+      state.slice = 0;
+      if (state.mode === 'graph') {
+        state.useGraph = true;
+        if (!state.path.startsWith('/')) navigation.choose(state.path);
+        mounted?.reset();
+      }
+      narrowBy('wikiTheme', '');
+      return $('[data-axis="' + ds.axis + '"]', branch.hidden ? pane : branch)?.focus({
+        preventScroll: true,
+      });
+    }
     if (ds.flipUsage !== undefined) {
       state.useGraph = !state.byUse;
       state.slice = 0;
@@ -1172,6 +1211,7 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
     }
     if (ds.clearWiki !== undefined) {
       state.wikiArea = '';
+      state.wikiTheme = '';
       state.hideWork = false;
       return narrowBy('wikiUse', '');
     }

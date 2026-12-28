@@ -17,6 +17,7 @@ export const shape = (properties: Props, required: string[] = []) => ({
 export const contractLimits = {
   searchDocuments: 4096,
   groupingSources: 500,
+  selectionSources: 500,
   references: 16,
   quoteCharacters: 4096,
   messages: 10000,
@@ -191,6 +192,8 @@ export function describeTools(tools: { name: string }[]) {
     'search.documents.v1': ['find_sources', 'find_experience'],
     'wiki.browse.v1': ['browse_topics'],
     'wiki.grouping.v1': ['prepare_draft', 'submit_draft'],
+    'wiki.folders.v1': ['browse_topics'],
+    'source.selection.v1': ['list_sources', 'read_source', 'research_brief', 'verify_sources'],
     'project.handoff.v1': ['handoff'],
     'source.write.v1': ['ingest'],
     'source.conditional.v1': ['ingest', 'handoff'],

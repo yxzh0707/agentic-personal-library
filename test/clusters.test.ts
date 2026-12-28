@@ -346,3 +346,268 @@ test('episode, version and shared workflow prefixes never pass for a recurring s
   });
   assert.equal(item(replay.id).area, 'Video/第12期');
 });
+
+test('folder view follows explicit nested task paths across uses without conflating projects or titles', async (t) => {
+  const { app, add, db, dir } = vault(t);
+  const lens = root + 'Ideas/Portrait/';
+  const other = root + 'Ideas/Travel/';
+  const files = [{ path: lens + 'README.md', text: '# Portrait notes {#portrait}\n\nChoose the lens.' }];
+  const request = { files, topics: [topic] };
+  const sync = await app('sync_project', request);
+  const [a] = (await app('sync_project', { ...request, token: sync.token })).changes;
+  const b = await add(lens + 'feedback.md', '# Client feedback\n\nRecheck the exposure.');
+  const c = await add(other + 'README.md', '# Travel notes\n\nCheck permits.');
+  await add(lens + 'inside/one.md', 'Other work from another directory.');
+  await add(lens + 'README.md', '# Foreign project\n\nStill separate.', undefined, 'elsewhere');
+  const args = { folders: true, topic };
+  const folders = await app('browse_topics', args, 'studio', true);
+  const bin = folders.items.find((f: { folder: string }) => f.folder === lens.slice(0, -1));
+  assert.equal(bin.count, 2);
+  assert.equal(folders.total, 3);
+  const focus = await app('browse_topics', { topic, group: bin.key }, 'studio', true);
+  assert.deepEqual(new Set(focus.items.map((d: { id: string }) => d.id)), new Set([a.id, b.id]));
+  assert.equal((await app('browse_topics', { topic, group: bin.key }, 'elsewhere', true)).total, 0);
+  assert.equal(
+    (await app('browse_topics', { topic, group: bin.key }, 'studio', true)).navigationOnly,
+    true,
+  );
+  await assert.rejects(app('browse_topics', { folders: true, updates: true }));
+  const { sourceDirectory, documentData } = await import('../src/reading.ts');
+  const list = sourceDirectory(db, dir);
+  assert.equal(list.find((d) => d.id === a.id)?.label, 'Portrait notes');
+  assert.equal(list.find((d) => d.id === c.id)?.label, 'Travel notes');
+  assert.equal(documentData(db, a.id, {}).card.label, 'Portrait notes');
+  assert.equal(preview(db, a.id).title, 'README');
+  const renamed = await add(other + 'README.md', '# Source title\n\nUpdated permits.', 'Explicit title');
+  assert.equal(sourceDirectory(db, dir).find((d) => d.id === renamed.id)?.label, 'Explicit title');
+  const now = await app('browse_topics', { topic, group: bin.key }, 'studio', true);
+  assert.equal(now.total, 2);
+});
+
+test('a pinned reading selection applies to the brief, assistant, citations and each follow-up; invalid sets fail closed', async (t) => {
+  const { db, dir, add } = vault(t);
+  const left = await add(
+    root + 'left.md',
+    'Optics under daylight. Bright illumination is available.',
+    'Light',
+  );
+  const right = await add(
+    root + 'right.md',
+    'Optics under cloud cover. Compare the same aperture.',
+    'Shade',
+  );
+  const outside = await add(root + 'out.md', 'Optics under studio lights. OUTSIDE_A_TOKEN', 'Excluded');
+  const privateDoc = archiveReading(db, { name: 'personal.md', bytes: Buffer.from('PRIVATE_A_TOKEN') });
+  const pick = (id: string) => wikiGroups(db, dir).find((d) => d.id === id)!.sourceVersion;
+  const selection = [pick(left.id), pick(right.id)];
+  const scope = { selection };
+  const reader = (name: string, args: object = {}) =>
+    runAgentTool(db, dir, { name, scope, ...args }, { readOnly: true }).then((v) =>
+      JSON.parse(JSON.stringify(v)),
+    );
+  const packet = await reader('research_brief', { goal: 'Summarize the sources' });
+  const bound = (project: string) =>
+    runAgentTool(
+      db,
+      dir,
+      { name: 'research_brief', selection, goal: 'Summarize the sources' },
+      { project, readOnly: true },
+    );
+  await assert.rejects(bound('elsewhere'));
+  assert.equal(((await bound('studio')) as { total: number }).total, 2);
+  const ref = { id: outside.id, revision: 1, part: 1, quote: 'Optics under studio lights.' };
+  assert.equal((await reader('verify_sources', { refs: [ref] })).valid, false);
+  assert.equal(
+    (await reader('verify_sources', { refs: [{ ...ref, id: left.id, quote: 'Optics under daylight.' }] }))
+      .valid,
+    true,
+  );
+  assert.equal(packet.total, 2);
+  assert.deepEqual(
+    new Set(packet.originals.map((e: { id: string }) => e.id)),
+    new Set([left.id, right.id]),
+  );
+  assert.doesNotMatch(JSON.stringify(packet), /OUTSIDE_A_TOKEN|PRIVATE_A_TOKEN|Excluded/);
+  assert.deepEqual(
+    (await reader('list_sources')).sources.map((r: { id: string }) => r.id).sort(),
+    [left.id, right.id].sort(),
+  );
+  await assert.rejects(reader('read_source', { document: outside.id, revision: 1, part: 1 }));
+  await assert.rejects(
+    runAgentTool(db, dir, { name: 'list_sources', scope }, { project: 'elsewhere', readOnly: true }),
+  );
+  for (const invalid of [
+    [],
+    [selection[0], selection[0]],
+    [selection[0], privateDoc.id.padEnd(64, '0')],
+    [left.id + '@0'],
+    [left.id + '@999'],
+    ['bad'],
+    [selection[0], 'f'.repeat(64)],
+  ])
+    await assert.rejects(reader('list_sources', { scope: { selection: invalid } }));
+  const calls: string[] = [];
+  const agent = assistant(
+    db,
+    dir,
+    async (step, prompt) => {
+      calls.push(step);
+      assert.doesNotMatch(prompt, /OUTSIDE_A_TOKEN|PRIVATE_A_TOKEN|Excluded/);
+      return {
+        data: {
+          paragraphs: [{ text: 'Compare the illumination.', refs: [1] }],
+          action: 'none',
+          calls: [],
+          instruction: '',
+        },
+        visits: [],
+        queries: [],
+      };
+    },
+    true,
+  );
+  const start = { op: 'start', mode: 'ask', scope, question: 'Summarize the sources' };
+  const job = (await agent.post(start)) as { id: string };
+  let done;
+  for (let i = 0; i < 100; i++) {
+    await new Promise<void>((r) => setImmediate(r));
+    done = (await agent.post({ op: 'poll', id: job.id })) as { status: string; error?: string };
+    if (done.status !== 'running') break;
+  }
+  assert.equal(done?.status, 'done', done?.error);
+  assert.ok(calls.length);
+  await assert.rejects(agent.post({ ...start, mode: 'reflect', includeToday: true }));
+  const sent = calls.length;
+  await add(root + 'left.md', 'New material after the selection.', 'Light v2');
+  await assert.rejects(reader('list_sources'));
+  await assert.rejects(agent.post(start));
+  assert.equal(calls.length, sent);
+});
+
+test('Markdown previews reach explanatory text after a page header without rewriting the file or hiding code search', async (t) => {
+  const { app, db, dir } = vault(t);
+  const from =
+    '---\noutline: deep\n---\n\n<script setup>\nconst test = "HIDDEN_HEADER_ONLY"\n</script>\n\n# Reading light {#main}\n\n## Basics\n\n![image](picture.png)\n\nThe subject is lit by reflected light.';
+  const input = { files: [{ path: root + 'pages/README.md', text: from }], topics: [topic] };
+  const plan = await app('sync_project', input);
+  const [{ id }] = (await app('sync_project', { ...input, token: plan.token })).changes;
+  const { sourceDirectory, readingStart } = await import('../src/reading.ts');
+  const row = sourceDirectory(db, dir).find((d) => d.id === id)!;
+  assert.equal(row.label, 'Reading light');
+  assert.equal(readingStart(db)(id), 6);
+  const batch = groupingPacket(db, dir, { id });
+  assert.ok(batch);
+  assert.equal(batch.items[0].sample.parts[0].n, 6);
+  assert.doesNotMatch(batch.prompt, /HIDDEN_HEADER_ONLY/);
+  assert.equal(preview(db, id).title, 'README');
+  assert.match(
+    (await app('read_source', { document: id, revision: row.revision, part: 2 })).evidence[0].text,
+    /HIDDEN_HEADER_ONLY/,
+  );
+  const first = await app('research_brief', {
+    selection: [row.sourceVersion],
+    goal: 'Summarize the sources',
+  });
+  assert.match(first.originals[0].text, /reflected light/);
+});
+
+test('one use expands into repeated delivery folders and collapses when they stop recurring', async (t) => {
+  const { app, item } = vault(t);
+  const f = (name: string, text: string) => ({ path: root + 'Ideas/' + name + '.md', text });
+  const first = f('Lenses/idea-a', 'Look at lens curvature.'),
+    second = f('Lenses/idea-b', 'Try a wide aperture.');
+  const third = f('Light/idea-c', 'Find the brightest window.'),
+    fourth = f('Light/idea-d', 'Study the shadows.');
+  const single = f('Sound/idea-e', 'Listen to the room.');
+  async function submit(files: object[]) {
+    const request = { files, topics: [topic] };
+    const plan = await app('sync_project', request);
+    return (await app('sync_project', { ...request, token: plan.token })).changes;
+  }
+  const start = await submit([first, second, third, single]);
+  const a = start.find((r: { path: string }) => r.path === first.path).id;
+  assert.equal(item(a).byFolder, false);
+  await submit([fourth]);
+  const next = item(a);
+  assert.ok(next.byFolder && !next.theme);
+  const groups = await app('browse_topics', { topic, groups: true });
+  const paths = groups.items.filter((g: { byFolder?: boolean }) => g.byFolder);
+  assert.deepEqual(
+    paths.map((g: { count: number }) => g.count),
+    [2, 2],
+  );
+  assert.equal(groups.items.find((g: { key: string }) => g.key === next.key).folder, root + 'Ideas/Lenses');
+  const inside = await app('browse_topics', { group: next.key, topic });
+  assert.equal(inside.total, 2);
+  assert.ok(inside.items.every((r: { folderKey: string }) => r.folderKey === next.folderKey));
+  await submit([{ path: fourth.path, missing: true }]);
+  assert.equal(item(a).byFolder, false);
+  assert.equal((await app('browse_topics', { topic, group: next.key })).total, 0);
+  assert.equal((await app('browse_topics', { topic, group: next.folderKey })).total, 2);
+});
+
+test('selection freshness covers removal, restoration, read back and tool handoff', async (t) => {
+  const { app, item, db, dir } = vault(t);
+  const files = [
+    { path: root + 'first.md', text: 'Follow the process.' },
+    { path: root + 'second.md', text: 'Check the release.' },
+  ];
+  const sync = async (files: object[]) => {
+    const v = { files, topics: [topic] };
+    const { token } = await app('sync_project', v);
+    return (await app('sync_project', { ...v, token })).changes;
+  };
+  const [a, b] = await sync(files);
+  const old = item(a.id);
+  const selection = [old.sourceVersion, item(b.id).sourceVersion];
+  const refs = [{ id: b.id, revision: item(b.id).revision, part: 1, quote: 'Check the release.' }];
+  const verify = async (project = 'studio') =>
+    (await app('verify_sources', { selection, refs }, project, true)).valid;
+  const handoff = () =>
+    assistant(db, dir).post({ op: 'handoff', scope: { selection }, question: 'Which release?' });
+  const available = (await handoff()) as { prompt: string };
+  assert.ok(available.prompt.includes(old.sourceVersion));
+  assert.equal(await verify(), true);
+  assert.equal(await verify('outside'), false);
+  await sync([{ path: files[0].path, missing: true }]);
+  assert.equal(await verify(), false);
+  await sync([files[0]]);
+  assert.equal(item(a.id).revision, old.revision);
+  assert.notEqual(item(a.id).sourceVersion, old.sourceVersion);
+  assert.equal(await verify(), false);
+  await assert.rejects(handoff());
+  await assert.rejects(app('list_sources', { selection }));
+  assert.equal(
+    (await app('list_sources', { selection: [item(a.id).sourceVersion, selection[1]] })).sources.length,
+    2,
+  );
+});
+
+test('a compound question can use two selected pages without diluting a record address', async (t) => {
+  const { app, add, item } = vault(t);
+  const one = await add(
+    root + 'aperture.md',
+    '# Aperture\n\nA wider opening lets in more light.',
+    'Aperture',
+  );
+  const two = await add(
+    root + 'checks.md',
+    '# Maintenance\n\n## Cleaning the sensor\n\n![image](lens.png)\n\nRemove dust with an air blower.\n\nRecord AB-761 concerns the sensor.',
+    'Care',
+  );
+  await add(root + 'outside.md', 'Cleaning the sensor and aperture normally takes another step.', 'Other');
+  const selection = [item(one.id).sourceVersion, item(two.id).sourceVersion];
+  const result = await app('research_brief', {
+    selection,
+    goal: 'How does aperture affect light? What about cleaning the sensor?',
+  });
+  const text = result.originals.map((e: { text: string }) => e.text).join(' ');
+  assert.match(text, /wider opening/);
+  assert.match(text, /Remove dust/);
+  assert.doesNotMatch(text, /another step|!\[image\]|## Cleaning/);
+  const hits = await app('find_sources', {
+    selection,
+    query: 'Which record is AB-761? How does aperture affect light?',
+  });
+  assert.ok(hits.evidence.length && hits.evidence.every((e: { id: string }) => e.id === two.id));
+});

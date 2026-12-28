@@ -1,5 +1,13 @@
 // English catalog for library-owned strings. Original text is never a lookup key.
 export const english: Record<string, string> = {
+  ' 传 folders=true 按项目和原始相对目录列组，可跨用途查同批文件。':
+    ' Use folders=true to list source directories within each project, across purposes.',
+  ' 也可单独指定 selection，只读选定版本。':
+    ' Alternatively, use selection alone to read only the pinned revisions.',
+  '所选原件已变化，请回到 Wiki 重新选择。':
+    'The selected sources changed. Select current versions in the Wiki again.',
+  '在所选原件内仅支持提问和查依据。': 'A source selection supports questions and evidence lookup only.',
+  '已选 {0} 份原文': '{0} selected sources',
   '请用 batchIds 为本次 Wiki 分组选定 1 到 500 份不同原件。':
     'Use batchIds to select 1 to 500 distinct sources for Wiki grouping.',
   '仅用于 grouping。沿用同步回执里的 batchIds，只处理这次交付。':

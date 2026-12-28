@@ -31,6 +31,9 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-fund --no-audit
       - run: npm run verify
+      - name: Exercise the workbench in Chrome
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '26.x'
+        run: node --test test/language.browser.ts
       - name: Check every tracked byte and rebuild from exported source
         run: |
           npm run release:source -- --check-index --out "$RUNNER_TEMP/library-export"

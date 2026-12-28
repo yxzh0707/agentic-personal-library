@@ -641,6 +641,7 @@ function draw() {
         filing,
         remember: trail.remember,
         sourceChanged: helper.changed,
+        askSelection: helper.askSelection,
         push: trail.push,
         arrive: trail.arrive,
         mark: markArea,

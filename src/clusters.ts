@@ -6,7 +6,7 @@ import { digest, fold } from './knowledge.ts';
 import { instruction, tr } from './locale.ts';
 import { ensure, fields } from './parse.ts';
 import { immutable, projection, snapshot } from './read-model.ts';
-import { sourceDirectory, type Card } from './reading.ts';
+import { readingStart, sourceDirectory, type Card } from './reading.ts';
 import { tx, writeEvent } from './storage.ts';
 
 export const uses = {
@@ -173,6 +173,7 @@ function build(db: DatabaseSync, dir: string, settings: ReturnType<typeof filing
     const area = context(doc, info.choice?.path);
     const local = classify(doc, area);
     const project = doc.linked?.project;
+    const folder = doc.linked?.path.split('/').slice(0, -1).join('/');
     const partition = stamp([project, area]);
     const version = stamp(['wiki-group-v1', info.version, info.choice, partition]);
     const last = prev.get(doc.id);
@@ -183,8 +184,11 @@ function build(db: DatabaseSync, dir: string, settings: ReturnType<typeof filing
       {
         id: doc.id,
         revision: doc.revision,
+        sourceVersion: doc.sourceVersion,
+        placed: !!info.choice?.path,
         sha: String(row.sha),
         project,
+        folder,
         area,
         partition,
         version,
@@ -231,7 +235,7 @@ function partition(items: Row[]) {
     if (row.mark.theme < group.name) group.name = row.mark.theme;
     themes.set(key, group);
   }
-  return items.map((r) => {
+  const groups = items.map((r) => {
     const candidate = r.mark.theme ? themes.get(themeKey(r)) : undefined;
     const theme = candidate && candidate.sources.size > 1 ? candidate.name : undefined;
     const key = stamp([r.partition, r.mark.use, norm(theme || '')]);
@@ -239,9 +243,12 @@ function partition(items: Row[]) {
       key,
       id: r.id,
       revision: r.revision,
+      sourceVersion: r.sourceVersion,
       project: r.project,
       area: r.area,
+      ...(r.folder !== undefined ? { folder: r.folder, folderKey: folderKey(r) } : {}),
       use: r.mark.use,
+      byFolder: false,
       theme,
       part: r.mark.part,
       agent: r.agent,
@@ -249,6 +256,20 @@ function partition(items: Row[]) {
       waiting: r.waiting,
     };
   });
+  // When a purpose contains several real batches, expose their boundaries.
+  // Never promote a folder to a subject. Keep singletons together and leave
+  // named subjects and explicit filing choices intact.
+  const loose = groups.filter((g, i) => g.folderKey && !g.theme && !items[i].placed);
+  for (const members of Map.groupBy(loose, (g) => g.key).values()) {
+    const batches = [...Map.groupBy(members, (g) => g.folderKey).values()].filter((a) => a.length > 1);
+    if (batches.length < 2) continue;
+    for (const batch of batches)
+      for (const g of batch) {
+        g.key = stamp([g.key, g.folderKey]);
+        g.byFolder = true;
+      }
+  }
+  return groups;
 }
 
 export function wikiGroups(db: DatabaseSync, dir: string, scope: Scope = {}) {
@@ -256,9 +277,34 @@ export function wikiGroups(db: DatabaseSync, dir: string, scope: Scope = {}) {
   const pieces = partition(records);
   return pieces.map((r, i) => ({ ...r, token: records[i].token }));
 }
-export function clusterDirectory(db: DatabaseSync, dir: string, scope: Scope, key?: string) {
+// A directory answers "where was this delivered?". Do not infer a shared
+// topic from it. Keep the full relative path and project in its identity.
+const folderKey = (r: Row) => 'd_' + stamp([r.project, r.folder]).slice(0, 22);
+
+export function clusterDirectory(
+  db: DatabaseSync,
+  dir: string,
+  scope: Scope,
+  key?: string,
+  folders = false,
+) {
   const sliced = partition(rows(db, dir, scope));
-  if (key) return sliced.filter((r) => r.key === key);
+  if (key) return sliced.filter((r) => r.key === key || r.folderKey === key);
+  if (folders)
+    return [
+      ...Map.groupBy(
+        sliced.filter((r) => r.folderKey),
+        (r) => r.folderKey!,
+      ),
+    ]
+      .map(([key, docs]) => ({
+        key,
+        project: docs[0].project,
+        folder: docs[0].folder,
+        count: docs.length,
+        working: docs.filter((r) => r.working).length,
+      }))
+      .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
   return [...Map.groupBy(sliced, (r) => r.key)]
     .map(([key, docs]) => {
       const { project, area, use, theme } = docs[0];
@@ -269,6 +315,7 @@ export function clusterDirectory(db: DatabaseSync, dir: string, scope: Scope, ke
         use,
         label: label(use),
         theme,
+        ...(docs[0].byFolder ? { folder: docs[0].folder, byFolder: true } : {}),
         count: docs.length,
         working: docs.filter((r) => r.working).length,
         waiting: docs.filter((r) => r.waiting).length,
@@ -318,16 +365,19 @@ export function groupingPacket(db: DatabaseSync, dir: string, scope: Scope = {},
     if (!queue.length) return;
     const batch = queue.filter((r) => r.partition === queue[0].partition).slice(0, 8);
     const cards = new Map(sourceDirectory(db, dir).map((d) => [d.id, d]));
+    const start = readingStart(db);
     const select = db.prepare(`
     WITH eligible AS (
       SELECT n,row_number() OVER (ORDER BY n) AS pos,count(*) OVER () AS total
-      FROM parts WHERE item=? AND role NOT IN ('system','tool') AND trim(text)<>''
+      FROM parts WHERE item=? AND n>=? AND role NOT IN ('system','tool') AND trim(text)<>''
     )
     SELECT n,role,substr(text,1,320) AS text FROM parts
     WHERE item=? AND n IN (SELECT n FROM eligible WHERE pos IN (1,total/2+1,total)) ORDER BY n`);
     const items = batch.map(({ id, version, token, mark }, i) => {
       const doc = cards.get(id)!;
-      const parts = select.all(id, id).map((p) => ({ n: Number(p.n), role: p.role, text: String(p.text) }));
+      const parts = select
+        .all(id, start(id) ?? 1, id)
+        .map((p) => ({ n: Number(p.n), role: p.role, text: String(p.text) }));
       ensure(parts.length, invalid);
       return {
         id,
