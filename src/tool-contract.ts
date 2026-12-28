@@ -44,8 +44,10 @@ export const inspectTools = {
 };
 export const toolManifest = {
   get scope() {
-    return tr(
-      '省略 scope 或选 {raw:true} 可查全部普通原件、已审知识和已审经验。显式传 {} 限定为仅已审。{project: 项目标识}、{topic: 主题路径} 或 {document: 资料 ID} 可限定范围，四者互斥。特殊标记资料始终排除。',
+    return (
+      tr(
+        '省略 scope 或选 {raw:true} 可查全部普通原件、已审知识和已审经验。显式传 {} 限定为仅已审。{project: 项目标识}、{topic: 主题路径} 或 {document: 资料 ID} 可限定范围，四者互斥。特殊标记资料始终排除。',
+      ) + tr(' 也可单独指定 selection，只读选定版本。')
     );
   },
   tools: Object.entries(inspectTools).map(([name, description]) => ({
@@ -99,7 +101,15 @@ export type Binding = {
 const text = (description: string) => ({ ...string, description });
 const obj = (description: string) => ({ type: 'object', description });
 const part = { part: page };
+const selection = {
+  ...list(verificationRef.properties.sourceVersion),
+  minItems: 1,
+  maxItems: contractLimits.selectionSources,
+  uniqueItems: true,
+  description: 'sourceVersion[]',
+};
 const scope = shape({
+  selection,
   raw: { type: 'boolean', const: true },
   topic: string,
   document: string,
@@ -190,8 +200,18 @@ function operations() {
         tr(
           ' 传 updates=true 只看有变化的专题。传原件 id 可查受影响的专题和原文点名的其他专题，mentions 仅供定位。',
         ) +
-        tr(' 传 groups=true 读当前 Wiki 用途分组，沿用项目和主题范围传 group=key 读组内原件。'),
-      { ...project, topic: string, id: string, updates: boolean, groups: boolean, group: string, ...part },
+        tr(' 传 groups=true 读当前 Wiki 用途分组，沿用项目和主题范围传 group=key 读组内原件。') +
+        tr(' 传 folders=true 按项目和原始相对目录列组，可跨用途查同批文件。'),
+      {
+        ...project,
+        topic: string,
+        id: string,
+        updates: boolean,
+        groups: boolean,
+        folders: boolean,
+        group: string,
+        ...part,
+      },
     ),
     list_requests: tool('read', 'any', tr('查看采集进度、来源和待交付项，不联网。'), {
       ...project,
@@ -458,7 +478,7 @@ export function agentManifest(binding: Binding = {}) {
         : {}),
       properties: {
         ...inputSchema.properties,
-        ...(binding.project ? {} : { scope }),
+        ...(binding.project ? (name === 'find_experiments' ? {} : { selection }) : { scope }),
         ...(['find_sources', 'find_experience'].includes(name)
           ? {
               documentIds: {
@@ -490,6 +510,7 @@ export function agentManifest(binding: Binding = {}) {
       if (name === 'read_trial' && !binding.project) return [];
       const keys: Props = { ...properties };
       if (binding.project) {
+        if (keys.scope) keys.selection = selection;
         delete keys.project;
         delete keys.scope;
         if (name === 'feedback')

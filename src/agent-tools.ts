@@ -7,7 +7,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { hasSignal, textMatch } from './lexical.ts';
 import { anchors, codeFilter, digest, fold, searchable } from './knowledge.ts';
 import { ensure, fields, validText } from './parse.ts';
-import { sourceDirectory, readingStart, type Card } from './reading.ts';
+import { sourceDirectory, readingStart, selectedSources, type Card } from './reading.ts';
 import { experienceDetail, experienceReviews, experiences, layeredSearch } from './experience.ts';
 import { provenance, viewParts } from './storage.ts';
 import { readingAnchors, studyIndex } from './study-index.ts';
@@ -21,14 +21,7 @@ import {
   type Evidence,
 } from './evidence.ts';
 import { observations } from './reflection.ts';
-import {
-  currentKeyword,
-  historyRequested,
-  latestRequested,
-  projectId,
-  projectState,
-  sourceVersion,
-} from './projects.ts';
+import { currentKeyword, historyRequested, latestRequested, projectId, projectState } from './projects.ts';
 import { experiments } from './experiments.ts';
 import { guardReading } from './personal.ts';
 import { navigation, route, type Navigation } from './navigation.ts';
@@ -39,12 +32,30 @@ import { inspectTools } from './tool-contract.ts';
 export { tools, toolManifest } from './tool-contract.ts';
 
 export type { Evidence } from './evidence.ts';
-export type Scope = { project?: string; topic?: string; document?: string; raw?: true };
+export type Scope = {
+  project?: string;
+  topic?: string;
+  document?: string;
+  raw?: true;
+  selection?: string[];
+};
 export function scopeOf(value: unknown): Scope {
   // Older saved handoffs explicitly use {} for approved-only. Never widen them.
   if (value === undefined) return { raw: true };
-  const raw = fields(value, ['topic', 'project', 'document', 'raw']);
+  const raw = fields(value, ['topic', 'project', 'document', 'raw', 'selection']);
   ensure(Object.keys(raw).length <= 1, '只能选择一个研读范围');
+  if (Object.hasOwn(raw, 'selection')) {
+    const pins = raw.selection;
+    ensure(
+      Array.isArray(pins) &&
+        pins.length > 0 &&
+        pins.length <= contractLimits.selectionSources &&
+        pins.every((s) => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)) &&
+        new Set(pins).size === pins.length,
+      '请核对资料范围',
+    );
+    return { selection: [...pins].sort() };
+  }
   if (raw.raw !== undefined) {
     ensure(raw.raw === true, '请核对资料范围');
     return { raw: true };
@@ -71,9 +82,14 @@ export function sourceIdentity(d: Card) {
 export function researchTools(db: DatabaseSync, dir: string, selection?: unknown, currentOnly = false) {
   let checked = vaultStamp(db);
   const scope = scopeOf(selection);
-  const all = sourceDirectory(db, dir).filter(
-    (d) => !currentOnly || !d.superseded || d.id === scope.document,
-  );
+  // Frozen selections are exact addresses, even for history questions. Build
+  // every subsequent lookup against this directory, before ranking or sampling.
+  const pins = scope.selection;
+  const directory = sourceDirectory(db, dir);
+  const all = pins
+    ? selectedSources(directory, pins)
+    : directory.filter((d) => !currentOnly || !d.superseded || d.id === scope.document);
+  ensure(all, '所选原件已变化，请回到 Wiki 重新选择。');
   const index = studyIndex(db, dir, all);
   const topic = scope.topic ? index.get(scope.topic) : null;
   const docs = topic
@@ -83,7 +99,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
           ? d.linked?.project === scope.project
           : scope.document
             ? d.id === scope.document
-            : scope.raw || d.status !== 'pending',
+            : !!pins || scope.raw || d.status !== 'pending',
       );
   if (scope.document) ensure(docs.length === 1, '这份资料不在助手可用范围内');
   const chapters = topic?.draft?.sections ?? [];
@@ -112,7 +128,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
     ...(scope.project ? { path: d.linked?.path, captured: captured(d) } : {}),
     ...(d.linked || d.projectVersion ? { latestSaved: !d.superseded } : {}),
   }));
-  const restricted = scope.topic || scope.document || scope.project;
+  const restricted = scope.topic || scope.document || scope.project || pins;
   const scopedIds = restricted ? new Set(docs.map((d) => d.id)) : undefined;
   // An approved lesson may reference a raw original. Apply snapshot freshness
   // to its references without imposing the original's optional review state.
@@ -127,11 +143,12 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
   );
   const freshLessons = allowedLessons.filter((e) => e.recheck !== 'version');
   const observed = observations(db).filter((o) => o.refs.every(inScope));
-  const studied = scope.document
-    ? []
-    : index
-        .list(true, scope.topic)
-        .filter((s) => !scope.project || s.draft?.sections.some((c) => c.refs.every(inScope)));
+  const studied =
+    scope.document || pins
+      ? []
+      : index
+          .list(true, scope.topic)
+          .filter((s) => !scope.project || s.draft?.sections.some((c) => c.refs.every(inScope)));
   const revision = digest(
     JSON.stringify([
       scope,
@@ -164,6 +181,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
     ]),
   );
   const name =
+    (pins && tr('已选 {0} 份原文', pins.length)) ||
     scope.project ||
     scope.topic ||
     (scope.document ? docs[0].label : scope.raw ? tr('全部原文与已审知识') : tr('仅已审'));
@@ -197,7 +215,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
       document: positions.get(d.id),
       part: p.n,
       ...sourceIdentity(d),
-      sourceVersion: sourceVersion(d),
+      sourceVersion: d.sourceVersion,
       latestSaved,
       location: [
         latestSaved === undefined ? '' : latestSaved ? tr('本库最近保存') : tr('历史快照'),
@@ -236,7 +254,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
   }
   function overviewPool(query: string, pool: Doc[]) {
     if (anchors(query) || !overviewRequested(query)) return;
-    if (scope.document) return pool;
+    if (scope.document || pins) return pool;
     const paths = [...index.tree.keys()].filter((p) => studyOverview(query, p));
     if (!paths.length) return scope.topic || scope.project ? pool : undefined;
     const ids = new Set(paths.flatMap((p) => [...index.tree.get(p)!.keys()]));
@@ -317,7 +335,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
       q && pool.length && !scope.document
         ? route((nav ??= navigation(db, dir, all, index)), pool, q, !info.reviewOnly)
         : [];
-    return passages(db, pool, query, read, !!scope.document, anchors, related);
+    return passages(db, pool, query, read, !!scope.document, anchors, related, !!pins);
   }
   function knowledge(query: string, current?: ReadonlySet<string>): Evidence[] {
     const overviews: Evidence[] = [];
@@ -497,7 +515,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
         const f = shelves?.[d.id];
         return {
           ...d,
-          sourceVersion: sourceVersion(docs[d.document - 1]),
+          sourceVersion: docs[d.document - 1].sourceVersion,
           ...(f ? { shelf: f.path, working: !!f.fold } : {}),
         };
       });
@@ -561,7 +579,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
           part: r.part,
           label: r.title,
           ...(issued
-            ? { role: r.role, quote: r.quote, sourceVersion: sourceVersion(docs[positions.get(r.id)! - 1]) }
+            ? { role: r.role, quote: r.quote, sourceVersion: docs[positions.get(r.id)! - 1].sourceVersion }
             : {}),
         }));
         const warning =
@@ -644,7 +662,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
       .map(([path]) => path);
   }
   function updates(paths: string[]) {
-    if (scope.project || scope.document || !info.reviewOnly) return [];
+    if (scope.project || scope.document || pins || !info.reviewOnly) return [];
     return paths
       .flatMap((path) => {
         const view = index.view(path);

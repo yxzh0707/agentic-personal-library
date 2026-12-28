@@ -4,7 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { hasSignal, lexical, originalScope, ranked, type Selection } from './lexical.ts';
 import { compactAddress } from './knowledge.ts';
 import { localData } from './local.ts';
-import { sourceReview } from './projects.ts';
+import { sourceReview, sourceVersion } from './projects.ts';
 import { readingMeta, readingCopy } from './reading-copy.ts';
 import { preview, previews, viewParts } from './storage.ts';
 import type { Part } from './parse.ts';
@@ -38,15 +38,49 @@ export function external(value: unknown) {
     return '';
   }
 }
+// A project page can open with YAML or a script before its actual heading.
+// Never evaluate markup. Only skip an introductory block when a heading follows.
+function pageHeading(rows: Record<string, unknown>[]) {
+  const first = String(rows[0]?.text ?? '').trim();
+  const preface = /^(?:---\r?\n|<(?:script|style)\b|<!--)/iu.test(first);
+  const at = rows.slice(0, preface ? 4 : 1).findIndex((r) => /^#\s/u.test(String(r.text)));
+  if (at < 0) return;
+  const label = String(rows[at].text)
+    .split('\n', 1)[0]
+    .slice(1)
+    .replace(/\s+(?:\{#[\w.-]+\}|#+)\s*$/u, '')
+    .trim();
+  if (label && label.length <= 180 && !/[<>\u0000-\u001f]/u.test(label)) return { at, label };
+}
+
+// A standalone heading or image can locate a section but rarely explains it.
+// Keep mixed paragraphs (e.g. a callout followed by text) eligible.
+export function markdownMarker(text: string) {
+  return /^(?:#{1,6}\s+[^\n]+|!?\[[^\n]*\]\([^\n]*\)|:::[^\n]*|(?:\x60{3}|~{3})[\w.-]*|<\/?[\w-]+[^>\n]*>|<!--.*-->)$/u.test(
+    text.trim(),
+  );
+}
+
 // Link to a readable passage, skipping headings and system/tool turns.
 // Explicit verbatim searches can still open every turn.
 export function readingStart(db: DatabaseSync) {
   const eligible = db.prepare(
-    "SELECT n,text FROM parts WHERE item=? AND role NOT IN ('system','tool') ORDER BY n LIMIT 8",
+    "SELECT n,text,role,filename FROM parts JOIN items ON items.id=item WHERE item=? AND role NOT IN ('system','tool') ORDER BY n LIMIT 12",
   );
   return (id: string) => {
     const rows = eligible.all(id);
-    const row = rows.find((r) => !/^#{1,6}\s+[^\n]+$/.test(String(r.text))) ?? rows[0];
+    const md = rows[0]?.role === 'author' && /\.(?:md|markdown|mdx)$/iu.test(String(rows[0].filename));
+    const from = md ? (pageHeading(rows)?.at ?? 0) : 0;
+    const body = rows.slice(from).filter((r) => !/^#{1,6}\s+[^\n]+$/.test(String(r.text)));
+    const row =
+      (md &&
+        body.find(
+          (r) =>
+            !markdownMarker(String(r.text)) &&
+            !/^(?:<(?:script|style|iframe|!--)|\x60{3}|---\r?\n)/iu.test(String(r.text).trim()),
+        )) ||
+      body[0] ||
+      rows[from];
     return row ? Number(row.n) : undefined;
   };
 }
@@ -122,10 +156,24 @@ function cardData(p: ReturnType<typeof preview>, names: Labels, reading: ReturnT
 }
 function cards(db: DatabaseSync, labels: Labels) {
   const review = sourceReview(db);
-  return (item: ReturnType<typeof preview>, copy: ReturnType<typeof readingMeta>) => ({
-    ...cardData(item, labels, copy),
-    ...review(item),
-  });
+  // Markdown imports often supply only "README" or the slug. Use the first
+  // real heading for display, keeping citation titles and bytes intact.
+  const opening = db.prepare(
+    "SELECT CASE WHEN text GLOB '# *' THEN substr(text,1,200) WHEN n=1 AND (text LIKE '---%' OR text LIKE '<%') THEN substr(text,1,12) ELSE '' END AS text FROM parts WHERE item=? AND n<=4 AND role='author' ORDER BY n",
+  );
+  return (item: ReturnType<typeof preview>, copy: ReturnType<typeof readingMeta>) => {
+    const card = { ...cardData(item, labels, copy), ...review(item) };
+    if (
+      card.linked &&
+      !labels[card.id]?.title &&
+      !card.clipping &&
+      /\.(md|markdown|mdx)$/i.test(card.filename) &&
+      card.title === card.filename.replace(/\.[^.]+$/, '')
+    ) {
+      card.label = pageHeading(opening.all(card.id))?.label ?? card.label;
+    }
+    return { ...card, sourceVersion: sourceVersion(card) };
+  };
 }
 export type Card = ReturnType<typeof catalogue>[number];
 export function catalogue(db: DatabaseSync, labels: Labels) {
@@ -150,6 +198,15 @@ export function catalogue(db: DatabaseSync, labels: Labels) {
 const directory = projection((db, labels: Labels, _language: string) => immutable(catalogue(db, labels)));
 export function sourceDirectory(db: DatabaseSync, dir: string) {
   return directory(db, displayNames(dir), language());
+}
+// A file restored after replacement may have the same id and revision.
+// Match the project head assignment as well, without exposing a missing id.
+export function selectedSources(docs: readonly Card[], versions: readonly string[], project?: string) {
+  const wanted = new Set(versions);
+  const selected = docs.filter(
+    (d) => !d.superseded && (!project || d.linked?.project === project) && wanted.has(d.sourceVersion),
+  );
+  if (selected.length === versions.length) return selected;
 }
 type Run = { start: number; end: number; kind: 'bold' | 'italic' | 'link'; href?: string };
 type Block = {

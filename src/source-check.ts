@@ -42,7 +42,44 @@ function reference(input: unknown) {
   return { id, revision, part, quote, role, sourceVersion };
 }
 
-export function verifySources(db: DatabaseSync, dir: string, scope: Scope, input: unknown) {
+// A version is opaque. Resolve it from head and revision metadata only.
+// A stale member invalidates the entire selection, including uncited members.
+function selectedIds(
+  db: DatabaseSync,
+  versions: ReturnType<typeof sourceVersions>,
+  pins: string[],
+  bound: boolean,
+) {
+  const pending = new Set(pins);
+  const ids = new Set<string>();
+  const rows = db.prepare(
+    `SELECT id,created,(SELECT max(revision) FROM drafts WHERE item=i.id) AS revision
+     FROM items i WHERE ${live}${bound ? ' AND id IN (SELECT value FROM json_each(?))' : ''}`,
+  );
+  for (const row of rows.iterate(...(bound ? [JSON.stringify([...versions.keys()])] : []))) {
+    const id = String(row.id);
+    const head = versions.get(id);
+    if (head?.superseded) continue;
+    const pin = sourceVersion({
+      id,
+      revision: Number(row.revision),
+      created: String(row.created),
+      projectVersion: head?.projectVersion,
+    });
+    if (pending.delete(pin)) ids.add(id);
+    if (!pending.size) break;
+  }
+  if (ids.size !== pins.length) ids.clear();
+  return ids;
+}
+
+export function verifySources(
+  db: DatabaseSync,
+  dir: string,
+  scope: Scope,
+  input: unknown,
+  project?: string,
+) {
   ensure(
     Array.isArray(input) && input.length >= 1 && input.length <= contractLimits.references,
     '请提供 1 至 16 条待核对的原文依据',
@@ -52,7 +89,8 @@ export function verifySources(db: DatabaseSync, dir: string, scope: Scope, input
     const blocked = readingRestriction(db);
     const restricted = Object.values(scope).some((value) => typeof value === 'string' && blocked(value));
     const topic = !restricted && scope.topic ? studyIndex(db, dir).tree.get(scope.topic) : undefined;
-    const versions = sourceVersions(db, scope.project);
+    const versions = sourceVersions(db, scope.project ?? project);
+    const selected = scope.selection && selectedIds(db, versions, scope.selection, !!project);
     // A short batch should not load the whole collection or the contents of
     // a document from another project. Read the single passage only after
     // validating visibility, status, project, head and revision in that order.
@@ -66,6 +104,7 @@ export function verifySources(db: DatabaseSync, dir: string, scope: Scope, input
         restricted ||
         blocked(ref.id) ||
         (scope.document && scope.document !== ref.id) ||
+        (selected && !selected.has(ref.id)) ||
         (scope.topic && !topic?.has(ref.id))
       )
         return 'unavailable';
@@ -74,7 +113,12 @@ export function verifySources(db: DatabaseSync, dir: string, scope: Scope, input
       const row = item.get(ref.id);
       if (
         !row ||
-        (!scope.raw && !scope.project && !scope.document && !scope.topic && row.status === 'pending')
+        (!scope.raw &&
+          !scope.project &&
+          !scope.document &&
+          !scope.topic &&
+          !scope.selection &&
+          row.status === 'pending')
       )
         return 'unavailable';
       if (v?.superseded) return 'superseded';

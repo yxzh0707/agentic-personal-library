@@ -172,7 +172,8 @@ export function collectLocal(
   const experience = context.info.experienceCount ? lookup('find_experience', { query }) : [];
   if (!context.info.experienceCount) progress(tr('当前范围暂无已审经验'));
   const overview = overviewRequested(question);
-  const within = context.scope.document || context.scope.project || context.scope.topic;
+  const within =
+    context.scope.document || context.scope.project || context.scope.topic || context.scope.selection;
   const focused = context.scope.document || (context.info.total === 1 && (plan || request.outline));
   if (!originals.length && !anchors(query) && (overview || (within && focused))) {
     const preview = context.call({ name: 'list_sources' }).sources.filter(included).slice(0, 8);

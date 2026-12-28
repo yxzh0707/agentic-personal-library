@@ -313,7 +313,7 @@ function node(v, i, center, search) {
   const glyph = v === center ? 'stack' : v.icon || (v.page.draft?.guide ? 'book' : 'folder');
   return `<button class="map-joint" data-node="${i}" data-topic="${esc(v.key || v.path)}" aria-label="${esc([title, hint, v.page.ids.length + ` ${unit('份资料', v.page.ids.length)}`].filter(Boolean).join('，'))}" title="${esc(v.filter ? [v.label, hint].filter(Boolean).join(' · ') : v.project ? v.label : v.path)}">
     <span class="joint-icon">${icon(glyph, 22)}</span>
-    <span class="joint-text"><b>${esc(title)}</b>${hint ? '<small>' + esc(hint) + '</small>' : ''}</span>
+    <span class="joint-text"${v.context ? ' data-context' : ''}><b>${esc(title)}</b>${hint ? '<small>' + esc(v.context || hint) + '</small>' : ''}</span>
     <span class="joint-count">${num(v.page.ids.length)}</span>
   </button>`;
 }

@@ -350,15 +350,28 @@ export function installFiling({ render, refresh, read, locate }) {
     const types = [...Map.groupBy(visible, (d) => by(d).use)].sort((a, b) => b[1].length - a[1].length);
     const use = types.find(([key]) => state.wikiUse === key);
     const used = use?.[1] || visible;
+    // A project directory answers a different question from a purpose.
+    // Keep the unlinked bucket visible and use the server's full path identity.
+    const byFolder = (d) => by(d).folderKey || 'unlinked';
+    const hasFolders = available.some((d) => by(d).folderKey);
+    const folderMode = hasFolders && state.folderMode;
+    const directories = folderMode
+      ? [...Map.groupBy(used, byFolder)].sort(
+          ([, a], [, b]) =>
+            b.length - a.length ||
+            (by(a[0]).folder || '').localeCompare(by(b[0]).folder || '') ||
+            (by(a[0]).project || '').localeCompare(by(b[0]).project || ''),
+        )
+      : [];
     const themes = [...Map.groupBy(used, (d) => by(d).key)]
-      .filter(([, docs]) => docs.length > 1 && by(docs[0]).theme)
+      .filter(([, docs]) => docs.length > 1 && (by(docs[0]).theme || by(docs[0]).byFolder))
       .sort((a, b) => b[1].length - a[1].length);
     // A shared folder is useful for navigation. Label that relationship
     // explicitly instead of claiming that everything in it shares a subject.
-    const subjects = [...themes];
+    const subjects = folderMode ? directories : [...themes];
     const named = new Set(themes.map(([k]) => k));
     const folders = new Set();
-    if (use || types.length === 1) {
+    if (!folderMode && (use || types.length === 1)) {
       const rest = used.filter((d) => !named.has(by(d).key));
       const contexts = Map.groupBy(rest, context);
       if (contexts.size > 1) {
@@ -369,19 +382,28 @@ export function installFiling({ render, refresh, read, locate }) {
         }
       } else if (themes.length && rest.length) subjects.push(['rest', rest]);
     }
-    const detail = subjects.length > 0 && (!!use || types.length === 1);
+    const detail = subjects.length > 0 && (folderMode || !!use || types.length === 1);
+    const dirName = (d) =>
+      by(d).folder?.split('/').at(-1) || (by(d).folderKey ? tr('项目根目录') : tr('无项目路径'));
+    const parentName = (d) =>
+      [by(d).project, by(d).folder?.split('/').slice(0, -1).join(' / ')].filter(Boolean).join(' / ');
+    const fromFolder = (key, docs) => folderMode || (named.has(key) && by(docs[0]).byFolder);
     const subjectName = (key, docs) =>
-      key === 'rest'
-        ? tr('其余原件')
-        : folders.has(key)
-          ? by(docs[0]).area?.split('/').slice(-2).join(' / ') || by(docs[0]).project || tr('未分组')
-          : by(docs[0]).theme;
+      fromFolder(key, docs)
+        ? dirName(docs[0])
+        : key === 'rest'
+          ? tr('其余原件')
+          : folders.has(key)
+            ? by(docs[0]).area?.split('/').slice(-2).join(' / ') || by(docs[0]).project || tr('未分组')
+            : by(docs[0]).theme;
     const where = (key, docs) =>
-      folders.has(key)
-        ? [tr('目录'), location(docs[0])].filter(Boolean).join(' · ')
-        : key !== 'rest' && !area && areas.length > 1
-          ? location(docs[0])
-          : '';
+      fromFolder(key, docs)
+        ? [!folderMode && tr('目录'), parentName(docs[0])].filter(Boolean).join(' · ')
+        : folders.has(key)
+          ? [tr('目录'), location(docs[0])].filter(Boolean).join(' · ')
+          : key !== 'rest' && !area && areas.length > 1
+            ? location(docs[0])
+            : '';
     const theme = subjects.find(([key]) => state.wikiTheme === key);
     // A refresh or change of folder can remove a selection. Never fall
     // back to sending a wider set of originals to the agent.
@@ -397,7 +419,22 @@ export function installFiling({ render, refresh, read, locate }) {
       hint: detail ? where(key, docs) : '',
       ids: docs.map((d) => d.id),
     }));
-    const subjectOf = detail ? names[by(used[0]).use] : '';
+    // A small node can truncate the only difference between two folders.
+    // Keep a distinguishing parent visible and the whole path on focus.
+    if (detail)
+      for (const matches of Map.groupBy(nodes, (n) => n.label).values()) {
+        if (matches.length < 2) continue;
+        const paths = matches.map((n) => n.hint.split(' / '));
+        const counts = Map.groupBy(
+          paths.flatMap((p) => [...new Set(p)]),
+          (x) => x,
+        );
+        for (const [i, node] of matches.entries())
+          node.context = paths[i].findLast((p) => counts.get(p).length === 1) || node.hint;
+      }
+    const subjectOf = detail ? (folderMode && !use ? tr('原始目录') : names[by(used[0]).use]) : '';
+    const choices = folderMode && theme ? visible.filter((d) => byFolder(d) === theme[0]) : visible;
+    const chips = choices === visible ? types : [...Map.groupBy(choices, (d) => by(d).use)];
     const canMap = nodes.length > 1 || !!subjectOf;
     const waiting = items.filter((d) => by(d).waiting).length;
     const agents = items.filter((d) => by(d).agent).length;
@@ -422,11 +459,19 @@ export function installFiling({ render, refresh, read, locate }) {
       subjectOf,
       canMap,
       html: `<section class="wiki-uses">
-     <div><strong>${tr('按用途浏览')}</strong>${state.mode === 'graph' && canMap ? `<button data-flip-usage>${icon('network', 14)}${state.byUse ? tr('回主题图') : tr('看用途图')}</button>` : ''}<button data-manage-wiki ${active ? 'data-audit-progress' : ''}>${online && waiting && !active ? icon('spark', 14) : ''}${status}</button></div>
+     <div>${
+       hasFolders
+         ? `<div class="usage-axis" role="group" aria-label="${tr('分组方式')}">
+       <button data-axis="use" aria-pressed="${!folderMode}">${tr('按用途')}</button>
+       <button data-axis="folder" aria-pressed="${folderMode}">${tr('按原目录')}</button>
+     </div>`
+         : `<strong>${tr('按用途浏览')}</strong>`
+     }${state.mode === 'graph' && canMap ? `<button data-flip-usage>${icon('network', 14)}${state.byUse ? tr('回主题图') : folderMode ? tr('看目录图') : tr('看用途图')}</button>` : ''}<button data-manage-wiki ${active ? 'data-audit-progress' : ''}>${online && waiting && !active ? icon('spark', 14) : ''}${status}</button></div>
      ${areas.length > 1 ? select(tr('全部项目与目录'), 'wikiArea', areas, (_, docs) => location(docs[0]) || tr('未分组'), area?.[0]) : ''}
      ${workCount && (daily.length || state.hideWork) ? `<div class="usage-foot"><small>${tr('日常 {0} 份 · 过程 {1} 份', daily.length, workCount)}</small><button data-toggle-work aria-pressed="${!!state.hideWork}">${state.hideWork ? tr('展开过程资料') : tr('收起过程资料')}</button></div>` : ''}
-     <div class="usage-chips">${chip('', tr('全部'), visible.length)}${types.map(([k, docs]) => chip(k, names[k], docs.length)).join('')}</div>
-     ${subjects.length ? select(tr('进一步筛选 · {0} 组', subjects.length), 'wikiTheme', subjects, (key, docs) => [subjectName(key, docs), !detail ? names[by(docs[0]).use] : '', where(key, docs)].filter(Boolean).join(' · '), theme?.[0]) : ''}
+     <div class="usage-chips">${chip('', tr('全部'), choices.length)}${chips.map(([k, docs]) => chip(k, names[k], docs.length)).join('')}</div>
+     ${subjects.length ? select(tr(folderMode ? '选择目录 · {0} 组' : '进一步筛选 · {0} 组', subjects.length), 'wikiTheme', subjects, (key, docs) => [subjectName(key, docs), !detail ? names[by(docs[0]).use] : '', where(key, docs)].filter(Boolean).join(' · '), theme?.[0]) : ''}
+     ${theme && !empty && fromFolder(theme[0], items) ? `<div class="folder-path">${icon('folder', 14)}<span>${esc([parentName(items[0]), dirName(items[0])].filter(Boolean).join(' / '))}</span><button data-reset-directory aria-label="${tr('全部目录')}">${icon('close', 14)}</button></div>` : ''}
      ${empty ? `<div class="usage-foot"><small>${tr('筛选后没有匹配的原件。')}</small><button data-clear-wiki>${tr('清除筛选')}</button></div>` : ''}
      ${agents ? `<div class="usage-foot"><small>${tr('Agent 已细分 {0} 份', agents)}</small><button data-manage-wiki="reset">${tr('恢复本地分组')}</button></div>` : ''}
      </section>`,
@@ -693,6 +738,7 @@ export function installFiling({ render, refresh, read, locate }) {
       const list = candidates.filter(
         (d) =>
           !d.superseded &&
+          (!scope.selection || scope.selection.includes(d.sourceVersion)) &&
           (!scope.project || d.linked?.project === scope.project) &&
           (!scope.document || d.id === scope.document) &&
           (!scope.topic || d.topics.some((t) => below(t, scope.topic))),

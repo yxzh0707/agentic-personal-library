@@ -4,7 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { hasSignal, lexical, ranked } from './lexical.ts';
 import { anchors, codeFilter, compactAddress, recordCodes, metrics, fold, words } from './knowledge.ts';
 import { validText } from './parse.ts';
-import { readingStart, type Card } from './reading.ts';
+import { markdownMarker, readingStart, type Card } from './reading.ts';
 
 export type Pin = {
   id: string;
@@ -89,13 +89,23 @@ function identities(title: string, label: string, author: string) {
     ),
   ];
 }
-function mentions(text: string, name: string) {
+function mentions(text: string, name: string, skipMemberAccess = false) {
   if (!text.includes(name)) return false;
   // "Lu" in "Lunar" and "API" in "Capital" do not identify authors or works.
   if (!/^[a-z0-9]|[a-z0-9]$/.test(name)) return true;
   for (let i = text.indexOf(name); i >= 0; i = text.indexOf(name, i + 1)) {
     const before = text[i - 1] ?? '',
       after = text[i + name.length] ?? '';
+    // A short file title can also be an identifier. "config.port" does
+    // not attribute a claim to the article "Config". Authors, literal
+    // title mentions elsewhere in the sentence and measurements still count.
+    if (
+      skipMemberAccess &&
+      after === '.' &&
+      /^[a-z_$][\w$]*$/u.test(name) &&
+      /[a-z_$]/u.test(text[i + name.length + 1] ?? '')
+    )
+      continue;
     if (
       !(/[a-z0-9]/.test(before) && /^[a-z0-9]/.test(name)) &&
       !(/[a-z0-9]/.test(after) && /[a-z0-9]$/.test(name))
@@ -216,11 +226,23 @@ export function passages(
   single: boolean,
   readingOrder: Hit[] = [],
   related: (Hit & { via: 'summary' | 'wiki' })[] = [],
+  selection = false,
 ) {
   if (!docs.length) return [];
   const q = key(query);
   const code = codeFilter(q);
   const exact = anchors(query);
+  // In a selected collection the first named title can answer only half
+  // of a compound question. Give each specific clause a chance to locate
+  // evidence inside that same set, sharing one result and character cap.
+  const questions =
+    selection && !exact && docs.length > 1
+      ? clauses(query)
+          .map((s) => s.trim())
+          .filter((s) => words(s).length >= 2)
+          .slice(0, 3)
+      : [];
+  const compound = questions.length > 1;
   const targets = docs.filter((d) => (code ? code([d.title, d.label].join(' ')) : !exact && named(d, q)));
   const titleHit = (d: Card) => key(d.title) === q || key(d.label) === q;
   if (targets.length > 1) targets.sort((a, b) => Number(titleHit(b)) - Number(titleHit(a)));
@@ -232,10 +254,11 @@ export function passages(
       q,
     );
   const pool = focused ? targets : docs;
-  const byId = new Map(pool.map((d) => [d.id, d]));
+  const byId = new Map((compound ? docs : pool).map((d) => [d.id, d]));
   // A scoped learning path can navigate by chapter without sending the
   // draft's wording to a model or taking a lead paragraph from every source.
-  const guided = !exact && readingOrder.length && (!targets.length || single) && overviewRequested(query);
+  const guided =
+    !compound && !exact && readingOrder.length && (!targets.length || single) && overviewRequested(query);
   const hits = guided ? readingOrder : locate(db, pool, query, single);
   // A title-only match should open on readable text, not a heading or the
   // system prompt at the start of an exported conversation.
@@ -252,8 +275,29 @@ export function passages(
   function add({ id, part }: Hit) {
     const d = byId.get(id);
     if (!d || rows.length >= limit || rows.some((e) => e.id === id && e.part === part)) return;
-    const [e] = read(d, part, 1);
-    if (!e || e.text.length > left || (guided && (e.role === 'tool' || e.role === 'system'))) return;
+    let [e] = read(d, part, 1);
+    if (!e || ((guided || selection) && (e.role === 'tool' || e.role === 'system'))) return;
+    // Keep literal matches and numerical addresses exact. For a question
+    // that matched only a heading, cite its actual body at its own position.
+    if (
+      selection &&
+      !exact &&
+      part < d.parts &&
+      e.role === 'author' &&
+      /\.(md|mdx|markdown)$/iu.test(d.filename) &&
+      markdownMarker(e.text) &&
+      !key(e.text).includes(q)
+    ) {
+      const level = e.text.match(/^#+/)?.[0].length;
+      for (const next of read(d, part + 1, 3)) {
+        const heading = next.text.match(/^#+/)?.[0].length;
+        if (next.role !== e.role || (heading && (!level || heading <= level))) break;
+        if (markdownMarker(next.text)) continue;
+        e = next;
+        break;
+      }
+    }
+    if (e.text.length > left || rows.some((r) => r.id === id && r.part === e.part)) return;
     rows.push(e);
     left -= e.text.length;
   }
@@ -285,6 +329,13 @@ export function passages(
   for (const d of targets.slice(0, cap)) {
     if (!exact && d.clipping && d.parts <= 3)
       for (let part = 1; part <= d.parts; part++) add({ id: d.id, part });
+  }
+  if (compound) {
+    if (hits.length) add(hits[0]);
+    const results = questions.map((question) => locate(db, docs, question, false));
+    for (const [hit] of results) if (hit) add(hit);
+    if (rows.length && rows.every((e) => e.id === rows[0].id))
+      for (const [, hit] of results) if (hit && hit.id !== rows[0].id) add(hit);
   }
   // Exact text, numbers and explicit reading order take priority. A
   // semantic hint is an address only. Never put its wording in the packet.
@@ -369,8 +420,10 @@ export function attributionConflict(text: string, refs: number[], evidence: Evid
     );
   for (const e of evidence) {
     if (e.kind !== 'source' && e.kind !== 'web') continue;
+    const authors = identities('', '', e.author || '');
     for (const name of identities(e.originalTitle || e.title, e.title, e.author || '')) {
-      if (mentions(sentence, name) && !cited.some((c) => contains(c, name))) return true;
+      if (mentions(sentence, name, !authors.includes(name)) && !cited.some((c) => contains(c, name)))
+        return true;
     }
   }
   return missingAnchors(text, cited).length > 0;

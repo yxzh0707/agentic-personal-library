@@ -538,6 +538,14 @@ button.map-core[aria-pressed='true'] .core-info {
 .many .joint-text small {
   display: none;
 }
+.map-joint .joint-text[data-context] b {
+  -webkit-line-clamp: 1;
+}
+.map-joint .joint-text[data-context] small {
+  display: block;
+  margin-top: 1px;
+  line-height: 1.25;
+}
 .wide-map .map-joints {
   padding-right: 0;
 }
@@ -1337,6 +1345,56 @@ button.map-core[aria-pressed='true'] .core-info {
   border: 1px solid var(--line);
   border-radius: 7px;
   font-size: 12px;
+}
+.usage-axis,
+.folder-path,
+.ask-visible {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.usage-axis {
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--field);
+}
+.usage-axis button {
+  padding: 2px 9px;
+  border-radius: 6px;
+  font-weight: 500;
+}
+.usage-axis button[aria-pressed='true'] {
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink);
+}
+.wiki-uses .folder-path {
+  flex-wrap: nowrap;
+  color: var(--body);
+  font-size: 12px;
+  line-height: 1.65;
+}
+.folder-path span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.folder-path > svg {
+  color: var(--muted);
+  flex: none;
+}
+.ask-visible {
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 540;
+  white-space: nowrap;
+}
+.ask-visible:hover,
+.ask-visible:focus-visible {
+  background: var(--ink);
+  color: var(--bg);
 }
 .wiki-uses .usage-chips {
   justify-content: flex-start;

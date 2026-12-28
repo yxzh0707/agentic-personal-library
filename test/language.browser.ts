@@ -907,3 +907,109 @@ test('large flag batches allow exceptions and both sides of a conflict open at t
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('folder map disambiguates projects and a filtered question stays on the selected versions while reading', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wiki-folders-')),
+    db = openVault(dir, true);
+  const server = createDesk(dir, true);
+  const browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' });
+  try {
+    const file = (project: string, name: string, body: string, folder = 'Studio') =>
+      stage(db, {
+        name,
+        bytes: Buffer.from(body),
+        topics: ['Design'],
+        linked: { project, path: 'tasks/' + folder + '/' + name },
+      });
+    await file('Alpha', 'Lens.md', '# Lens\n\nUse glass for the optics.');
+    await file('Alpha', 'template.md', '# Notes\n\nCalibrate the aperture to the daylight.');
+    await file('Beta', 'Lens.md', '# Lens\n\nAnotherStudio different optics.');
+    for (const name of ['Kitchen', 'Garden', 'Office'])
+      await file('Alpha', name + '.md', 'Different context ' + name, name);
+    archiveReading(db, {
+      name: 'reading.txt',
+      bytes: Buffer.from('HiddenReading, never part of the topic.'),
+    });
+    const visible = wikiGroups(db, dir).filter((g) => g.project === 'Alpha' && g.folder === 'tasks/Studio');
+    const versions = visible.map((g) => g.sourceVersion).sort();
+    assert.equal(versions.length, 2);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const base = 'http://127.0.0.1:' + address.port;
+    for (const mobile of [false, true]) {
+      const page = await browser.newPage({
+        locale: mobile ? 'zh-CN' : 'en-US',
+        viewport: mobile ? { width: 390, height: 844 } : { width: 1360, height: 892 },
+      });
+      const errors: string[] = [],
+        ops: { op: string; scope: { selection: string[] } }[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.route('**/*', (r) => {
+        const request = r.request();
+        if (new URL(request.url()).origin !== base) return r.abort();
+        if (request.method() === 'POST') ops.push(request.postDataJSON());
+        return r.continue();
+      });
+      page.setDefaultTimeout(6000);
+      await page.goto(base + '/#wiki/Design?view=folders');
+      const nodes = page.locator('.map-joint').filter({ hasText: 'Studio' });
+      await nodes.first().waitFor();
+      const parents = nodes.locator('[data-context] small:visible');
+      assert.deepEqual((await parents.allTextContents()).sort(), ['Alpha', 'Beta']);
+      await nodes.filter({ hasText: 'Alpha' }).click();
+      const ask = page.locator('[data-ask-visible]:visible').first();
+      assert.match(await ask.innerText(), /2/);
+      assert.equal(await page.locator('.glance-doc').count(), 2);
+      const folders = page.locator('[data-narrow="wikiTheme"]:visible').first();
+      const pinned = await folders.inputValue();
+      assert.ok(pinned);
+      await page.locator('[data-usage="method"]:visible').first().click();
+      assert.equal(await folders.inputValue(), pinned);
+      assert.match(await ask.innerText(), /1/);
+      assert.equal(await page.locator('.glance-doc').count(), 1);
+      await page.locator('[data-usage=""]:visible').first().click();
+      assert.equal(await folders.inputValue(), pinned);
+      assert.match(await ask.innerText(), /2/);
+      await ask.click();
+      const range = page.locator('[data-agent-scope]');
+      assert.deepEqual(JSON.parse(await range.inputValue()), { selection: versions });
+      const inspect = page.locator('.agent-selection');
+      await inspect.locator('summary').click();
+      const selected = inspect.locator('[data-read-pin]');
+      assert.equal(await selected.count(), 2);
+      assert.deepEqual(
+        new Set(await selected.evaluateAll((els) => els.map((el) => el.getAttribute('data-read-pin')))),
+        new Set(visible.map((r) => r.id)),
+      );
+      await inspect.locator('summary').click();
+      await page.locator('#agent-question').fill('Summarize the sources');
+      await page.locator('[data-inspect-evidence]').click();
+      const packet = page.locator('.brief-view').first();
+      await packet.waitFor();
+      assert.doesNotMatch((await packet.textContent()) || '', /AnotherStudio|HiddenReading/);
+      assert.equal(await packet.locator('[data-evidence-list="0"] [data-read-pin]').count(), 2);
+      const first = packet.locator('[data-evidence-list="0"] [data-read-pin]').first();
+      const quote = await packet.locator('[data-evidence-list="0"] blockquote').first().innerText();
+      await first.click();
+      assert.equal(await page.locator('.flash-part:visible').first().innerText(), quote);
+      assert.deepEqual(JSON.parse(await range.inputValue()), { selection: versions });
+      assert.equal(page.context().pages().length, 1);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
+      assert.deepEqual(
+        ops.map((r) => r.op),
+        ['brief'],
+      );
+      assert.deepEqual(ops[0].scope, { selection: versions });
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+    server.close();
+    server.closeAllConnections();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

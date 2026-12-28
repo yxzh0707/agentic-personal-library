@@ -53,9 +53,10 @@ function evidenceCard(e, i, open = false, preview = false) {
     !e.published && e.accessed && `${tr('查阅于')} ` + e.accessed,
     reviewCaution(e) || (e.latestSaved === false ? tr('历史版本') : meta),
     e.revision && `${tr('第 {0} 版', e.revision)}`,
-    e.location,
+    e.location?.replace(/\s+\{#[\w.-]+\}(?= · | \/ |$)/gu, ''),
   ].filter(Boolean);
-  const name = e.originalTitle && e.originalTitle !== e.title ? e.originalTitle : '';
+  const name =
+    e.originalTitle && e.originalTitle.toLowerCase() !== e.title?.toLowerCase() ? e.originalTitle : '';
   const overview = e.kind === 'study' && !e.part;
   const pins = e.pins || [];
   return `<details data-evidence="${i + 1}"${open ? ' open' : ''}><summary><span class="ref-n">${i + 1}</span><span>${esc(e.title)}<small>${esc(details.join(' · '))}</small>${preview ? `<span class="brief-snippet">${esc(e.text.slice(0, 140))}</span>` : ''}</span></summary>
@@ -172,6 +173,7 @@ function message(job) {
    }
    ${busy ? `<div class="agent-busy">${job.trace?.length ? '' : spin()}${tr('正在处理，可以继续浏览资料。')}<button class="quiet" data-stop>${tr('停止')}</button></div>` : ''}
    ${job.error ? `<p class="agent-warn" role="alert">${esc(job.error)}</p>` : ''}
+   ${job.status === 'failed' && job.mode === 'ask' && job.question ? `<button class="secondary" data-recover-brief>${icon('search', 15)}${tr('仅查看这个问题的本地依据')}</button>` : ''}
    ${archiveStatus(job)}
    ${job.canRetry ? `<div class="agent-retry"><button class="secondary" data-resynthesize>${icon('refresh', 15)}${tr('仅重新整理已有证据')}</button><small>${tr('由接入的 Agent 整理本次证据，不再搜索。')}</small></div>` : ''}
    ${
@@ -312,17 +314,19 @@ export function installAssistant(host) {
     return sessions.get(key);
   };
   const label = (s) =>
-    s.project
-      ? `${tr('项目')} · ` + s.project
-      : s.raw
-        ? tr('全部原文与已审知识')
-        : s.topic
-          ? context.topicLabel(s.topic)
-          : s.document
-            ? context?.documentLabel(s.document) ||
-              context?.docs.find((d) => d.id === s.document)?.label ||
-              tr('单篇研读')
-            : tr('仅已审');
+    s.selection
+      ? tr('已选 {0} 份原文', s.selection.length)
+      : s.project
+        ? `${tr('项目')} · ` + s.project
+        : s.raw
+          ? tr('全部原文与已审知识')
+          : s.topic
+            ? context.topicLabel(s.topic)
+            : s.document
+              ? context?.documentLabel(s.document) ||
+                context?.docs.find((d) => d.id === s.document)?.label ||
+                tr('单篇研读')
+              : tr('仅已审');
   const busy = () => !!active || pending;
   const prior = () =>
     threads().findLast((t) => t.id && t.status === 'done' && ['ask', 'research'].includes(t.mode));
@@ -478,6 +482,7 @@ export function installAssistant(host) {
       )
         values.push(old);
     }
+    if (scope.selection) values.push(scope);
     if (scope.document && !values.some((s) => s.document === scope.document)) values.push(scope);
     const projects = new Set(
       [scope.project, ...context.docs.map((d) => d.linked?.project)].filter(Boolean),
@@ -487,6 +492,17 @@ export function installAssistant(host) {
     for (const path of paths) values.push({ topic: path });
     return `<label class="agent-scope">${icon(scope.document ? 'file' : scope.topic ? 'network' : 'library', 16)}
       <select aria-label="${tr('本轮资料范围')}" title="${esc(tab === 'lessons' && scope.raw ? tr('全部待审经验') : label(scope))}" ${busy() ? 'disabled' : ''} data-agent-scope>${values.map((s) => `<option value="${esc(scopeKey(s))}" ${scopeKey(s) === scopeKey(scope) ? 'selected' : ''}>${s.document ? `${tr('原文')} · ` : s.topic ? `${tr('主题')} · ` : ''}${esc(tab === 'lessons' && s.raw ? tr('全部待审经验') : s.raw && locale === 'en' ? tr('全部资料') : label(s))}</option>`).join('')}</select></label>`;
+  }
+  function selectionList() {
+    const docs = new Map(context.docs.filter((d) => !d.superseded).map((d) => [d.sourceVersion, d]));
+    const chosen = scope.selection.map((pin) => docs.get(pin));
+    const current = chosen.every(Boolean);
+    return `<details class="agent-selection"><summary>${icon('stack', 14)}
+      ${current ? tr('查看本轮原件 · {0}', chosen.length) : tr('有原件已换版，请重新选择。')}</summary>
+      <div>${chosen
+        .filter(Boolean)
+        .map((d) => cite(d.id, 1, d.label, d.revision))
+        .join('')}</div></details>`;
   }
   function chatForm() {
     const local = mode !== 'ask';
@@ -510,11 +526,12 @@ export function installAssistant(host) {
     </form>`;
   }
   function intro() {
-    const selected = scope.topic || scope.document || scope.project;
+    const selected = scope.topic || scope.document || scope.project || scope.selection;
     const formal = !selected && !scope.raw;
     const unfiled = context.docs.filter((d) => d.status === 'pending').length;
-    const title =
-      formal && unfiled && context.docs.length === unfiled
+    const title = scope.selection
+      ? label(scope)
+      : formal && unfiled && context.docs.length === unfiled
         ? tr('从原文开始')
         : scope.topic
           ? label(scope).split('/').at(-1).trim()
@@ -538,7 +555,7 @@ export function installAssistant(host) {
     return `<section class="agent-intro">
       <div class="agent-emblem" aria-hidden="true">${icon('spark', 25)}</div>
       <h3>${esc(title)}</h3>
-      <p>${formal && unfiled && context.docs.length === unfiled ? tr('当前筛选只查已审内容。切回全部原文，即可直接阅读、对照和总结。') : scope.project ? tr('按保存时间查看项目快照。最新进度请回原项目核对。') : scope.topic ? tr('在这个主题的 {0} 份原文中查找依据。点开引用可对照原文。', count) : scope.raw ? tr('可直接查阅 {0} 份普通原文。知识和经验只引用已采纳的版本。', context.docs.length) : selected ? tr('可直接总结原文，点开引用可核对出处。') : tr('只查已审来源、知识和经验。')}</p>
+      <p>${scope.selection ? tr('接下来只查这批原件。浏览其他页面不会改变本轮范围。') : formal && unfiled && context.docs.length === unfiled ? tr('当前筛选只查已审内容。切回全部原文，即可直接阅读、对照和总结。') : scope.project ? tr('按保存时间查看项目快照。最新进度请回原项目核对。') : scope.topic ? tr('在这个主题的 {0} 份原文中查找依据。点开引用可对照原文。', count) : scope.raw ? tr('可直接查阅 {0} 份普通原文。知识和经验只引用已采纳的版本。', context.docs.length) : selected ? tr('可直接总结原文，点开引用可核对出处。') : tr('只查已审来源、知识和经验。')}</p>
       ${
         formal && unfiled
           ? `<div class="agent-coverage">
@@ -549,8 +566,8 @@ export function installAssistant(host) {
       }
       ${info.online ? '' : `<p class="agent-offline">${tr('本机工具会列出依据。需要综合回答时，可将问题交给外部 Agent。')}</p>`}
       <div class="agent-shortcuts">
-        ${scope.topic || scope.project || scope.raw ? `<button data-list-raw>${tr('{0}列出原文', icon('list', 16))}</button>` : ''}
-        ${!formal && !context.restricted ? `<button data-check-wiki>${icon('book', 16)}${tr('检查 Wiki')}</button>` : ''}
+        ${scope.selection || scope.topic || scope.project || scope.raw ? `<button data-list-raw>${tr('{0}列出原文', icon('list', 16))}</button>` : ''}
+        ${!formal && !scope.selection && !context.restricted ? `<button data-check-wiki>${icon('book', 16)}${tr('检查 Wiki')}</button>` : ''}
         ${info.online && pendingDoc ? `<button data-assist-next="organize">${icon('file', 16)}${tr('整理这篇原文')}</button>` : ''}
         ${info.online && scope.topic ? `<button data-assist-next="study">${icon('book', 16)}${tr('准备专题草稿')}</button>` : ''}
         <button data-assist-next="intake">${icon('plus', 16)}${tr('添加原件')}</button>
@@ -662,6 +679,7 @@ export function installAssistant(host) {
         .join('')}</nav></div>
       ${tab === 'daily' || edit || (reviewing && context.restricted) ? '' : `<div class="agent-range">${options()}<span>${reviewing ? tr('仅供审核') : scopeKey(scope) === '{}' ? tr('已筛选') : tr('结论仅用已审')}</span>${tab === 'ask' ? `<button type="button" class="task-start" data-project-tools ${busy() || context.restricted ? 'disabled' : ''}>${tr('{0}项目工具', icon('folder', 15))}</button>` : ''}</div>`}
       ${tab === 'ask' ? '<button class="agent-current" type="button" data-current-scope hidden></button>' : ''}
+      ${tab === 'ask' && scope.selection ? selectionList() : ''}
       <div class="agent-body">${reviewing ? '<div data-lesson-review></div>' : tab === 'daily' ? daily() : edit ? researchForm() : rows.length ? rows.map((j) => message(j)).join('') : tab === 'ask' ? (bridge ? '' : intro()) : `<p class="agent-none">${tr('助手正在处理另一项任务。')}</p>`}${bridge}</div>
       <div id="agent-notice" role="status" hidden></div>
       ${tab === 'ask' ? chatForm() : tab === 'research' && !edit && !busy() ? `<footer class="agent-follow"><button class="secondary" data-repeat>${tr('补充调研')}</button><button class="primary" data-discuss>${tr('讨论这次发现')}</button></footer>` : ''}`;
@@ -687,12 +705,13 @@ export function installAssistant(host) {
       box.hidden = false;
     }
   }
-  async function inspectEvidence(wiki = false, part = 1) {
+  async function inspectEvidence(wiki = false, part = 1, originalQuestion) {
     if (busy() || context.restricted) return;
+    if (wiki && scope.selection) return notice(tr('请先在上方选择一个已有主题。'));
     if (wiki && scopeKey(scope) === '{}')
       return notice(tr('检查 Wiki 需要普通原文。请先选择要查看的范围。'));
     capture();
-    const question = wiki ? tr('检查 Wiki') : compose.trim();
+    const question = wiki ? tr('检查 Wiki') : originalQuestion || compose.trim();
     if (!question) {
       focusComposer();
       return notice(tr('请写下你的问题或要求。'));
@@ -1035,6 +1054,15 @@ export function installAssistant(host) {
       return host.go('study', ds.openStudy);
     }
     if (ds.inspectEvidence !== undefined) return inspectEvidence();
+    if (
+      ds.recoverBrief !== undefined &&
+      job?.status === 'failed' &&
+      job.mode === 'ask' &&
+      job.question &&
+      scopeKey(job.scope) === scopeKey(scope)
+    ) {
+      return inspectEvidence(false, 1, job.question);
+    }
     if (ds.evidenceLayer !== undefined) {
       const view = b.closest('.brief-view');
       for (const item of $$('[data-evidence-layer]', view))
@@ -1058,6 +1086,8 @@ export function installAssistant(host) {
       return target ? open('ask', target) : follow();
     }
     if (ds.agentTab) {
+      if (scope.selection && ['research', 'lessons'].includes(ds.agentTab))
+        return notice(tr('请先在上方切换到项目、主题或单篇原文。'));
       capture();
       tab = ds.agentTab;
       if (tab === 'lessons' && scopeKey(scope) === '{}') switchScope({ raw: true });
@@ -1434,6 +1464,7 @@ export function installAssistant(host) {
       // An explicit local review never sends the request or draft to the chat model.
       const review = /^(?:审经验|review lessons?)(?:[：:\s]+([^\n]*))?$/iu.exec(q);
       if (review && (mode === 'ask' || mode === 'find_sources')) {
+        if (scope.selection) return notice(tr('请先在上方切换到项目、主题或单篇原文。'));
         if (context.restricted) return notice(tr('离开仅供本人阅读的原件后再审阅经验。'));
         const keywords = (review[1] || '').trim();
         if (keywords.length > 350) return notice(tr('任务关键词最多 350 个字符。'));
@@ -1550,8 +1581,12 @@ export function installAssistant(host) {
         current &&
         !current.contains(document.activeElement) &&
         (choicesFor?.doc !== context.doc || choicesFor?.docs !== context.docs)
-      )
+      ) {
+        const refreshPins = choicesFor?.docs !== context.docs;
         current.outerHTML = options();
+        const pinned = $('.agent-selection', win);
+        if (pinned && scope.selection && refreshPins) pinned.outerHTML = selectionList();
+      }
     }
     setBadge();
   };
@@ -1616,6 +1651,19 @@ export function installAssistant(host) {
     changed,
     online: () => !!info?.online,
     reviewed: quick.reviewed,
+    askSelection(docs) {
+      const selection = docs.map((d) => d.sourceVersion).sort();
+      if (
+        !selection.length ||
+        selection.length > 500 ||
+        selection.some((v) => !v) ||
+        host.context().restricted
+      )
+        return toast(tr('请先筛选 1 至 500 份当前原件。'));
+      if (busy()) return toast(tr('先完成当前任务，再讨论这批原文。'));
+      mode = info.online ? 'ask' : 'find_sources';
+      open('ask', { selection });
+    },
     askSource(id, selected) {
       if (busy()) {
         open();

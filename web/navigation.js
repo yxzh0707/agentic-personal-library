@@ -98,7 +98,7 @@ export function wikiAddress(area, state) {
   const base = '#wiki/' + encodeURIComponent(area);
   if (state.mode === 'list') return base + '?view=list';
   if (state.mode === 'branch') return base;
-  if (state.useGraph) return base + '?view=uses';
+  if (state.useGraph) return base + (state.folderMode ? '?view=folders' : '?view=uses');
   if (state.cluster) return base + '?view=graph';
   return base + '?view=all';
 }
@@ -124,7 +124,7 @@ export function parseWiki(hash) {
   const view = query.get('view');
   const suffix = source
     ? '?source=' + source + (part ? '&part=' + part : '')
-    : ['list', 'all', 'graph', 'uses'].includes(view)
+    : ['list', 'all', 'graph', 'uses', 'folders'].includes(view)
       ? '?view=' + view
       : '';
   return { name, source, part, view, suffix };

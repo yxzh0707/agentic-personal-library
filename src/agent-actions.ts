@@ -20,7 +20,7 @@ import { syncProject } from './sync.ts';
 import { contractLimits } from './agent-protocol.ts';
 import { ensure, fields, validText } from './parse.ts';
 import { applyCluster, entries, preview, principles, proposeBatch, stance, viewParts } from './storage.ts';
-import { sourceDirectory, visible } from './reading.ts';
+import { sourceDirectory, selectedSources, visible } from './reading.ts';
 import { experiences, proposeExperience, validateReferences } from './experience.ts';
 import {
   filterReflection,
@@ -671,16 +671,25 @@ async function ingest(db: DatabaseSync, project: string | undefined, v: Props) {
 
 export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown, binding: Binding = {}) {
   const { name, args } = checkedTool(input, binding);
+  // Bound clients can only narrow their project. Resolve each pin before
+  // dispatch and preserve the same restriction for every read-only tool.
+  if (args.selection !== undefined && binding.project) {
+    const selected = scopeOf({ selection: args.selection });
+    if (name !== 'verify_sources')
+      ensure(
+        selectedSources(sourceDirectory(db, dir), selected.selection!, binding.project),
+        '所选原件已变化，请回到 Wiki 重新选择。',
+      );
+    args.scope = selected;
+    delete args.selection;
+  }
+  const readingScope = () =>
+    args.scope === undefined && binding.project ? { project: binding.project } : scopeOf(args.scope);
   if (name === 'read_trial') return readTrial(db, projectId(binding.project), args.id);
   // Checking private, missing or out-of-scope references must produce the
   // same unavailable result. The checker applies its guard inside the snapshot.
   if (name === 'verify_sources') {
-    return verifySources(
-      db,
-      dir,
-      binding.project ? { project: binding.project } : scopeOf(args.scope),
-      args.refs,
-    );
+    return verifySources(db, dir, readingScope(), args.refs, binding.project);
   }
   // Resolve opaque ids only through the ordinary live-source view. A hidden
   // id must fail exactly like an unknown one, including through document_info.
@@ -716,7 +725,7 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
     guardMaterial(db, args);
   }
   if (Object.hasOwn(inspectTools, name)) {
-    const scope = binding.project ? { project: binding.project } : scopeOf(args.scope);
+    const scope = readingScope();
     return runLibraryTool(db, dir, { name, ...args, scope });
   }
   const { project: requested, ...v } = args;
@@ -725,7 +734,7 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
   const projectArgs = selected && !binding.project ? { project: selected } : {};
   switch (name) {
     case 'research_brief':
-      return localBrief(db, dir, v.goal, selected ? { project: selected } : v.scope, v.budget);
+      return localBrief(db, dir, v.goal, readingScope(), v.budget);
     case 'rehearse_feedback':
       return (await import('./feedback.ts')).rehearseFeedback();
     case 'library_status':
@@ -803,11 +812,12 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
       };
     }
     case 'browse_topics': {
-      if (v.groups === true || v.group !== undefined) {
+      if (v.groups === true || v.group !== undefined || v.folders === true) {
         ensure(!v.updates && v.id === undefined, '请分别查询 Wiki 分组和专题变动。');
+        ensure(!v.folders || (!v.group && !v.groups), '请核对提交的字段');
         const topic = v.topic === undefined ? undefined : validText(v.topic, 180, '主题');
         const group = v.group === undefined ? undefined : validText(v.group, 24, '分组');
-        const records = clusterDirectory(db, dir, { project: selected, topic }, group);
+        const records = clusterDirectory(db, dir, { project: selected, topic }, group, !!v.folders);
         return { navigationOnly: true, ...paginate<unknown>(records, v.part) };
       }
       if (v.updates === true || v.id !== undefined) {

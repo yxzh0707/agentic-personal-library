@@ -1004,3 +1004,18 @@ test('document search narrows the current view before ranking and never grants a
   await put('ZX-142 改版的回执。');
   assert.deepEqual((await call({ documentIds: [chosen.id] })).evidence, []);
 });
+
+test('a member expression is not an attribution to a similarly named file', async (t) => {
+  const { put, read } = fixture(t);
+  await put('Consult the configuration file.');
+  await put('Notify the parent using an event.', 'two');
+  const a = { ...read('configuration')[0], title: 'Config', originalTitle: 'config', author: 'Nora Bell' };
+  const b = read('Notify the parent')[0];
+  const rows = [a, b];
+  assert.equal(attributionConflict('Send emit(config.value) to the parent.', [2], rows), false);
+  assert.equal(attributionConflict('According to Config, use config.value.', [2], rows), true);
+  assert.equal(attributionConflict('Config. See the example.', [2], rows), true);
+  assert.equal(attributionConflict('Nora Bell used config.value.', [2], rows), true);
+  assert.equal(attributionConflict('Use config.value for a gain of 95%.', [2], rows), true);
+  assert.equal(attributionConflict('Config.value was tested.', [2], [{ ...a, author: 'Config' }, b]), true);
+});

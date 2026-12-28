@@ -452,6 +452,7 @@ export function assistant(
       mode === 'reflect' && input.scope === undefined ? {} : input.scope,
       mode === 'outline' || mode === 'research',
     );
+    if (context.scope.selection) ensure(mode === 'ask', '在所选原件内仅支持提问和查依据。');
     const question = validText(input.question, 3000, '问题');
     guardReading(db, Buffer.from(question));
     const plan =
