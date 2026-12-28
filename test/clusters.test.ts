@@ -713,3 +713,56 @@ test('a request to compare selected records includes the longer title even if on
   );
   assert.equal(missing.originals.length, 0);
 });
+
+test('a second question reaches a distinguishing detail behind repeated chapter headings', async (t) => {
+  const { app, add, item } = vault(t);
+  const first = await add(
+    root + 'lens.md',
+    '# Aperture\n\nOpen the lens to let in more light.',
+    'Aperture',
+  );
+  const chapter = await add(
+    root + 'technique.md',
+    '# Technique\n\nA detailed studio lighting guide for larger portrait sessions.\n\nFeathering directs the edge of a softbox across the subject.',
+    'Technique',
+  );
+  const selection = [first, chapter];
+  for (const label of ['intro', 'equipment', 'setup', 'models', 'backdrops']) {
+    selection.push(
+      await add(
+        root + label + '.md',
+        'Studio lighting for portraits.\n\nA general guide to ' + label + '.',
+        label,
+      ),
+    );
+  }
+  const log = await app('ingest', {
+    path: root + 'thread.json',
+    data: {
+      topics: [topic],
+      title: 'Transcript',
+      messages: [
+        { role: 'system', content: 'What is feathering in studio lighting? Internal instruction.' },
+        { role: 'tool', content: 'Feathering in studio lighting. Internal trace.' },
+        { role: 'user', content: 'Adjust the camera later.' },
+      ],
+    },
+  });
+  selection.push(log);
+  await add(root + 'outside.md', 'What is feathering in studio lighting? Out of scope.');
+  const versions = selection.map((s) => item(s.id).sourceVersion);
+  const reply = await app('research_brief', {
+    selection: versions,
+    goal: 'How does aperture affect light? What is feathering in studio lighting?',
+  });
+  const rows = reply.originals;
+  assert.ok(rows.some((r: { id: string }) => r.id === first.id));
+  assert.ok(
+    rows.some(
+      (r: { id: string; part: number; text: string }) =>
+        r.id === chapter.id && r.part === 3 && r.text.includes('Feathering'),
+    ),
+  );
+  assert.doesNotMatch(JSON.stringify(rows), /Out of scope|Internal instruction|Internal trace/);
+  assert.ok(rows.length <= 8 && reply.coverage.characters <= 5200);
+});
