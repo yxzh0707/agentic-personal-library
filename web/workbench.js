@@ -73,6 +73,12 @@ const filing = installFiling({
   render: pageList,
   refresh: () => refresh('', false, true),
   read: inlineRead,
+  locate(id) {
+    selected = id;
+    detail = 'text';
+    pageList();
+    openPreview();
+  },
 });
 const pathNames = {
   feed: tr('阅读流'),

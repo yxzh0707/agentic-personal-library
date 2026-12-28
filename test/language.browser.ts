@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium, type Page } from 'playwright-core';
+import { auditPacket, saveAudit } from '../src/audit.ts';
 import { createDesk } from '../src/desk.ts';
 import { proposeExperience, decideExperience } from '../src/experience.ts';
 import { attachReading } from '../src/reading-copy.ts';
@@ -395,6 +396,92 @@ test('working sources stay searchable, reversible filing leaves raw approval int
   } finally {
     await browser.close();
     server.close();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('large flag batches allow exceptions and both sides of a conflict open at the source passage', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'library-checks-'));
+  const db = openVault(dir, true);
+  const browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' });
+  const server = createDesk(dir, true);
+  try {
+    for (const n of [13, 41]) {
+      await stage(db, {
+        name: 'count-' + n + '.md',
+        topics: ['Counts'],
+        bytes: Buffer.from('Inventory log\n\nThe same crate contains ' + n + ' tickets.'),
+      });
+    }
+    const packet = auditPacket(db, dir)!;
+    const quotes = packet.items.map((item) => item.sample.excerpts.find((p) => p.n === 2)!.text);
+    saveAudit(db, dir, packet, {
+      findings: quotes.map((quote, i) => ({
+        document: i + 1,
+        code: 'conflict',
+        part: 2,
+        quote,
+        reason: 'Compare the recorded counts.',
+        target: '',
+        other: 2 - i,
+        otherPart: 2,
+        otherQuote: quotes[1 - i],
+      })),
+    });
+    for (let i = 0; i < 202; i++) {
+      const doc = await stage(db, {
+        name: 'memo-' + i + '.md',
+        topics: ['Memos'],
+        bytes: Buffer.from('Trial memo number ' + i + '.'),
+      });
+      propose(db, doc.id, doc.token, { summary: 'A note to verify.' });
+    }
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1300, height: 860 } });
+    page.setDefaultTimeout(7500);
+    const loc = (selector: string) => page.locator(selector);
+    await page.goto('http://127.0.0.1:' + address.port + '/#library');
+    await loc('[data-file=view][data-view=issues]').click();
+    const groups = loc('[data-group=uncited]');
+    assert.equal(await groups.count(), 2);
+    await groups.nth(1).click();
+    assert.equal(await loc('[data-file-pick]').count(), 2);
+    await loc('[data-file-pick-all]').uncheck();
+    const apply = loc('#modal [data-view=working]');
+    assert.ok(await apply.isDisabled());
+    await loc('[data-file-pick]').first().check();
+    assert.equal(await loc('[data-file-picked]').innerText(), '1/2 selected');
+    await apply.click();
+    await loc('[data-file=undo]').waitFor();
+    assert.equal(await loc('[data-view=working] small').innerText(), '1');
+    assert.equal(await loc('[data-view=issues] small').innerText(), '203');
+    await loc('[data-file=undo]').click();
+    await page.waitForFunction(
+      () => document.querySelector('[data-view=issues] small')?.textContent === '204',
+    );
+    await loc('[data-file=group][data-group=conflict]').click();
+    assert.equal(await loc('[data-file-pick]').count(), 2);
+    await loc('[data-file-pick]').first().uncheck();
+    await loc('[data-file-locate="' + packet.items[0].id + '"]').click();
+    await loc('.entry.chosen[data-id="' + packet.items[0].id + '"]').waitFor();
+    const links = loc('.file-note [data-file=read]');
+    for (const i of [1, 0]) {
+      await links.nth(i).click();
+      assert.equal(await loc('#read-panel .block.emphasis').first().innerText(), quotes[i]);
+      assert.ok(page.url().includes('#read/' + packet.items[i].id + '/text/2'));
+      await page.goBack();
+    }
+    await loc('[data-file=group][data-group=conflict]').click();
+    assert.equal(await loc('[data-file-picked]').innerText(), '1/2 selected');
+    assert.equal(preview(db, packet.items[0].id).status, 'pending');
+  } finally {
+    await browser.close();
+    server.close();
+    server.closeAllConnections();
     db.close();
     rmSync(dir, { recursive: true, force: true });
   }

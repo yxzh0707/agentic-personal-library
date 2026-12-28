@@ -8,7 +8,7 @@ export const english = {
     'Compare with an earlier source from the same scope and topic, up to one per batch',
   '可对照的原件 · {0}': 'Available comparisons · {0}',
   '撤销上次整理 · {0} 份': 'Undo filing · {0} items',
-  应用以上分组: 'Apply proposed groups',
+  应用所选分组: 'Apply selected groups',
   '已撤销上次整理。': 'Filing undone.',
   全部类型: 'All types',
   不限状态: 'Any status',
@@ -47,8 +47,11 @@ export const english = {
   '过程 {0}': '{0} working',
   '查看这组资料 · {0}': 'View group · {0}',
   '一次最多整理 200 份资料。': 'File up to 200 sources at a time.',
-  '整理 {0} 份资料': 'File {0} sources',
-  对以下所有原件应用同一操作: 'Apply one action to all listed sources',
+  全选本批: 'Select this batch',
+  '已选 {0}/{1}': '{0}/{1} selected',
+  '检查所选 · {0} 份': 'Check selected ({0})',
+  '整理后，所选资料会移出疑点。未选资料保持原状。':
+    'Filing clears flags for selected sources only. All other sources stay as they are.',
   '只改变浏览分组和阅读顺序。原件、出处、审批和同步路径保持不变。':
     'Only browsing groups and reading order change. Originals, attribution, review decisions and sync paths remain intact.',
   浏览分组: 'Browsing group',

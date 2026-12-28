@@ -3,6 +3,7 @@ import { $, $$, empty, esc, icon, post, toast, openModal, closeButton } from './
 
 const below = (path, parent) => !parent || path === parent || path?.startsWith(parent + '/');
 const issue = (f) => f?.flag;
+const batchSize = 200;
 const label = (code) =>
   ({
     copy: tr('相同内容'),
@@ -28,7 +29,7 @@ const section = (title, body) =>
 
 // Filters live in this window. They never rewrite a source's topics or
 // authorize the assistant to read something outside its current scope.
-export function installFiling({ render, refresh, read }) {
+export function installFiling({ render, refresh, read, locate }) {
   let files = {},
     queue = [],
     online = false,
@@ -135,9 +136,12 @@ export function installFiling({ render, refresh, read }) {
       counts.set(code, (counts.get(code) || 0) + 1);
     }
     return `<div class="audit-groups">${[...counts]
-      .map(
-        ([k, n]) =>
-          `<button data-file="group" data-group="${k}">${label(k)} · ${n} ${icon('next', 12)}</button>`,
+      .flatMap(([k, n]) =>
+        Array.from({ length: Math.ceil(n / batchSize) }, (_, i) => {
+          const start = i * batchSize;
+          const range = n <= batchSize ? n : `${start + 1}–${Math.min(n, start + batchSize)} / ${n}`;
+          return `<button data-file="group" data-group="${k}" data-start="${start}">${label(k)} · ${range} ${icon('next', 12)}</button>`;
+        }),
       )
       .join('')}</div>`;
   }
@@ -210,25 +214,66 @@ export function installFiling({ render, refresh, read }) {
     $('[data-show]', win).onclick = () => choose(at);
   }
 
+  const jump = (d) =>
+    `<button type="button" data-file-locate="${d.id}" aria-label="${tr('定位原文')} · ${esc(d.label || d.title)}">${tr('定位原文')}</button>`;
+  function option(d, inspect) {
+    const { path, finding } = files[d.id];
+    return `<div class="file-candidate"><label class="file-choice"><input type="checkbox" data-file-pick checked><span>
+      <strong>${esc(d.label || d.title)}</strong>
+      <small>${crumb(path) || tr('未分组')}${finding?.target ? ' → ' + crumb(finding.target) : ''}</small>
+      ${finding && finding.code !== 'clear' ? `<small>${esc(finding.reason)}</small>` : ''}
+      </span></label>${inspect ? jump(d) : ''}</div>`;
+  }
+  const choices = (
+    rows,
+    inspect = false,
+  ) => `<label class="file-choice"><input type="checkbox" data-file-pick-all checked>${tr('全选本批')}<small data-file-picked aria-live="polite"></small></label>
+        <div class="filing-tree">${rows.map((d) => option(d, inspect)).join('')}</div>`;
+  // Inspecting a passage and returning must not silently reselect exceptions.
+  // Keep neither list on disk and never share exclusions between the two actions.
+  const skipFiling = new Set(),
+    skipCheck = new Set();
+  function selection(win, snapshot, actions, skipped, changed) {
+    const checks = $$('[data-file-pick]', win);
+    if (!checks.length) return () => snapshot;
+    const versions = snapshot.map(({ id }) => files[id].token);
+    const selected = () => snapshot.filter((_, i) => checks[i].checked);
+    const all = $('[data-file-pick-all]', win);
+    const count = () => {
+      checks.forEach((c, i) => (c.checked ? skipped.delete(versions[i]) : skipped.add(versions[i])));
+      const rows = selected();
+      const n = rows.length;
+      all.indeterminate = n > 0 && n < checks.length;
+      all.checked = n === checks.length;
+      $('[data-file-picked]', win).textContent = tr('已选 {0}/{1}', n, checks.length);
+      for (const el of actions) el.disabled = !n;
+      changed?.(rows);
+    };
+    checks.forEach((c, i) => {
+      c.checked = !skipped.has(versions[i]);
+      c.onchange = count;
+    });
+    all.onchange = () => {
+      for (const c of checks) c.checked = all.checked;
+      count();
+    };
+    count();
+    return selected;
+  }
   function edit(rows, code) {
     const first = files[rows[0]?.id];
-    if (!first || rows.length > 200) return toast(tr('一次最多整理 200 份资料。'));
-    const items = rows.map(({ id }) => ({ id, token: files[id].token }));
-    const names = rows.map(
-      (d) =>
-        (d.label || d.title) +
-        (code === 'misfiled' && rows.length > 1 ? ' → ' + files[d.id].finding.target : ''),
-    );
+    if (!first || rows.length > batchSize) return toast(tr('一次最多整理 200 份资料。'));
+    const snapshot = rows.map(({ id }) => ({ id, token: files[id].token }));
     const target = first.finding?.target;
     const single = rows.length === 1;
     const win = section(
-      single ? tr('整理位置') : tr('整理 {0} 份资料', items.length),
+      single ? tr('整理位置') : label(code),
       `
       ${
         single
-          ? `<strong>${esc(names[0])}</strong>`
-          : `<p>${label(code)} · ${tr('对以下所有原件应用同一操作')}</p>
-        <div class="filing-tree">${names.map((name) => `<p>${esc(name)}</p>`).join('')}</div>`
+          ? `<div class="file-candidate"><strong>${esc(rows[0].label || rows[0].title)}</strong>${code ? jump(rows[0]) : ''}</div>`
+          : `${choices(rows, true)}
+        <small>${tr('整理后，所选资料会移出疑点。未选资料保持原状。')}</small>`
       }
       <p>${tr('只改变浏览分组和阅读顺序。原件、出处、审批和同步路径保持不变。')}</p>
       ${
@@ -239,10 +284,10 @@ export function installFiling({ render, refresh, read }) {
           : ''
       }
       <p class="failure" role="alert"></p><div class="filing-actions">
-      ${!single && code === 'misfiled' ? `<button class="primary" data-view="suggested">${tr('应用以上分组')}</button>` : ''}
+      ${!single && code === 'misfiled' ? `<button class="primary" data-view="suggested">${tr('应用所选分组')}</button>` : ''}
       <button class="${!single && code === 'misfiled' ? 'secondary' : 'primary'}" data-view="read">${tr('放入日常')}</button>
       <button class="secondary" data-view="working">${tr('收为过程资料')}</button>
-      ${rows.some((d) => files[d.id].choice || files[d.id].finding) ? `<button class="quiet" data-view="reset">${tr('恢复自动整理')}</button>` : ''}
+      ${first.choice ? `<button class="quiet" data-view="reset">${tr('恢复自动整理')}</button>` : ''}
       </div>`,
     );
     const input = $('[data-path-value]', win);
@@ -252,10 +297,20 @@ export function installFiling({ render, refresh, read }) {
         input.focus();
       };
     const actions = $$('[data-view]', win);
+    const selected = selection(win, snapshot, actions, skipFiling);
+    const jumps = $$('[data-file-locate]', win);
+    for (const button of jumps)
+      button.onclick = () => {
+        win.close();
+        locate(button.dataset.fileLocate);
+      };
+    const controls = [...actions, ...jumps, ...$$('input', win)];
     for (const b of actions)
       b.onclick = async () => {
+        const items = selected();
+        if (!items.length) return;
         const view = b.dataset.view;
-        for (const el of actions) el.disabled = true;
+        for (const el of controls) el.disabled = true;
         try {
           const path =
             view !== 'reset' && single && input.value.trim() !== first.path
@@ -267,7 +322,7 @@ export function installFiling({ render, refresh, read }) {
           toast(tr('更新了 {0} 份资料的浏览设置。', items.length));
         } catch (e) {
           if (win.contains(b)) $('.failure', win).textContent = e.message;
-          for (const el of actions) el.disabled = false;
+          for (const el of controls) el.disabled = false;
         }
       };
   }
@@ -296,7 +351,7 @@ export function installFiling({ render, refresh, read }) {
     // material the owner previewed, including the optional comparisons.
     const preview = files;
     const picks = remaining.slice(0, 48);
-    const peers = [...new Set(picks.map((p) => p.compare).filter(Boolean))];
+    const list = docs;
     const win = section(
       tr('AI 质检'),
       `
@@ -308,25 +363,41 @@ export function installFiling({ render, refresh, read }) {
           ? `<p>${tr('尚未连接 Agent。本地分组、折叠与检索仍可用。')}</p>`
           : !picks.length
             ? ''
-            : `<div class="filing-tree">${picks.map((p, i) => `<p>${i + 1} · ${esc(docs.get(p.id)?.label || '')}</p>`).join('')}</div>
-        ${
-          peers.length
-            ? `<label class="file-compare"><input type="checkbox" data-peer> ${tr('附同一范围和主题的旧原件作对照，每批最多一份')}</label>
-        <details><summary>${tr('可对照的原件 · {0}', peers.length)}</summary><div class="filing-tree">${peers.map((id) => `<p>${esc(docs.get(id)?.label || '')}</p>`).join('')}</div></details>`
-            : ''
-        }
-        <div class="filing-actions"><button class="primary" data-count="8">${tr('检查前 {0} 份', Math.min(8, picks.length))}</button>
-        ${picks.length > 8 ? `<button class="secondary" data-count="48">${tr('连续检查 {0} 份', picks.length)}</button>` : ''}</div>`
+            : `${choices(picks.map((p) => list.get(p.id)))}
+        <div data-compare hidden>
+          <label class="file-compare"><input type="checkbox" data-peer> ${tr('附同一范围和主题的旧原件作对照，每批最多一份')}</label>
+          <details><summary></summary><div class="filing-tree"></div></details>
+        </div>
+        <div class="filing-actions"><button class="primary" data-count="8"></button>
+        <button class="secondary" data-count="48" hidden></button></div>`
       }
       <p role="alert" class="failure"></p>`,
     );
-    for (const b of $$('[data-count]', win))
+    if (!online || !picks.length) return;
+    const buttons = $$('[data-count]', win);
+    const controls = [...buttons, ...$$('input', win)];
+    const selected = selection(win, picks, buttons, skipCheck, (rows) => {
+      const n = rows.length;
+      buttons[0].textContent = n > 8 ? tr('检查前 {0} 份', 8) : tr('检查所选 · {0} 份', n);
+      buttons[1].hidden = n <= 8;
+      buttons[1].textContent = tr('连续检查 {0} 份', n);
+      const peers = [...new Set(rows.map((p) => p.compare).filter(Boolean))];
+      const box = $('[data-compare]', win);
+      box.hidden = !peers.length;
+      if (!peers.length) $('[data-peer]', win).checked = false;
+      $('summary', box).textContent = tr('可对照的原件 · {0}', peers.length);
+      $('.filing-tree', box).innerHTML = peers
+        .map((id) => `<p>${esc(list.get(id)?.label || '')}</p>`)
+        .join('');
+    });
+    for (const b of buttons)
       b.onclick = async () => {
-        const buttons = $$('[data-count]', win);
-        buttons.forEach((el) => (el.disabled = true));
+        const chosen = selected().slice(0, Number(b.dataset.count));
+        if (!chosen.length) return;
+        for (const el of controls) el.disabled = true;
         try {
           const include = $('[data-peer]', win)?.checked;
-          const items = picks.slice(0, Number(b.dataset.count)).map(({ id, compare }) => ({
+          const items = chosen.map(({ id, compare }) => ({
             id,
             token: preview[id].token,
             ...(include && compare ? { compare: { id: compare, token: preview[compare].token } } : {}),
@@ -341,7 +412,7 @@ export function installFiling({ render, refresh, read }) {
           watch(job.id);
         } catch (e) {
           if (win.contains(b)) $('.failure', win).textContent = e.message;
-          buttons.forEach((el) => (el.disabled = false));
+          for (const el of controls) el.disabled = false;
         }
       };
   }
@@ -401,11 +472,10 @@ export function installFiling({ render, refresh, read }) {
       return render();
     }
     if (file === 'audit') return auditDialog();
-    if (file === 'group')
-      return edit(
-        shown.filter((d) => issue(files[d.id]) === code),
-        code,
-      );
+    if (file === 'group') {
+      const start = Number(button.dataset.start);
+      return edit(shown.filter((d) => issue(files[d.id]) === code).slice(start, start + batchSize), code);
+    }
   });
   return {
     configure(info, sources) {

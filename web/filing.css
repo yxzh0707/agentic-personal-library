@@ -233,8 +233,79 @@
   padding: 5px 8px;
 }
 
-.filing-dialog .file-compare input {
+.filing-dialog .file-compare {
+  display: flex;
+  gap: 10px;
+  padding: 4px 5px;
+  cursor: pointer;
+}
+
+.filing-dialog .file-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 5px;
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.filing-dialog .file-choice > small {
+  margin-left: auto;
+}
+.file-candidate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.file-candidate .file-choice {
+  flex: 1;
+  min-width: 0;
+}
+.filing-dialog .file-candidate button {
+  color: var(--muted);
+  font-size: 12px;
   width: auto;
-  margin: 0 5px 0 0;
-  vertical-align: middle;
+  flex-shrink: 0;
+  padding: 8px 4px;
+}
+.file-candidate button:hover {
+  color: var(--ink);
+}
+.filing-tree .file-candidate + .file-candidate {
+  border-top: 1px solid var(--line);
+}
+.filing-dialog .file-choice:hover {
+  background: var(--wash);
+}
+.filing-dialog :is(.file-choice, .file-compare) input {
+  min-height: 15px;
+  width: 15px;
+  padding: 0;
+  height: 15px;
+  margin: 2px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--ink);
+}
+.file-choice > span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.file-choice strong {
+  font-weight: 550;
+  color: var(--ink);
+}
+.filing-dialog .file-choice span small {
+  margin: 0;
+  font-weight: 400;
+}
+.file-choice small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.filing-actions [hidden],
+.filing-dialog [data-compare][hidden] {
+  display: none;
 }
