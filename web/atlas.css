@@ -1117,6 +1117,44 @@ button.map-core[aria-pressed='true'] .core-info {
   color: var(--accent);
   font-weight: 500;
 }
+.local-purpose {
+  margin-top: 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.local-purpose summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  width: fit-content;
+  cursor: pointer;
+  list-style: none;
+}
+.local-purpose summary::-webkit-details-marker {
+  display: none;
+}
+.local-purpose b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.local-purpose summary:hover {
+  color: var(--ink);
+}
+.local-purpose[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.local-purpose div,
+.local-purpose small {
+  display: block;
+  font-size: inherit;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  padding: 2px 0 2px 22px;
+}
+.local-purpose div {
+  color: var(--body);
+}
 .continue-study {
   margin-top: 25px;
   font-size: 14px;

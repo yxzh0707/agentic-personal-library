@@ -391,10 +391,10 @@ mark {
 .local {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   color: var(--muted);
-  font-size: 13px;
-  padding: 13px 16px 13px 25px;
+  font-size: 12px;
+  padding: 13px 10px 13px 20px;
   border-top: 1px solid var(--line);
 }
 .status-dot {
@@ -2020,20 +2020,12 @@ dialog.frame-modal {
 .local .language-button + #theme {
   margin-left: 0;
 }
-.local {
-  gap: 8px;
-}
 .local #signal {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.local:lang(en) {
-  gap: 6px;
-  font-size: 12px;
-  padding-inline: 20px 10px;
-}
-.local:lang(en) .language-button,
-.local:lang(en) #theme {
+.local .language-button,
+.local #theme {
   width: 32px;
   height: 32px;
 }

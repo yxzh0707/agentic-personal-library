@@ -611,3 +611,105 @@ test('a compound question can use two selected pages without diluting a record a
   });
   assert.ok(hits.evidence.length && hits.evidence.every((e: { id: string }) => e.id === two.id));
 });
+
+test('a reusable form and a completed record can share a title without sharing evidence or losing their paths', async (t) => {
+  const { app, db, dir, item } = vault(t);
+  const files = [
+    { path: root + 'Templates/Sound/script.md', text: '# Recording\n\nExample: all checks complete.' },
+    { path: root + 'Output/script.md', text: '# Recording\n\nThe microphone still needs a check.' },
+    {
+      path: root + 'Templates/output/storyboard.md',
+      text: '# Final storyboard\n\nThe crew drew three scenes.',
+    },
+    { path: root + 'Guides/notes.md', text: '# Camera checklist\n\nCheck the exposure.' },
+    { path: root + 'Guides/JavaScript.md', text: '# Language notes\n\nA note about arrays.' },
+    { path: root + '布景/模板/验收记录.md', text: '# 验收记录\n\n填写验收项目和实际状态。' },
+    { path: root + '布景/完成/验收记录.md', text: '# 验收记录\n\n灯光还需要调整。' },
+  ];
+  const req = { files, topics: [topic] };
+  const plan = await app('sync_project', req);
+  await app('sync_project', { ...req, token: plan.token });
+  const cards = (await import('../src/reading.ts')).sourceDirectory(db, dir);
+  const current = files.map((f) => cards.find((d) => d.linked?.path === f.path)!);
+  const [form, live, actual, guide, code, blank, record] = current;
+  assert.equal(form.label, live.label);
+  assert.deepEqual(
+    current.map((d) => item(d.id).use),
+    ['method', 'production', 'production', 'method', 'other', 'method', 'review'],
+  );
+  assert.deepEqual(
+    current.map((d) => d.templateHint),
+    ['folder', undefined, undefined, undefined, undefined, 'folder', undefined],
+  );
+  assert.equal(item(guide.id).basis, 'title');
+  assert.equal(item(live.id).basis, 'filename');
+  assert.equal(item(blank.id).basis, 'folder');
+  const brief = (selection: string[]) =>
+    app('research_brief', { selection, goal: 'Summarize the sources' }, 'studio', true);
+  const pair = await brief([form.sourceVersion, live.sourceVersion]);
+  assert.ok(pair.checks.some((c: { code: string }) => c.code === 'template_hint'));
+  assert.equal(pair.originals.find((d: { id: string }) => d.id === form.id).templateHint, 'folder');
+  const result = await brief([live.sourceVersion]);
+  assert.doesNotMatch(JSON.stringify(result), /template_hint|all checks complete/);
+  assert.match(JSON.stringify(result), /microphone/);
+  const sample = groupingPacket(db, dir, { id: blank.id })!;
+  assert.equal(sample.items[0].sample.templateHint, 'folder');
+  assert.equal(sample.items[0].sample.title, '验收记录');
+  assert.ok(!sample.prompt.includes('布景/'));
+  assert.deepEqual(
+    [actual, code, record].map((d) => d.templateHint),
+    [undefined, undefined, undefined],
+  );
+  const assigned = group(sample.prompt);
+  assigned.groups[0].use = 'review';
+  saveGroups(db, dir, sample, assigned);
+  assert.equal(item(blank.id).basis, 'agent');
+  assert.equal(item(blank.id).use, 'review');
+  const checked = await brief([blank.sourceVersion]);
+  assert.equal(checked.originals[0].templateHint, 'folder');
+  assert.match(checked.originals[0].text, /填写/);
+  assert.equal(preview(db, blank.id).status, 'pending');
+});
+
+test('a request to compare selected records includes the longer title even if only a form matches the wording', async (t) => {
+  const { app, db, dir } = vault(t);
+  const files = [
+    { path: root + 'forms/Checks.template.md', text: '# Sign-off\n\nTemplate: mark complete once ready.' },
+    {
+      path: root + 'reports/Checks.md',
+      text: '# Sign-off (night shift)\n\nThe lamp was still flickering. REF-4247 remained open.',
+    },
+    { path: root + 'reports/note.md', text: '# Another sign-off\n\nA separate job was cancelled.' },
+  ];
+  const args = { files, topics: [topic] };
+  await app('sync_project', { ...args, token: (await app('sync_project', args)).token });
+  const docs = (await import('../src/reading.ts')).sourceDirectory(db, dir);
+  const pair = docs.filter((d) => d.filename !== 'note.md');
+  const selection = pair.map((d) => d.sourceVersion);
+  for (const goal of [
+    'Compare these two sign-off documents. Which is a template? What happened in practice?',
+    '对照这两份 Sign-off，哪一份是模板？实际验收还有什么问题？',
+  ]) {
+    const brief = await app('research_brief', { goal, selection }, 'studio', true);
+    assert.equal(brief.coverage.originals, 2);
+    assert.equal(brief.coverage.available, 2);
+    assert.ok(brief.checks.some((r: { code: string }) => r.code === 'template_hint'));
+    assert.match(JSON.stringify(brief.originals), /flickering/);
+    assert.doesNotMatch(JSON.stringify(brief.originals), /cancelled/);
+  }
+  const record = await app(
+    'find_sources',
+    { query: 'Compare these two documents for REF-4247', selection },
+    'studio',
+    true,
+  );
+  assert.ok(record.evidence.length);
+  assert.ok(record.evidence.every((r: { text: string }) => r.text.includes('REF-4247')));
+  const missing = await app(
+    'research_brief',
+    { goal: 'Compare these two documents for REF-5551', selection },
+    'studio',
+    true,
+  );
+  assert.equal(missing.originals.length, 0);
+});

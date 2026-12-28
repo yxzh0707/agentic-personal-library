@@ -48,6 +48,7 @@ function evidenceCard(e, i, open = false, preview = false) {
       : '';
   const details = [
     e.author,
+    e.templateHint && tr('可能是模板'),
     e.role && e.role !== 'author' && roleLabel(e.role),
     e.published && `${tr('发布于')} ` + e.published.slice(0, 10),
     !e.published && e.accessed && `${tr('查阅于')} ` + e.accessed,
@@ -501,7 +502,7 @@ export function installAssistant(host) {
       ${current ? tr('查看本轮原件 · {0}', chosen.length) : tr('有原件已换版，请重新选择。')}</summary>
       <div>${chosen
         .filter(Boolean)
-        .map((d) => cite(d.id, 1, d.label, d.revision))
+        .map((d) => cite(d.id, 1, (d.templateHint ? tr('可能是模板') + ' · ' : '') + d.label, d.revision))
         .join('')}</div></details>`;
   }
   function chatForm() {

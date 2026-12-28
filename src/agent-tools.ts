@@ -13,6 +13,7 @@ import { provenance, viewParts } from './storage.ts';
 import { readingAnchors, studyIndex } from './study-index.ts';
 import {
   overviewRequested,
+  compareSelected,
   passages,
   folderPreview,
   sourceGroups,
@@ -76,6 +77,7 @@ export function sourceIdentity(d: Card) {
     revision: d.revision,
     parts: d.parts,
     status: d.status,
+    ...(d.templateHint ? { templateHint: d.templateHint } : {}),
     ...(d.recheck ? { recheck: d.recheck } : {}),
   };
 }
@@ -253,7 +255,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
     assertCurrent();
   }
   function overviewPool(query: string, pool: Doc[]) {
-    if (anchors(query) || !overviewRequested(query)) return;
+    if (anchors(query) || !(overviewRequested(query) || (pins && compareSelected(query)))) return;
     if (scope.document || pins) return pool;
     const paths = [...index.tree.keys()].filter((p) => studyOverview(query, p));
     if (!paths.length) return scope.topic || scope.project ? pool : undefined;

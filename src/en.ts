@@ -1,5 +1,9 @@
 // English catalog for library-owned strings. Original text is never a lookup key.
 export const english: Record<string, string> = {
+  '文件名或目录提示部分内容可能是模板。核对实际执行记录后，再判断是否已完成。':
+    'Some file names or folders suggest templates. Check the work record before claiming completion.',
+  'templateHint 表示文件名或目录提示这可能是复用模板。区分空白格式与真实交付，不能凭预填示例推断做过。':
+    'templateHint flags a possible template based on the file name or folder. Distinguish a reusable form from a deliverable. A filled example does not establish that work happened.',
   ' 传 folders=true 按项目和原始相对目录列组，可跨用途查同批文件。':
     ' Use folders=true to list source directories within each project, across purposes.',
   ' 也可单独指定 selection，只读选定版本。':
