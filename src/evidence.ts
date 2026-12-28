@@ -1,8 +1,17 @@
 // A passage is always attached to its source. Display names, metadata and
 // directory positions help find it but are never independent evidence.
 import type { DatabaseSync } from 'node:sqlite';
-import { hasSignal, lexical, ranked } from './lexical.ts';
-import { anchors, codeFilter, compactAddress, recordCodes, metrics, fold, words } from './knowledge.ts';
+import { hasSignal, lexical, queryTerms, ranked, type Candidate } from './lexical.ts';
+import {
+  anchors,
+  codeFilter,
+  compactAddress,
+  recordCodes,
+  metrics,
+  fold,
+  searchable,
+  words,
+} from './knowledge.ts';
 import { validText } from './parse.ts';
 import { markdownMarker, readingStart, type Card } from './reading.ts';
 
@@ -174,20 +183,77 @@ export function sourceGroups(db: DatabaseSync, ids: string[]) {
 
 type Hit = { id: string; part: number };
 type Read = (doc: Card, part: number, count: number) => Evidence[];
+
+// Chapters can share most of a question's words. Prefer passages with
+// details that distinguish a source within this clause's existing window.
+// Count a word once per source, even when it appears in several passages.
+function clauseLead(query: string, candidates: Iterable<Candidate>) {
+  const keys = new Set(queryTerms(fold(query)));
+  const sources = new Map<string, Set<string>>();
+  const frequency = new Map<string, number>();
+  const parts = Array.from(candidates, (hit) => {
+    const terms = new Set(searchable(hit.text ?? '').filter((t) => keys.has(t)));
+    const source = sources.get(hit.item) ?? new Set<string>();
+    for (const t of terms) {
+      if (!source.has(t)) frequency.set(t, (frequency.get(t) ?? 0) + 1);
+      source.add(t);
+    }
+    sources.set(hit.item, source);
+    return { hit, terms, source };
+  });
+  const weight = (terms: Set<string>) =>
+    [...terms].reduce((sum, t) => sum + Math.log1p(sources.size / frequency.get(t)!), 0);
+  let best = 0,
+    lead: Candidate | undefined;
+  for (const { hit, terms, source } of parts) {
+    if (source.size < 2 || !hasSignal(hit.coverage)) continue;
+    const score = weight(terms) + weight(source);
+    if (score > best) {
+      lead = hit;
+      best = score;
+    }
+  }
+  return lead;
+}
+
 // The directory already embodies the owner's exact scope, including any
 // requested history. Apply it inside the index query, never after a global cut.
-function locate(db: DatabaseSync, docs: Card[], query: string, single: boolean) {
-  const hits = lexical(
-    db,
-    query,
-    {
-      where: "i.status IN ('pending','source','approved') AND p.item IN (SELECT value FROM json_each(?))",
-      values: [JSON.stringify(docs.map((d) => d.id))],
-      originals: docs.some((d) => d.status === 'pending'),
-    },
-    { perItem: single ? cap : 3, limit: 48 },
-  );
-  const rows = ranked(hits).filter((h) => hasSignal(h.coverage));
+function locate(
+  db: DatabaseSync,
+  docs: Card[],
+  query: string,
+  mode: 'single' | 'clause' | 'selected' | 'general',
+) {
+  const selected = mode === 'clause' || mode === 'selected';
+  const scope = {
+    where:
+      "i.status IN ('pending','source','approved') AND p.item IN (SELECT value FROM json_each(?))" +
+      (selected ? " AND p.role NOT IN ('system','tool')" : ''),
+    values: [JSON.stringify(docs.map((d) => d.id))],
+    originals: docs.some((d) => d.status === 'pending'),
+  };
+  const hits = lexical(db, query, scope, { perItem: mode === 'single' ? cap : 3, limit: 48 });
+  const ordered = ranked(hits);
+  const rows = ordered.filter((h) => hasSignal(h.coverage));
+  // A long Chinese question may dilute two explicit technical terms.
+  // Only use this fallback when every named term is in one scoped passage.
+  if (selected && !rows.length && /\p{Script=Han}/u.test(query) && !anchors(query)) {
+    const terms = queryTerms(fold(query)).filter((t) => /^[a-z][a-z._-]{2,}$/.test(t));
+    if (terms.length >= 2) {
+      const exact = lexical(db, terms.join(' '), scope, { perItem: 12, limit: 48 });
+      const match = ranked(exact).find((hit) => {
+        if (!hit.text || markdownMarker(hit.text)) return false;
+        const present = new Set(words(hit.text.replace(/\]\([^)]*\)|https?:\/\/\S+/gu, ' ')));
+        return terms.every((t) => present.has(t));
+      });
+      if (match) rows.push(match);
+    }
+  }
+  if (mode === 'clause' && rows.length > 1 && !rows[0].via.includes('literal')) {
+    const lead = clauseLead(query, hits.values());
+    const index = lead ? rows.indexOf(lead) : -1;
+    if (index > 0) rows.unshift(...rows.splice(index, 1));
+  }
   // Spend the first slots on distinct sources. Repeated imports must
   // not bury a different account or displace another cited passage.
   const groups = sourceGroups(
@@ -270,7 +336,8 @@ export function passages(
   const guided =
     readingOrder.length &&
     (comparing || (!compound && !exact && (!targets.length || single) && overviewRequested(query)));
-  const hits = guided ? readingOrder : locate(db, pool, query, single);
+  const mode = single ? 'single' : selection && !compound ? 'selected' : 'general';
+  const hits = guided ? readingOrder : locate(db, pool, query, mode);
   // A title-only match should open on readable text, not a heading or the
   // system prompt at the start of an exported conversation.
   let first: ReturnType<typeof readingStart> | undefined;
@@ -351,10 +418,13 @@ export function passages(
   }
   if (compound) {
     if (hits.length) add(hits[0]);
-    const results = questions.map((question) => locate(db, docs, question, false));
+    const results = questions.map((question) => locate(db, docs, question, 'clause'));
     for (const [hit] of results) if (hit) add(hit);
     if (rows.length && rows.every((e) => e.id === rows[0].id))
-      for (const [, hit] of results) if (hit && hit.id !== rows[0].id) add(hit);
+      for (const result of results) {
+        const hit = result.find((h) => h.id !== rows[0].id);
+        if (hit) add(hit);
+      }
   }
   // Exact text, numbers and explicit reading order take priority. A
   // semantic hint is an address only. Never put its wording in the packet.

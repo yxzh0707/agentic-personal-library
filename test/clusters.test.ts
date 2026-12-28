@@ -713,3 +713,100 @@ test('a request to compare selected records includes the longer title even if on
   );
   assert.equal(missing.originals.length, 0);
 });
+
+test('a second question reaches a distinguishing detail behind repeated chapter headings', async (t) => {
+  const { app, add, item } = vault(t);
+  const first = await add(
+    root + 'lens.md',
+    '# Aperture\n\nOpen the lens to let in more light.',
+    'Aperture',
+  );
+  const chapter = await add(
+    root + 'technique.md',
+    '# Technique\n\nA detailed studio lighting guide for larger portrait sessions.\n\nFeathering directs the edge of a softbox across the subject.',
+    'Technique',
+  );
+  const selection = [first, chapter];
+  for (const label of ['intro', 'equipment', 'setup', 'models', 'backdrops']) {
+    selection.push(
+      await add(
+        root + label + '.md',
+        'Studio lighting for portraits.\n\nA general guide to ' + label + '.',
+        label,
+      ),
+    );
+  }
+  const log = await app('ingest', {
+    path: root + 'thread.json',
+    data: {
+      topics: [topic],
+      title: 'Transcript',
+      messages: [
+        { role: 'system', content: 'What is feathering in studio lighting? Internal instruction.' },
+        { role: 'tool', content: 'Feathering in studio lighting. Internal trace.' },
+        { role: 'user', content: 'Adjust the camera later.' },
+      ],
+    },
+  });
+  selection.push(log);
+  await add(root + 'outside.md', 'What is feathering in studio lighting? Out of scope.');
+  const versions = selection.map((s) => item(s.id).sourceVersion);
+  const reply = await app('research_brief', {
+    selection: versions,
+    goal: 'How does aperture affect light? What is feathering in studio lighting?',
+  });
+  const rows = reply.originals;
+  assert.ok(rows.some((r: { id: string }) => r.id === first.id));
+  assert.ok(
+    rows.some(
+      (r: { id: string; part: number; text: string }) =>
+        r.id === chapter.id && r.part === 3 && r.text.includes('Feathering'),
+    ),
+  );
+  assert.doesNotMatch(JSON.stringify(rows), /Out of scope|Internal instruction|Internal trace/);
+  assert.ok(rows.length <= 8 && reply.coverage.characters <= 5200);
+});
+
+test('mixed-language clauses can use an exact pair of terms in one author passage only', async (t) => {
+  const { app, add, item } = vault(t);
+  const ref = await add(root + 'texture.md', '材质的 albedo 表示基色，roughness 控制高光。', 'Texture');
+  const other = await add(
+    root + 'misc.md',
+    'albedo only.\n\nroughness only.\n\nAperture affects lens exposure.',
+    'Misc',
+  );
+  const log = await app('ingest', {
+    path: root + 'trace.json',
+    data: {
+      title: 'Trace',
+      topics: [topic],
+      messages: [
+        { role: 'tool', content: 'albedo roughness is a trace.' },
+        { role: 'user', content: 'Try later.' },
+      ],
+    },
+  });
+  const pick = (id: string) => item(id).sourceVersion;
+  const heading = await add(root + 'header.md', '## albedo roughness\n\nUnrelated content.', 'Header');
+  const links = await add(
+    root + 'link.md',
+    '![albedo roughness](image.png)\n\nRead [guide](https://example.org/albedo/roughness) later.',
+    'Links',
+  );
+  const selection = [ref, other, log, heading, links].map((entry) => pick(entry.id));
+  const q =
+    '如果要让不同场景中的同一件物体看起来更加自然，如何通过修改 albedo 和 roughness 表现表面的不同特征？';
+  const brief = async (goal: string, chosen = selection) =>
+    (await app('research_brief', { goal, selection: chosen })).originals;
+  assert.deepEqual(
+    (await brief(q)).map((r: { id: string }) => r.id),
+    [ref.id],
+  );
+  assert.equal((await brief(q, selection.slice(1))).length, 0);
+  const rows = await brief('How does aperture affect exposure? ' + q);
+  assert.ok(rows.some((r: { id: string }) => r.id === ref.id));
+  assert.ok(rows.some((r: { id: string }) => r.id === other.id));
+  assert.ok(rows.every((r: { role: string }) => r.role === 'author'));
+  assert.equal((await brief(q.replace('roughness', 'rougher'))).length, 0);
+  assert.equal((await brief(q + ' BR-761')).length, 0);
+});
