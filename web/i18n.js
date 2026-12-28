@@ -16,6 +16,7 @@ const singular = {
   份: 'item',
   条引用: 'citation',
   个主题: 'topic',
+  个分组: 'group',
   个领域: 'area',
 };
 export function unit(key, count) {

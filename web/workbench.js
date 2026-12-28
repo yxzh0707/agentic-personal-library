@@ -85,7 +85,7 @@ const pathNames = {
   library: tr('资料库'),
   favorites: tr('我的收藏'),
   trash: tr('回收站'),
-  pending: tr('待审阅'),
+  pending: tr('草稿与审核'),
   experience: tr('经验库'),
   study: tr('专题研读'),
   experiments: tr('实验研究'),
@@ -123,6 +123,8 @@ let generation = 0,
   querySeq = 0,
   queryTimer,
   loadSeq = 0,
+  loadedRevision,
+  checkingRevision = false,
   found = new Map(),
   hasIndex = false,
   topicsOpen = true;
@@ -166,8 +168,6 @@ new ResizeObserver(() => {
   menuLayout = railInMenu();
   hideMenu();
 }).observe(desk);
-const reviewCount = () =>
-  [...docs, ...lessons].filter(needsReview).length + pendingStudies + pendingObservations;
 function markArea(domain) {
   helper.changed();
   $('.atlas-crumb strong').textContent = domain?.label || tr('全部领域');
@@ -208,7 +208,7 @@ function nav() {
        <button data-do="nav-tools" title="${tr('前往工作台导航')}">${tr('工作台')} ${icon('down', 13)}</button></div>
       ${directory.roots.map(areaLink).join('')}</div>`
       : '') +
-    `<div class="nav-group">${row('feed', 'book')}${row('library', 'library', docs.length)}${row('favorites', 'bookmark')}${row('wiki', 'network')}${row('pending', 'inbox', reviewCount())}${row('experience', 'idea', lessons.length)}
+    `<div class="nav-group">${row('feed', 'book')}${row('library', 'library', docs.length)}${row('favorites', 'bookmark')}${row('wiki', 'network')}${row('pending', 'inbox')}${row('experience', 'idea', lessons.length)}
  ${row('requests', 'tray', tasks.filter((t) => ['queued', 'collecting'].includes(t.status)).length || undefined)}${row('trash', 'trash')}</div>
  <div class="nav-group"><div class="eyebrow">${tr('学习与调研')}</div>
  <button class="nav-row" data-agent="research">${icon('magnify', 19)}<span>${tr('领域调研')}</span></button>
@@ -314,10 +314,17 @@ function visible() {
   return filing.filter(candidates, filingContext());
 }
 function reviewLinks() {
-  if (page !== 'pending' || (!pendingStudies && !pendingObservations)) return '';
+  const hasLessons = lessons.some(needsReview);
+  const pending = page === 'pending';
+  if (
+    (!pending && page !== 'experience') ||
+    (!hasLessons && (!pending || (!pendingStudies && !pendingObservations)))
+  )
+    return '';
   return `<nav class="review-links" aria-label="${tr('其他待审内容')}">
-    ${pendingStudies ? `<a href="#study?pending">${icon('book', 15)}${tr('专题')} ${pendingStudies} ${icon('next', 13)}</a>` : ''}
-    ${pendingObservations ? `<button type="button" data-agent="daily">${icon('clock', 15)}${tr('观察')} ${pendingObservations} ${icon('next', 13)}</button>` : ''}
+    ${hasLessons ? `<button type="button" data-agent="lessons">${icon('idea', 15)}${tr('只审一条经验')} ${icon('next', 13)}</button>` : ''}
+    ${pending && pendingStudies ? `<a href="#study?pending">${icon('book', 15)}${tr('专题')} ${pendingStudies} ${icon('next', 13)}</a>` : ''}
+    ${pending && pendingObservations ? `<button type="button" data-agent="daily">${icon('clock', 15)}${tr('观察')} ${pendingObservations} ${icon('next', 13)}</button>` : ''}
   </nav>`;
 }
 let entriesView;
@@ -362,7 +369,7 @@ function pageList() {
         )
       : '';
   main.innerHTML = `<section class="list-side">
-  <div class="list-heading"><div class="title-line">${heading(title, allReviews ? reviewCount() : items.length)}${scope ? button('close', projectId ? tr('取消项目筛选') : tr('取消主题筛选'), 'data-do="clear-topic"') : ''}</div>
+  <div class="list-heading"><div class="title-line">${heading(title, allReviews ? '' : items.length)}${scope ? button('close', projectId ? tr('取消项目筛选') : tr('取消主题筛选'), 'data-do="clear-topic"') : ''}</div>
   <label class="sort">${icon('sortArrows', 15)}<select aria-label="${tr('排序方式')}" id="sort">${[
     ...(look.value.trim() ? [['match', tr('最相关')]] : []),
     ['added', tr('最近添加')],
@@ -375,6 +382,7 @@ function pageList() {
     )
     .join('')}</select>${icon('down', 13)}</label></div>
   ${projectHeader()}
+  ${allReviews && (items.length || otherReviews) ? `<p class="review-help">${tr('原文随时可用。准备沿用某个判断时，再审对应的草稿。')}</p>` : ''}
   ${otherReviews}
   ${filing.tools(filingContext())}
   <div class="list-options"><div class="seg">${tabs.map(([v, name]) => `<button data-do="filter" data-value="${v}" aria-pressed="${filter === v}">${name}</button>`).join('')}</div>${page === 'pending' ? `<button class="quiet" data-do="history">${tr('审核记录')}</button>` : isLessons ? `<small>${tr('已绑定原文依据')}</small>` : ''}</div>
@@ -630,6 +638,7 @@ function draw() {
       look.value.trim(),
       new Map([...found].filter(([, hit]) => hit.status !== 'personal')),
       {
+        filing,
         remember: trail.remember,
         sourceChanged: helper.changed,
         push: trail.push,
@@ -674,7 +683,7 @@ function draw() {
     current = null;
     main.className = 'tools';
     main.scrollTop = 0;
-    return study(main, topic, sources, directory);
+    return study(main, topic, sources, directory, helper.online());
   } else return pageList();
 }
 
@@ -771,7 +780,7 @@ function readingTarget() {
 }
 function moveInline(fragment) {
   if (
-    !/^(?:(?:wiki|library)\?project=|(?:feed|library|favorites|trash|requests|pending|experience|wiki|study|study\?pending|experiments|strategies)$|(?:topic|study|wiki|experiments|strategies)\/)/.test(
+    !/^(?:(?:wiki|library)\?project=|(?:feed|library|favorites|trash|requests|pending|experience|wiki|study|study\?(?:pending|updates)|experiments|strategies)$|(?:topic|study|wiki|experiments|strategies)\/)/.test(
       fragment,
     )
   )
@@ -883,7 +892,7 @@ function fromURL() {
     const id = new URLSearchParams(hash.slice(8)).get('project');
     return go('library', '', id ? '?project=' + encodeURIComponent(id) : '');
   }
-  if (hash === 'study?pending') return go('study', '', '?pending');
+  if (hash === 'study?pending' || hash === 'study?updates') return go('study', '', hash.slice(5));
   if (hash.startsWith('experiments/')) return go('experiments', '', hash.slice('experiments'.length));
   if (hash.startsWith('strategies/')) return go('strategies', '', hash.slice('strategies'.length));
   if (hash === 'wiki' || hash.startsWith('wiki/') || hash.startsWith('wiki?project=')) {
@@ -919,6 +928,7 @@ async function refresh(focusId = '', initial = false, afterReview = false) {
     const [data, info] = await Promise.all([api('library?guides'), api('workbench')]);
     if (run !== loadSeq) return;
     docs = data.items;
+    loadedRevision = info.agent.libraryRevision;
     hasIndex = !!info.navigation?.documents;
     meaningButton();
     // Build the shareable scope once per refresh, never on each navigation or drag.
@@ -1016,6 +1026,39 @@ async function refresh(focusId = '', initial = false, afterReview = false) {
     $('#sync').classList.remove('busy');
   }
 }
+// A workflow may import or regroup sources while the desk is in the
+// background. Check a stamp on return, without polling or calling an agent.
+async function resumeWiki() {
+  const current = () =>
+    page === 'wiki' &&
+    !document.hidden &&
+    panel.hidden &&
+    !atlasState.source &&
+    !document.querySelector('dialog[open],#assistant:not([hidden]),#sync.busy,[data-audit-progress]') &&
+    !document.activeElement?.matches('input, textarea, select, [contenteditable]') &&
+    !window.getSelection()?.toString();
+  if (!loadedRevision || checkingRevision || !current()) return;
+  const visit = generation,
+    run = loadSeq;
+  checkingRevision = true;
+  try {
+    const change = await api('workbench?revision', undefined, false).catch(() => null);
+    if (
+      !change?.revision ||
+      change.revision === loadedRevision ||
+      run !== loadSeq ||
+      visit !== generation ||
+      !current()
+    )
+      return;
+    await refresh('', false, true);
+  } finally {
+    checkingRevision = false;
+  }
+}
+window.addEventListener('focus', resumeWiki);
+document.addEventListener('visibilitychange', resumeWiki);
+
 function meaningButton() {
   const show =
     hasIndex &&
@@ -1311,12 +1354,16 @@ document.addEventListener('click', async (e) => {
     return reflect(current, refresh);
 });
 const helper = installAssistant({
+  groupWiki(scope) {
+    const path = atlasState.path;
+    const same = scope.topic === path || (scope.project && path === '/' + scope.project);
+    const filtered = page === 'wiki' && panel.hidden && same && !atlasState.source;
+    filing.organizeScope(scope, filtered ? (mapView?.visibleSources() ?? []) : undefined);
+  },
   observationsChanged(rows) {
     const count = rows.filter(needsReview).length;
     if (count === pendingObservations) return;
     pendingObservations = count;
-    const badge = $('#navigation [href="#pending"] small');
-    if (badge) badge.textContent = reviewCount();
     if (page === 'pending' && panel.hidden) pageList();
   },
   context() {
@@ -1392,6 +1439,7 @@ installBookmarks(() => {
 installReview({
   onError: toast,
   onChange: async (change) => {
+    helper.reviewed(change);
     if (change && $('#modal').classList.contains('history-modal')) $('#modal').close();
     if (
       change?.type === 'study' &&

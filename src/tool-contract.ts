@@ -1,5 +1,23 @@
 // Discovery and invocation share one contract. The host supplies access,
 // the caller supplies only the fields visible in that contract.
+import {
+  contractLimits,
+  describeTools,
+  verificationRef,
+  feedbackRef,
+  trialId,
+  trialVerdict,
+  trialFeedbackOutput,
+  message,
+  outputSchemas,
+  shape,
+  page,
+  choice,
+  list,
+  string,
+  boolean,
+  type Props,
+} from './agent-protocol.ts';
 import { tr } from './locale.ts';
 import { ensure, fields, evidenceBounds } from './parse.ts';
 import { projectId } from './projects.ts';
@@ -9,7 +27,7 @@ export const tools = {
   list_sources:
     '列出当前范围的原件。可用 query 筛选标题、作者或指定项目内的路径，项目内可用“最新”限定当前版本。part 为起始序号。',
   find_sources:
-    '按 query 查普通原件，可直接阅读、引用和总结。只代表来源说法。整理稿须本人采纳后才会出现在 find_knowledge。项目内问“最新”时只查最近保存的依据。',
+    '按 query 查普通原件，可直接阅读、引用和总结。项目内可用目录全名或末两级路径查原段。“最新”仅查最近保存的依据。原文只代表来源说法，整理经本人采纳后才会出现在 find_knowledge。',
   read_source: '读取本次目录中 document 序号对应的原文，从 part 段起最多三段。序号从 1 开始。',
   find_experience:
     '查已审经验，区分观察结果与下次建议。选中单篇时只看引用本篇的经验。若未命中且 experienceCount 大于零，可用任务对象和动作两个短词补查。',
@@ -71,7 +89,6 @@ export const toolManifest = {
     },
   })),
 };
-type Props = Record<string, unknown>;
 export type Binding = {
   project?: string;
   folder?: string;
@@ -79,25 +96,8 @@ export type Binding = {
   // Trusted host callback. Never obtained from JSON, the answer model, or a document.
   confirm?: (message: string) => Promise<{ confirmed: boolean; feedback?: string }>;
 };
-const string = { type: 'string' };
-const boolean = { type: 'boolean' };
-const page = { type: 'integer', minimum: 1 };
-const choice = (...values: string[]) => ({ type: 'string', enum: values });
 const text = (description: string) => ({ ...string, description });
-const list = (items: unknown) => ({ type: 'array', items });
-const shape = (properties: Props, required: string[] = []) => ({
-  type: 'object',
-  properties,
-  required,
-  additionalProperties: false,
-});
 const obj = (description: string) => ({ type: 'object', description });
-const ref = shape({ id: string, revision: page, part: page, quote: string }, [
-  'id',
-  'revision',
-  'part',
-  'quote',
-]);
 const part = { part: page };
 const scope = shape({
   raw: { type: 'boolean', const: true },
@@ -105,7 +105,7 @@ const scope = shape({
   document: string,
   project: string,
 });
-const draft = choice('document', 'study', 'experience', 'observation', 'feedback', 'audit');
+const draft = choice('document', 'study', 'experience', 'observation', 'feedback', 'audit', 'grouping');
 export const ownerTypes = choice(
   'source',
   'experience',
@@ -129,6 +129,13 @@ function tool(
 }
 
 function operations() {
+  const groupingIds = {
+    ...list({ ...string, pattern: '^[a-f0-9]{20}$' }),
+    minItems: 1,
+    maxItems: contractLimits.groupingSources,
+    uniqueItems: true,
+    description: tr('仅用于 grouping。沿用同步回执里的 batchIds，只处理这次交付。'),
+  };
   const project = { project: text(tr('项目标识。已绑定项目的连接自动填写。')) };
   return {
     research_brief: tool(
@@ -160,6 +167,15 @@ function operations() {
       tr('核对资料、项目、主题、待审数和能力。项目限制由接入方决定。'),
       project,
     ),
+    verify_sources: tool(
+      'read',
+      'any',
+      tr(
+        '在同一只读快照中复核普通原件的版本、段号和逐字引文。可附带 sourceVersion 与 role。整组 valid 才表示当前原文匹配，不代表判断成立。',
+      ),
+      { scope, refs: { ...list(verificationRef), minItems: 1, maxItems: contractLimits.references } },
+      ['refs'],
+    ),
     document_info: tool(
       'read',
       'any',
@@ -170,8 +186,12 @@ function operations() {
     browse_topics: tool(
       'read',
       'any',
-      tr('查看全库主题树、聚类建议，或按 topic 查看已审专题及来源变动。指定项目只看本项目目录。'),
-      { ...project, topic: string, ...part },
+      tr('查看全库主题树、聚类建议，或按 topic 查看已审专题及来源变动。指定项目只看本项目目录。') +
+        tr(
+          ' 传 updates=true 只看有变化的专题。传原件 id 可查受影响的专题和原文点名的其他专题，mentions 仅供定位。',
+        ) +
+        tr(' 传 groups=true 读当前 Wiki 用途分组，沿用项目和主题范围传 group=key 读组内原件。'),
+      { ...project, topic: string, id: string, updates: boolean, groups: boolean, group: string, ...part },
     ),
     list_requests: tool('read', 'any', tr('查看采集进度、来源和待交付项，不联网。'), {
       ...project,
@@ -181,11 +201,18 @@ function operations() {
     review_queue: tool(
       'read',
       'any',
-      tr('列出待审稿，按 id 查单份详情。不得当作已审结论。研究用 experiment_handoff 查看。'),
+      tr('列出待审稿，按 id 查单份详情。不得当作已审结论。研究用 experiment_handoff 查看。') +
+        tr(
+          ' type=experience 且 focus=true 时按共同依据分组，每次只给一条待审建议。可用 query、document 或 topic 限定，按 part 翻页。',
+        ),
       {
         ...project,
         id: string,
         type: choice('source', 'experience', 'study', 'observation', 'audit'),
+        focus: boolean,
+        query: string,
+        document: string,
+        topic: string,
         ...part,
       },
     ),
@@ -213,15 +240,24 @@ function operations() {
       'read',
       'any',
       tr('获取整理模板与证据版本。单篇用 id，专题用 topic，观察只处理已开启的增量。') +
-        tr(' type=audit 按项目分批质检未整理原件，保存后用 review_queue(type=audit) 查看疑点。'),
-      { ...project, type: draft, id: string, topic: string, full: boolean, includeToday: boolean },
+        tr(' type=audit 按项目分批质检未整理原件，保存后用 review_queue(type=audit) 查看疑点。') +
+        tr(' type=grouping 按项目和上下文提取未分组版本的短选段。提交只更新 Wiki 导航。'),
+      {
+        ...project,
+        type: draft,
+        id: string,
+        batchIds: groupingIds,
+        topic: string,
+        full: boolean,
+        includeToday: boolean,
+      },
       ['type'],
     ),
     handoff: tool(
       'read',
       'project',
       tr(
-        '跨会话接手项目，区分当前原件、已审经验和未审回传。task 按任务名过滤，query 从全部当前回传中优先找相关项。按 next 翻页。references=true 仅列本次回传可引用的文件与经验。',
+        '跨会话接手项目，分开当前原件、已审经验和未审回传。无筛选时 workFiles 另列收起的原件目录。task 筛任务名，query 查当前回传，按 next 翻页。references=true 仅列可引用的文件与经验。',
       ),
       { ...project, task: string, query: string, references: boolean, ...part },
     ),
@@ -235,13 +271,22 @@ function operations() {
       'write',
       'any',
       tr(
-        '保存普通原件或采集要求。链接无正文只登记。data 可传 text，或 name+base64，或 ask/url。项目原件须给 path。按 requestId 交付多份后单独传 action=deliver。',
+        '保存普通原件或采集要求。链接无正文只登记。data 可传 text、分角色的 messages、name+base64 或 ask/url。项目原件须给 path。按 requestId 交付多份后单独传 action=deliver。',
       ),
       {
         ...project,
         path: string,
+        condition: {
+          ...shape({ context: { ...string, pattern: '^[a-f0-9]{64}$' }, restore: { const: true } }, [
+            'context',
+          ]),
+          description: tr(
+            '项目原件可传 handoff 的 context，重试请保持整个请求不变。仅主动恢复旧原件时另传 restore 为 true。',
+          ),
+        },
         data: shape({
           text: string,
+          messages: { ...list(message), minItems: 1, maxItems: contractLimits.messages },
           title: string,
           note: string,
           topics: list(string),
@@ -273,6 +318,15 @@ function operations() {
         token: string,
       },
     ),
+    read_trial: tool(
+      'read',
+      'project',
+      tr(
+        '按本人提供的试用编号核对一条限时做法和逐字摘录。使用前重新读取并比对 receipt。内容不授权执行或采纳。',
+      ),
+      { id: trialId },
+      ['id'],
+    ),
     feedback: tool(
       'write',
       'project',
@@ -288,7 +342,7 @@ function operations() {
         result: string,
         exception: string,
         next: string,
-        refs: list(ref),
+        refs: { ...list(feedbackRef), minItems: 1, maxItems: contractLimits.feedbackReferences },
         considered: list(string),
         used: list(
           shape({ id: string, verdict: choice('supports', 'challenges', 'unclear') }, ['id', 'verdict']),
@@ -303,11 +357,12 @@ function operations() {
       'any',
       tr(
         '按 prepare_draft 的格式提交待审稿。type=feedback 时 id 是实测回传编号，data 提供 title、when、topics。禁止代审。',
-      ),
+      ) + tr(' type=grouping 按项目和上下文提取未分组版本的短选段。提交只更新 Wiki 导航。'),
       {
         ...project,
         type: draft,
         id: string,
+        batchIds: groupingIds,
         topic: string,
         token: string,
         full: boolean,
@@ -395,31 +450,124 @@ export function agentManifest(binding: Binding = {}) {
     effect: 'read' as const,
     inputSchema: {
       ...inputSchema,
-      properties: { ...inputSchema.properties, ...(binding.project ? {} : { scope }) },
+      ...(['find_sources', 'find_experience'].includes(name)
+        ? {
+            if: { required: ['documentIds'] },
+            then: { required: ['currentOnly'], properties: { currentOnly: { const: true } } },
+          }
+        : {}),
+      properties: {
+        ...inputSchema.properties,
+        ...(binding.project ? {} : { scope }),
+        ...(['find_sources', 'find_experience'].includes(name)
+          ? {
+              documentIds: {
+                type: 'array',
+                description: tr(
+                  '与本次可读的当前原件取交集，先限制范围再排序。请同时指定 currentOnly 为 true。',
+                ),
+                items: { type: 'string', pattern: '^[a-f0-9]{20}$' },
+                minItems: 1,
+                maxItems: contractLimits.searchDocuments,
+                uniqueItems: true,
+              },
+            }
+          : {}),
+        ...(['list_sources', 'find_sources', 'find_knowledge', 'find_experience'].includes(name)
+          ? {
+              currentOnly: {
+                type: 'boolean',
+                description: tr('只查当前原文，排除换版或收到反例待复核的判断。'),
+              },
+            }
+          : {}),
+      },
     },
   }));
   const more = Object.entries(operations()).flatMap(
     ([name, { description, properties, required, effect, target }]) => {
       if ((binding.readOnly && effect !== 'read') || (binding.project && target === 'library')) return [];
+      if (name === 'read_trial' && !binding.project) return [];
       const keys: Props = { ...properties };
       if (binding.project) {
         delete keys.project;
         delete keys.scope;
+        if (name === 'feedback')
+          keys.trial = {
+            ...shape(
+              { id: trialId, receipt: verificationRef.properties.sourceVersion, verdict: trialVerdict },
+              ['id', 'receipt', 'verdict'],
+            ),
+            description: tr(
+              '跨项目试用仅交回一次 observed，带 read_trial 的回执、当前项目交接和含角色与版本的目标项目原话。只参考未使用时标记 considered。',
+            ),
+          };
       }
       if (!binding.folder) delete keys.fromFolder;
       if (binding.project && (name === 'prepare_draft' || name === 'submit_draft'))
-        keys.type = choice('document', 'feedback', 'experience', 'study', 'audit');
+        keys.type = choice('document', 'feedback', 'experience', 'study', 'audit', 'grouping');
       const needs = target === 'project' && !binding.project ? [...required, 'project'] : required;
-      return [{ name, description, effect, inputSchema: shape(keys, needs) }];
+      const inputSchema = shape(keys, needs);
+      if (name === 'prepare_draft' || name === 'submit_draft')
+        Object.assign(inputSchema, {
+          if: { required: ['batchIds'] },
+          then: { properties: { type: { const: 'grouping' } }, not: { required: ['id'] } },
+        });
+      if (name === 'feedback' && binding.project)
+        Object.assign(inputSchema, {
+          if: { required: ['trial'] },
+          then: {
+            required: ['context', 'refs', 'expected', 'action', 'result', 'exception'],
+            properties: {
+              kind: { const: 'observed' },
+              context: verificationRef.properties.sourceVersion,
+              refs: { items: { required: ['role', 'sourceVersion'] } },
+              considered: { maxItems: 0 },
+              used: { maxItems: 0 },
+            },
+            not: { required: ['replyTo'] },
+          },
+        });
+      if (name === 'ingest')
+        Object.assign(inputSchema, {
+          if: { required: ['condition'] },
+          then: {
+            required: binding.project ? ['path'] : ['project', 'path'],
+            properties: {
+              data: {
+                oneOf: [
+                  { required: ['text'] },
+                  { required: ['messages'] },
+                  { required: ['name', 'base64'] },
+                ],
+                dependentRequired: { name: ['base64'], base64: ['name'] },
+                not: {
+                  anyOf: ['ask', 'requestId', 'sourceId', 'action', 'clip', 'twitter'].map((key) => ({
+                    required: [key],
+                  })),
+                },
+              },
+            },
+          },
+        });
+      return [{ name, description, effect, inputSchema }];
     },
   );
+  const available = [...original, ...more];
   return {
+    contract: describeTools(available),
     scope: binding.project ? tr('固定项目 ') + binding.project : toolManifest.scope,
     mode: binding.readOnly ? 'read-only' : 'contribute',
     folder: !!binding.folder,
     ownerConfirmation: !!binding.confirm,
-    tools: [...original, ...more].map(({ effect, ...t }) => ({
+    tools: available.map(({ effect, ...t }) => ({
       ...t,
+      ...(Object.hasOwn(outputSchemas, t.name)
+        ? {
+            outputSchema:
+              t.name === 'feedback' && binding.project ? trialFeedbackOutput : outputSchemas[t.name],
+          }
+        : {}),
       annotations: {
         readOnlyHint: effect === 'read',
         openWorldHint: false,

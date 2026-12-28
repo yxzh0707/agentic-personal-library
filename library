@@ -60,7 +60,15 @@ read_only() {
       --allow-fs-read="$VAULT" "$@"
 }
 case "${1:-}" in
-    desk) shift; read_only --allow-fs-read="$ROOT/web" "$ROOT/src/desk.ts" "$@" ;;
+    desk)
+        shift
+        # Node 25+ requires a network grant even to bind a loopback listener.
+        # Do not add it to inspect or MCP. The desk drops it after binding
+        # when the runtime supports permission.drop.
+        if "$NODE" -e 'process.exit(process.allowedNodeEnvironmentFlags.has("--allow-net") ? 0 : 1)'; then
+            read_only --allow-net --allow-fs-read="$ROOT/web" "$ROOT/src/desk.ts" "$@"
+        fi
+        read_only --allow-fs-read="$ROOT/web" "$ROOT/src/desk.ts" "$@" ;;
     inspect)
         if { [ "${2:-}" = search ] || [ "${2:-}" = tool ]; } &&
            [ -x "$ROOT/.local/bge/bin/python" ] && [ -d "$ROOT/.local/bge-m3" ]; then

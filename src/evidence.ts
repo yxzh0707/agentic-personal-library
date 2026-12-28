@@ -2,10 +2,19 @@
 // directory positions help find it but are never independent evidence.
 import type { DatabaseSync } from 'node:sqlite';
 import { hasSignal, lexical, ranked } from './lexical.ts';
-import { anchors, codeFilter, recordCodes, metrics, fold, words } from './knowledge.ts';
+import { anchors, codeFilter, compactAddress, recordCodes, metrics, fold, words } from './knowledge.ts';
+import { validText } from './parse.ts';
 import { readingStart, type Card } from './reading.ts';
 
-export type Pin = { id: string; revision: number; part: number; label: string };
+export type Pin = {
+  id: string;
+  revision: number;
+  part: number;
+  label: string;
+  quote?: string;
+  role?: string;
+  sourceVersion?: string;
+};
 export type Evidence = {
   id: string;
   part: number;
@@ -16,6 +25,9 @@ export type Evidence = {
   kind: 'source' | 'experience' | 'project' | 'web' | 'study' | 'observation' | 'annotation' | 'feedback';
   document?: number;
   latestSaved?: boolean;
+  sourceVersion?: string;
+  reviewVersion?: string;
+  approvedAt?: string;
   recheck?: 'version' | 'counterexample';
   via?: 'summary' | 'wiki';
   match?: 'preview' | 'title' | 'citation';
@@ -43,14 +55,11 @@ export function overviewRequested(question: string) {
 // to a different tool or broaden the owner's scope to make up for a miss.
 export function retrievalQuery(question: string) {
   if (question.length <= 350) return question;
+  const exact = compactAddress(question, 350);
+  if (exact !== undefined) return validText(exact, 350, '检索词');
   const keys = [...new Set(words(question).reverse())];
-  const unique = new Set([
-    ...recordCodes(question).reverse(),
-    ...metrics(question).reverse(),
-    ...names(question).reverse(),
-    ...keys,
-  ]);
-  // Do not split a name, a percentage or the last UTF-16 pair at the boundary.
+  const unique = new Set([...names(question).reverse(), ...keys]);
+  // Do not split a name or the last UTF-16 pair at the boundary.
   let query = '';
   for (const word of unique) {
     if (word.length > 350) continue;
@@ -179,6 +188,24 @@ function locate(db: DatabaseSync, docs: Card[], query: string, single: boolean) 
     copies.add(key);
   }
   return [...leads, ...more, ...repeated];
+}
+
+// Folder headings provide navigation only. Spend the normal search budget
+// on different originals, keeping their real source positions and roles.
+export function folderPreview(db: DatabaseSync, docs: Card[], read: Read) {
+  const first = readingStart(db);
+  const found: Evidence[] = [];
+  let left = budget;
+  for (const d of docs) {
+    const part = first(d.id);
+    if (!part) continue;
+    const [row] = read(d, part, 1);
+    if (!row || row.text.length > left) continue;
+    found.push({ ...row, match: 'preview' });
+    left -= row.text.length;
+    if (found.length === cap) break;
+  }
+  return found;
 }
 
 export function passages(

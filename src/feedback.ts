@@ -1,4 +1,5 @@
 import { tr } from './locale.ts';
+import { guardMaterial } from './personal.ts';
 // A task report is an event, never a source, an approval, or a training example.
 // Only explicit task records in this local project participate in handoff.
 import type { DatabaseSync } from 'node:sqlite';
@@ -6,16 +7,19 @@ import { codeFilter, digest, fold, searchable } from './knowledge.ts';
 import { ensure, fields, validText } from './parse.ts';
 import { projectState } from './projects.ts';
 import { memoryVault, stage, tx, writeEvent } from './storage.ts';
+import { linkTrial, trialUse } from './trials.ts';
+import type { TrialVerdict } from './trial-state.ts';
 import {
   decideExperience,
   experiences,
   insertExperience,
   experienceReviews,
+  unavailableReference,
   validateReferences,
   type Reference,
 } from './experience.ts';
 
-type Report = {
+export type Report = {
   id: string;
   project: string;
   task: string;
@@ -29,6 +33,7 @@ type Report = {
   considered: string[];
   used: { id: string; verdict: 'supports' | 'challenges' | 'unclear' }[];
   replyTo?: string;
+  trial?: { id: string; verdict: TrialVerdict };
 };
 type Delivery = { id: string; lesson: string };
 function records(db: DatabaseSync, project: string) {
@@ -39,7 +44,7 @@ function records(db: DatabaseSync, project: string) {
     .all(project)
     .map((r) => ({ ...(JSON.parse(String(r.data)) as Report), at: String(r.time), seq: Number(r.seq) }));
 }
-function projectContext(db: DatabaseSync, project: string) {
+export function projectContext(db: DatabaseSync, project: string) {
   const { heads, rows, active } = projectState(db, project);
   const sources = rows
     .filter((r) => !['withdrawn', 'rejected'].includes(r.status))
@@ -54,7 +59,11 @@ function projectContext(db: DatabaseSync, project: string) {
   const since = (ref: Reference) => heads.get(all.get(ref.id)?.path ?? '')?.seq ?? 0;
   const related = experiences(db).filter((e) => e.refs.every((r) => all.has(r.id)));
   const events = experienceReviews(db);
-  const reviews = related.map((e) => [e.id, events.get(e.id) ?? 0]);
+  const reviews = related.map((e) => [
+    e.id,
+    events.get(e.id) ?? 0,
+    ...(e.trialReview || e.trialVersion ? [e.trialReview, e.trialVersion] : []),
+  ]);
   const lessons = new Map(related.filter((e) => e.recheck !== 'version').map((e) => [e.id, e]));
   const context = digest(JSON.stringify([project, [...heads], sources, reviews]));
   return {
@@ -141,9 +150,16 @@ export function handoff(db: DatabaseSync, project: string, input: unknown) {
       .map(({ r }) => r);
   }
   const active = state.sources.filter((s) => s.current);
+  // Do not turn the handoff into a directory of withdrawn file names.
+  // A missing file may still have visible historical copies.
+  const visiblePaths = new Set(state.sources.map((s) => s.path));
   const unavailable = [...state.heads]
     .filter(([, h]) => !h.id || !state.all.has(h.id))
-    .map(([path, h]) => ({ path, at: h.at, reason: h.id ? 'blocked' : 'missing' }));
+    .map(([path, h]) =>
+      !h.id && visiblePaths.has(path)
+        ? { path, at: h.at, reason: 'missing' }
+        : { reason: h.id ? 'blocked' : 'missing' },
+    );
   const page = <T>(rows: T[]) => rows.slice(part - 1, part + 9);
   const followUps = new Map<string, { report: string; verdict: Report['used'][number]['verdict'] }[]>();
   for (const r of visible) {
@@ -156,6 +172,7 @@ export function handoff(db: DatabaseSync, project: string, input: unknown) {
   }
   const lessons = page([...state.lessons.values()]).map((e) => ({
     ...(e.recheck ? { recheck: e.recheck } : {}),
+    ...(e.trialReview ? { trialReview: e.trialReview } : {}),
     id: e.id,
     title: e.title,
     when: e.when,
@@ -166,10 +183,11 @@ export function handoff(db: DatabaseSync, project: string, input: unknown) {
     followUps: followUps.get(e.id) ?? [],
   }));
   const recheckItems = [...state.related.values()]
-    .filter((e) => !state.lessons.has(e.id))
+    .filter((e) => !state.lessons.has(e.id) || e.trialReview)
     .map((e) => ({
       id: e.id,
       title: e.title,
+      ...(e.trialReview ? { trialReview: e.trialReview } : {}),
       refs: e.refs.map(({ id, part, revision }) => ({ id, part, revision, path: state.all.get(id)?.path })),
     }));
   return {
@@ -211,15 +229,17 @@ export function feedbackOptions(db: DatabaseSync, project: string) {
     project,
     context: state.context,
     files: state.sources.filter((r) => r.current).map(({ id, revision, path }) => ({ id, revision, path })),
-    lessons: Array.from(state.lessons.values(), ({ id, title, recheck }) => ({
-      id,
-      title,
-      ...(recheck ? { recheck } : {}),
-    })),
+    lessons: Array.from(state.lessons.values())
+      .filter((e) => !e.trialReview)
+      .map(({ id, title, recheck }) => ({
+        id,
+        title,
+        ...(recheck ? { recheck } : {}),
+      })),
   };
 }
 
-export function feedback(db: DatabaseSync, project: string, input: unknown) {
+export function feedback(db: DatabaseSync, project: string, input: unknown, allowTrial = false) {
   const v = fields(input, [
     'task',
     'kind',
@@ -233,6 +253,7 @@ export function feedback(db: DatabaseSync, project: string, input: unknown) {
     'used',
     'replyTo',
     'context',
+    ...(allowTrial ? ['trial'] : []),
   ]);
   const task = validText(v.task, 160, '任务');
   const kind = v.kind;
@@ -243,9 +264,15 @@ export function feedback(db: DatabaseSync, project: string, input: unknown) {
   const next = validText(v.next, 360, '下一步');
   if (kind === 'suggestion') fields(v, ['kind', 'task', 'next', 'refs', 'replyTo', 'context']);
   return tx(db, () => {
+    // Check again under the write lock. Private, unavailable and wrong-project
+    // references must be indistinguishable, including through error responses.
+    guardMaterial(db, [project, v], unavailableReference);
     const state = projectContext(db, project);
     const refs =
-      kind === 'suggestion' && v.refs === undefined ? [] : validateReferences(db, v.refs, state.current);
+      kind === 'suggestion' && v.refs === undefined
+        ? []
+        : validateReferences(db, v.refs, state.current, true);
+    const trial = v.trial === undefined ? undefined : trialUse(v.trial, v.refs);
     const considered = v.considered ?? [];
     ensure(
       Array.isArray(considered) &&
@@ -256,6 +283,15 @@ export function feedback(db: DatabaseSync, project: string, input: unknown) {
     );
     const use = v.used ?? [];
     ensure(Array.isArray(use) && use.length <= considered.length, '请区分参考和实际采纳');
+    if (trial)
+      ensure(
+        kind === 'observed' &&
+          v.context === state.context &&
+          !considered.length &&
+          !use.length &&
+          v.replyTo === undefined,
+        '试用仅可在目标项目用当前交接单独记录一次实测',
+      );
     const used = use.map((value): Report['used'][number] => {
       const { id, verdict } = fields(value, ['id', 'verdict']);
       ensure(typeof id === 'string' && considered.includes(id), '只能采纳本次参考过的经验');
@@ -264,6 +300,7 @@ export function feedback(db: DatabaseSync, project: string, input: unknown) {
         '请说明结果支持、挑战或尚不能判断',
       );
       const old = state.lessons.get(id)!;
+      ensure(!old.trialReview, '该经验有待核对的试用反例，请由本人处理');
       const prior = new Set(old.refs.map((r) => state.all.get(r.id)!.sha));
       ensure(
         verdict === 'unclear' || refs.some((r) => !prior.has(state.all.get(r.id)!.sha)),
@@ -288,6 +325,7 @@ export function feedback(db: DatabaseSync, project: string, input: unknown) {
       considered,
       used,
       replyTo,
+      ...(trial ? { trial: { id: trial.id, verdict: trial.verdict } } : {}),
       ...(kind === 'observed'
         ? {
             expected: validText(v.expected, 360, '原预期'),
@@ -299,6 +337,7 @@ export function feedback(db: DatabaseSync, project: string, input: unknown) {
     };
     const id = digest('task-feedback\n' + JSON.stringify([body, refs.map(state.since)])).slice(0, 20);
     const duplicate = prior.some((r) => r.id === id);
+    if (trial) linkTrial(db, trial, { id, ...body }, duplicate);
     if (!duplicate) {
       ensure(
         (v.context === undefined && !considered.length) || v.context === state.context,
@@ -312,6 +351,7 @@ export function feedback(db: DatabaseSync, project: string, input: unknown) {
       kind,
       duplicate,
       canPropose: kind === 'observed',
+      ...(body.trial ? { trial: body.trial } : {}),
       status: 'unreviewed',
       next: tr('回传可供交接。仅有实测依据的项目回传可以另行提交经验草稿。'),
     };

@@ -1,5 +1,6 @@
 import { extname } from 'node:path';
 import { createRequire } from 'node:module';
+import { splitIdentifier } from './identifiers.ts';
 
 // Plain text, JSON, Markdown, the CLI and the reader work with Node alone.
 const require = createRequire(import.meta.url);
@@ -69,6 +70,8 @@ export function splitText(text: string, width = 420) {
     const found = [...bound.matchAll(/[。！？；\n.!?]\s*/gu)].at(-1);
     let cut = found && found.index! > width / 2 ? found.index! + found[0].length : width;
     if (/[\uD800-\uDBFF]/.test(rest.charAt(cut - 1))) cut--;
+    const split = splitIdentifier(rest.slice(0, cut), rest.slice(cut, cut + width));
+    if (split && split.before < cut) cut -= split.before;
     out.push(rest.slice(0, cut).trim());
     rest = rest.slice(cut).trimStart();
   }
@@ -262,7 +265,7 @@ export async function parse(
                 ? 'user'
                 : speaker === 'ai'
                   ? 'assistant'
-                  : ['user', 'assistant', 'tool', 'system'].includes(speaker)
+                  : ['user', 'assistant', 'tool', 'system', 'author'].includes(speaker)
                     ? (speaker as Role)
                     : 'unknown';
           const content = messageText(row?.content ?? row?.text);

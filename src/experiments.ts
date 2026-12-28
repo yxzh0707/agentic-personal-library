@@ -13,7 +13,8 @@ import {
 import { experimentFrontier } from './experiment-frontier.ts';
 import { digest, fold, topicLabels } from './knowledge.ts';
 import { ensure, validText } from './parse.ts';
-import { hasReadings, readingKey } from './personal.ts';
+import { guardMaterial as guard } from './personal.ts';
+import { snapshot } from './read-model.ts';
 import { projectId, projectRows } from './projects.ts';
 import { tx, writeEvent } from './storage.ts';
 
@@ -36,17 +37,6 @@ export const experimentPolicy = tr(
   '仅供研究。采纳仅代表本人确认这条研究判断，不能作为策略或执行指令，也不授予交易权限。',
 );
 
-// Hold a consistent view of the journal and source versions across the reads.
-// This also works on connections opened with PRAGMA query_only.
-function snapshot<T>(db: DatabaseSync, read: () => T): T {
-  if (db.isTransaction) return read();
-  db.exec('BEGIN');
-  try {
-    return read();
-  } finally {
-    db.exec('ROLLBACK');
-  }
-}
 const reviewOf = (node: Node) => {
   const last = node.history.at(-1);
   // Restoring a file must not adopt a judgment, or remove an earlier restriction.
@@ -57,31 +47,6 @@ const reviewOf = (node: Node) => {
   }
   return last ? decisions[last.action] : 'pending';
 };
-
-// Compare only identifiers and normalized fingerprints, never load private text.
-function guard(db: DatabaseSync, value: unknown) {
-  if (!hasReadings(db)) return;
-  const keys = new Set<string>();
-  for (const row of db.prepare('SELECT id,fingerprint FROM personal_readings').all()) {
-    keys.add(String(row.id));
-    keys.add(String(row.fingerprint));
-  }
-  if (!keys.size) return;
-  const checked = new Set<string>();
-  function check(v: unknown) {
-    if (typeof v === 'string' && v && !checked.has(v)) {
-      ensure(!keys.has(v) && !keys.has(readingKey(v)), '特殊标记的个人阅读材料不能用于实验或 Agent 处理');
-      checked.add(v);
-    } else if (v && typeof v === 'object') {
-      for (const [key, entry] of Object.entries(v)) {
-        if (key === 'controls' && entry && typeof entry === 'object')
-          for (const name of Object.keys(entry)) check(name);
-        check(entry);
-      }
-    }
-  }
-  check(value);
-}
 
 function journal(db: DatabaseSync, project: string): Journal {
   const state: Journal = { project, projectLabel: '', last: 0, nodes: new Map() };

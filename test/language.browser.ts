@@ -8,9 +8,430 @@ import { test } from 'node:test';
 import { chromium, type Page } from 'playwright-core';
 import { auditPacket, saveAudit } from '../src/audit.ts';
 import { createDesk } from '../src/desk.ts';
+import { groupingPacket, saveGroups, wikiGroups } from '../src/clusters.ts';
 import { proposeExperience, decideExperience } from '../src/experience.ts';
 import { attachReading } from '../src/reading-copy.ts';
 import { archiveReading, openVault, preview, propose, stage } from '../src/storage.ts';
+
+import { proposeStudy, studyPacket } from '../src/studies.ts';
+
+test('Wiki use map filters the branch, links the basis for an assignment and restores local navigation', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wiki-use-')),
+    db = openVault(dir, true);
+  const server = createDesk(dir, true);
+  const browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' });
+  try {
+    const add = (title: string, text: string, channel = 'Alpha') =>
+      stage(db, {
+        name: title + '.md',
+        title,
+        bytes: Buffer.from(text),
+        topics: ['Video'],
+        linked: { project: 'Studio', path: 'channels/' + channel + '/EP1/' + title + '.md' },
+      });
+    const first = await add('One', 'Optics and distance in the studio.');
+    const second = await add('Two', 'Optics and perspective under natural light.');
+    const batch = groupingPacket(db, dir)!;
+    saveGroups(db, dir, batch, {
+      groups: batch.items.map(({ sample }) => ({
+        document: sample.document,
+        part: 1,
+        quote: sample.parts[0].text,
+        theme: 'Optics',
+        use: 'idea',
+      })),
+    });
+    await add('Channel profile', 'Who watches this series?');
+    await add('AGENTS', 'Instructions for this project');
+    await add('Learning template', 'An outline for future lessons.', 'Alpha/wip');
+    await add('Ideas', 'Unrelated idea from another channel.', 'Beta');
+    archiveReading(db, { name: 'journal.md', bytes: Buffer.from('Private journal hidden from Wiki.') });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const base = 'http://127.0.0.1:' + address.port;
+    const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1370, height: 890 } });
+    const errors: string[] = [],
+      submitted: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('request', (r) => {
+      if (r.method() === 'POST') submitted.push(r.url());
+    });
+    page.setDefaultTimeout(5000);
+    await page.route('**/*', (r) =>
+      new URL(r.request().url()).origin === base ? r.continue() : r.abort(),
+    );
+    await page.goto(base + '/#wiki/Video?view=graph');
+    const filters = page.locator('.wiki-uses:visible').first();
+    await filters.waitFor();
+    assert.doesNotMatch(await filters.innerText(), /\p{Script=Han}/u);
+    const list = page.locator('.glance-doc');
+    assert.equal(await list.count(), 6);
+    await filters.locator('[data-usage=method]').click();
+    assert.equal(await list.count(), 1);
+    await filters.locator('[data-toggle-work]').click();
+    assert.equal(await list.count(), 0);
+    await filters.locator('[data-manage-wiki=""]').click();
+    assert.match(await page.locator('[data-group-scope]').innerText(), /\b0\b/);
+    await page.keyboard.press('Escape');
+    await filters.locator('[data-clear-wiki]').click();
+    assert.equal(await list.count(), 6);
+    await page.locator('.map-joint[data-topic=idea]').click();
+    assert.equal(await list.count(), 3);
+    const nodes = page.locator('.map-joint');
+    assert.equal(await nodes.count(), 2);
+    await page.locator('.map-joint[data-topic=rest]').click();
+    assert.equal(await list.count(), 1);
+    assert.match(await list.innerText(), /Ideas/);
+    await nodes.filter({ hasText: 'Optics' }).click();
+    assert.doesNotMatch(await filters.innerText(), /\p{Script=Han}/u);
+    assert.equal(await list.count(), 2);
+    await list.first().click();
+    await page.locator('[data-group-origin]').click();
+    await page.waitForURL(/part=1/);
+    await page.locator('.flash-part').first().waitFor();
+    assert.ok(page.url().includes(first.id) || page.url().includes(second.id));
+    await page.goBack();
+    await filters.waitFor();
+    assert.equal(await list.count(), 2);
+    await page.locator('[data-center]').click();
+    assert.equal(await list.count(), 6);
+    await filters.locator('[data-flip-usage]').click();
+    assert.equal(await page.locator('.map-joint').count(), 1);
+    await filters.locator('[data-flip-usage]').click();
+    assert.ok(page.url().endsWith('?view=uses'));
+    await page.reload();
+    await page.locator('.map-joint[data-topic=idea]').waitFor();
+    await fits(page);
+    // Simulate a delivery by a separate workflow while the map is in
+    // the background. Regroup on return without interrupting an open source.
+    await page.locator('.map-joint[data-topic=idea]').click();
+    await add('Another idea', 'A new concept from the studio.');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForFunction(() => document.querySelectorAll('.glance-doc').length === 4);
+    assert.equal(await filters.locator('[data-usage=idea]').getAttribute('aria-pressed'), 'true');
+    // A new channel context should expose both folders without inventing a subject.
+    const contexts = page.locator('.map-joint[data-topic^="folder:"]');
+    assert.equal(await contexts.count(), 2);
+    await contexts.filter({ hasText: 'Alpha' }).click();
+    assert.equal(await list.count(), 1);
+    await list.first().click();
+    await page.waitForURL(/source=/);
+    const addressBefore = page.url();
+    await add('Last idea', 'Third delivery unrelated to the selected source.');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    assert.equal(page.url(), addressBefore);
+    await page.goBack();
+    await filters.waitFor();
+    await page.goto(base + '/#wiki/Video');
+    const branch = page.locator('.branch-doc:visible');
+    await branch.first().waitFor();
+    await filters.locator('[data-usage=automation]').click();
+    assert.equal(await branch.count(), 1);
+    assert.match(await branch.innerText(), /AGENTS/);
+    await page.setViewportSize({ width: 370, height: 780 });
+    await filters.locator('[data-usage=idea]').click();
+    await filters.locator('[data-narrow=wikiTheme]').selectOption({ index: 1 });
+    assert.equal(await branch.count(), 2);
+    await fits(page);
+    await filters.locator('[data-manage-wiki=reset]').click();
+    const modal = page.locator('#modal');
+    await modal.locator('[data-start-group]').waitFor();
+    assert.doesNotMatch(await modal.innerText(), /\p{Script=Han}/u);
+    assert.equal(await modal.locator('[data-file-pick]').count(), 2);
+    await modal.locator('[data-start-group]').click();
+    await modal.waitFor({ state: 'hidden' });
+    assert.equal(wikiGroups(db, dir).filter((g) => g.agent).length, 0);
+    assert.deepEqual(preview(db, first.id).content.topics, ['Video']);
+    await page.setViewportSize({ width: 1370, height: 890 });
+    await filters.locator('[data-manage-wiki=reset]').waitFor({ state: 'hidden' });
+    await filters.locator('[data-usage=automation]').click();
+    assert.equal(await branch.count(), 1);
+    await page.locator('.agent-launch:visible').first().click();
+    const composer = page.locator('#agent-question');
+    await composer.fill('wiki organize');
+    await composer.press('Enter');
+    await modal.waitFor();
+    assert.match(await modal.locator('[data-group-scope]').innerText(), /\b1\b/);
+    assert.doesNotMatch(await modal.innerText(), /Private journal|\p{Script=Han}/u);
+    assert.equal(await modal.locator('[data-start-group]').count(), 0);
+    assert.equal(page.context().pages().length, 1);
+    assert.equal(submitted.length, 1);
+    assert.ok(submitted[0].endsWith('/workbench/filing'));
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    server.close();
+    server.closeAllConnections();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Wiki updates show only verifiable old references, remain in the desk, and change no decisions', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'study-updates-'));
+  const db = openVault(dir, true);
+  const server = createDesk(dir, true);
+  const browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' });
+  try {
+    const topic = 'Operations/Packing';
+    const add = (title: string, text: string) =>
+      stage(db, { name: title + '.txt', title, bytes: Buffer.from(text), topics: [topic] });
+    const old = await add('First report', 'Only large boxes have labels.');
+    proposeStudy(db, dir, topic, studyPacket(db, dir, topic).token, {
+      intro: 'Check the packaging before printing.',
+      sections: [{ heading: 'Labels', body: 'PriorTextCompareOnly', refs: ['S1#1'] }],
+    });
+    const added = await add('New log', 'Small boxes now have labels as well.');
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const base = 'http://127.0.0.1:' + address.port;
+    const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1370, height: 890 } });
+    const errors: string[] = [],
+      submitted: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('request', (r) => {
+      if (r.method() === 'POST') submitted.push(r.url());
+    });
+    page.setDefaultTimeout(4500);
+    await page.route('**/*', (r) =>
+      new URL(r.request().url()).origin === base ? r.continue() : r.abort(),
+    );
+    await page.goto(base + '/#study');
+    await page.locator('.study-filter [href="#study?updates"]').click();
+    const rows = page.locator('.study-entry');
+    await rows.locator('.edition-link').first().waitFor();
+    assert.equal(await rows.count(), 1);
+    await rows.locator('a').first().click();
+    await page.locator('.study-delta').waitFor();
+    assert.match(await page.locator('.study-article').innerText(), /PriorTextCompareOnly/);
+    assert.doesNotMatch(await page.locator('.study').innerText(), /\p{Script=Han}/u);
+    assert.equal(await page.locator('.study [data-decision][data-type="study"], #study-save').count(), 0);
+    assert.equal(await page.locator('.study-sources [data-source-id]').count(), 1);
+    assert.equal(
+      await page
+        .locator('.study-delta-row')
+        .innerText()
+        .then((s) => s.includes('New log')),
+      true,
+    );
+    await fits(page);
+    await page.locator('.study-delta-row').first().click();
+    await page.locator('#read-panel').waitFor();
+    assert.ok(page.url().includes(added.id));
+    await page.goBack();
+    await page.locator('#read-panel').waitFor({ state: 'hidden' });
+    await page.setViewportSize({ width: 350, height: 780 });
+    await fits(page);
+    assert.equal(page.context().pages().length, 1);
+    propose(db, old.id, old.token, { brief: 'Changed annotation' });
+    await page.reload();
+    await page.locator('.study-delta').waitFor();
+    assert.doesNotMatch(await page.locator('.study').innerText(), /PriorTextCompareOnly/);
+    assert.equal(await page.locator('.study-delta-row').count(), 2);
+    await fits(page);
+    await page.locator('.study a[href="#study?updates"]').click();
+    await page.locator('.study-filter [aria-current][href="#study?updates"]').waitFor();
+    await fits(page);
+    assert.deepEqual(errors, []);
+    assert.equal(submitted.length, 0);
+    await page.setViewportSize({ width: 1380, height: 880 });
+    await page.locator('.agent-launch:visible').first().click();
+    const composer = page.locator('#agent-question');
+    await composer.fill('Hold this thought');
+    await page.locator('[data-check-wiki]').click();
+    const changes = page.locator('.wiki-check');
+    await changes.locator('[data-open-study]').waitFor();
+    assert.equal(await composer.inputValue(), 'Hold this thought');
+    assert.doesNotMatch(await changes.innerText(), /PriorTextCompareOnly|\p{Script=Han}/u);
+    await composer.fill('wiki lint');
+    await composer.press('Enter');
+    await changes.nth(1).waitFor();
+    assert.equal(await composer.inputValue(), '');
+    await changes.nth(1).locator('[data-open-study]').click();
+    await page.locator('.study-delta').waitFor();
+    assert.equal(submitted.length, 2);
+    assert.ok(submitted.every((url) => url.endsWith('/workbench/action')));
+    assert.deepEqual(errors, []);
+    assert.equal(db.prepare('SELECT count(*) n FROM studies').get()?.n, 1);
+    proposeStudy(db, dir, topic, studyPacket(db, dir, topic).token, {
+      intro: 'Check both types of boxes.',
+      sections: [{ heading: 'Current labels', body: 'Large and small boxes', refs: ['S1#1', 'S2#1'] }],
+    });
+    const latest = await add('Shipping log', 'Check the carrier on each box.');
+    const packet = studyPacket(db, dir, topic);
+    const refs = [...packet.documents]
+      .sort((a, b) => Number(a.id === latest.id) - Number(b.id === latest.id))
+      .map((d) => d.key + '#1');
+    proposeStudy(db, dir, topic, packet.token, {
+      intro: 'Check both types of boxes and their destination.',
+      sections: [{ heading: 'Current labels', body: 'Large and small boxes must name the carrier.', refs }],
+    });
+    await page.reload();
+    const revision = page.locator('.study-revision');
+    await revision.waitFor();
+    assert.doesNotMatch(await revision.innerText(), /\p{Script=Han}/u);
+    await revision.locator('.study-delta-row').click();
+    await page.waitForURL(/part=1/);
+    await page.locator('.proof[data-changed][aria-expanded="true"]').waitFor();
+    assert.equal(await page.locator('#proof-view h3').innerText(), 'Shipping log');
+    assert.equal(db.prepare("SELECT count(*) n FROM studies WHERE state='approved'").get()?.n, 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    server.close();
+    server.closeAllConnections();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('one-at-a-time lesson review stays local and leaves sibling decisions alone', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lesson-focus-'));
+  const db = openVault(dir, true);
+  const server = createDesk(dir, true);
+  const browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' });
+  try {
+    const imported = await stage(db, {
+      name: 'last-task.md',
+      title: 'Packaging log',
+      bytes: Buffer.from('A proof was checked against the revised label.'),
+      linked: { project: 'dispatch', path: 'Shift 4/Work logs/last-task.md' },
+    });
+    const quote = 'Finish the previous handoff before exporting a new package.';
+    const source = await stage(db, { name: 'handover.txt', title: 'Handoff', bytes: Buffer.from(quote) });
+    const second = await stage(db, {
+      name: 'audit.txt',
+      title: 'Audit log',
+      bytes: Buffer.from('Proof of delivery'),
+    });
+    for (const [name, d, text] of [
+      ['A', source, quote],
+      ['B', source, quote],
+      ['C', second, 'Proof of delivery'],
+    ] as const) {
+      proposeExperience(db, {
+        title: 'Dispatch ' + name,
+        when: 'Before handover',
+        topics: ['Operations/Handoffs'],
+        action: 'Read the checklist first.',
+        result: 'One export recorded.',
+        exception: 'Pending signature',
+        refs: [{ id: d.id, revision: preview(db, d.id).revision, part: 1, quote: text }],
+      });
+    }
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const base = 'http://127.0.0.1:' + address.port;
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 930 } });
+    page.setDefaultTimeout(5300);
+    const errors: string[] = [],
+      writes: string[] = [],
+      model: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && r.url().endsWith('/workbench/review-confirm')) writes.push(r.url());
+      if (r.method() === 'POST' && r.url().endsWith('/workbench/agent')) model.push(r.postDataJSON().op);
+    });
+    await page.route('**/*', (r) =>
+      new URL(r.request().url()).origin === base ? r.continue() : r.abort(),
+    );
+    await page.goto(base + '/#pending');
+    await page.locator('.review-help').waitFor();
+    assert.equal(await page.locator('#navigation [href="#pending"] small').count(), 0);
+    await page.locator('[data-agent="lessons"]').first().click();
+    const card = page.locator('.lesson-pick article');
+    const box = page.locator('.lesson-filter input');
+    const submit = async (q: string) => {
+      await box.fill(q);
+      await box.press('Enter');
+    };
+    await card.waitFor();
+    await fits(page);
+    assert.ok((await page.locator('.lesson-progress').innerText()).includes('/ 2'));
+    await page.locator('[data-pause-review]').click();
+    await page.locator('.lesson-done [data-review-part]').click();
+    await card.waitFor();
+    assert.equal(writes.length, 0);
+    await submit('no-match-9174');
+    await page.locator('[data-review-clear]').click();
+    await card.waitFor();
+    await submit('dispatch A');
+    await page.locator('.lesson-pick h3', { hasText: 'Dispatch A' }).waitFor();
+    await card.locator('summary').click();
+    assert.equal(await card.locator('blockquote').innerText(), quote);
+    const approve = card.locator('[data-decision=approve]');
+    await approve.click();
+    await page.locator('.decision-dialog footer [data-cancel]').click();
+    assert.equal(writes.length, 0);
+    await approve.click();
+    await page.locator('.decision-dialog [data-confirm]').click();
+    await page.locator('.lesson-done [data-review-part]').waitFor();
+    assert.equal(writes.length, 1);
+    assert.equal(db.prepare("select count(*) n from experiences where status='pending'").get()?.n, 2);
+    assert.equal(db.prepare("select count(*) n from experiences where status='approved'").get()?.n, 1);
+    await page.locator('.lesson-done [data-review-part]').click();
+    await page.locator('[data-review-clear]').click();
+    await card.waitFor();
+    await page.locator('.lesson-pick nav [data-review-part]').first().click();
+    await card.waitFor();
+    assert.equal(writes.length, 1);
+    await page.locator('[data-agent-tab=ask]').click();
+    await page.locator('#agent-question').fill('Unsent text');
+    await page.locator('[data-agent-tab=lessons]').click();
+    await page.locator('[data-agent-tab=ask]').click();
+    assert.equal(await page.locator('#agent-question').inputValue(), 'Unsent text');
+    await page.locator('#agent-question').fill('审经验 Dispatch B');
+    await page.locator('#agent-form button[type=submit]').click();
+    await page.locator('.lesson-pick h3', { hasText: 'Dispatch B' }).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(base + '/?assistant=lessons#experience');
+    await card.waitFor();
+    await fits(page);
+    await settings(page, 'en', 'auto', true);
+    await page.goto(base + '/?assistant=lessons#pending');
+    await card.waitFor();
+    assert.doesNotMatch(await page.locator('[data-lesson-review]').innerText(), /\p{Script=Han}/u);
+    await fits(page);
+    await page.locator('[data-agent-tab=ask]').click();
+    await page.locator('[data-project-tools]').click();
+    await page.locator('[data-task="project/dispatch"]').click();
+    const work = page.locator('[data-work-folders]');
+    await work.locator('summary').click();
+    assert.doesNotMatch(await work.innerText(), /\p{Script=Han}/u);
+    await work.locator('[data-task="shelf/0"]').click();
+    const log = page.locator('[data-task="read/' + imported.id + '"]');
+    await log.waitFor();
+    await page.locator('[data-task=shelf-back]').click();
+    await work.locator('[data-task="shelf/0"]').click();
+    await log.click();
+    assert.equal(page.context().pages().length, 1);
+    await page
+      .getByText('A proof was checked against the revised label.', { exact: false })
+      .first()
+      .waitFor();
+    assert.deepEqual(writes.length, 1);
+    assert.deepEqual(
+      model.filter((op) => !['list', 'poll', 'overview'].includes(op)),
+      [],
+    );
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    if (server.listening) {
+      server.close();
+      server.closeAllConnections();
+      await once(server, 'close');
+    }
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 async function settings(page: Page, language: string, reply: string, refresh: boolean) {
   await page.locator('[data-language]:visible').last().click();

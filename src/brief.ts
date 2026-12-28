@@ -50,7 +50,7 @@ export function present({ sources, evidence }: Synthesis, { checks }: ReturnType
   return {
     directory,
     cautions: checks.map((c) => c.message),
-    evidence: evidence.map(({ id, pins, url, originalTitle, ...e }, i) => {
+    evidence: evidence.map(({ id, pins, url, sourceVersion, originalTitle, ...e }, i) => {
       const sourceRefs = pins
         ?.map(
           (pin) =>
@@ -80,7 +80,9 @@ export function collector(request: LocalRequest, state: Synthesis) {
   // The second tool pass may use shorter terms or request a directory number.
   // Preserve the owner's request for latest snapshots through that pass too.
   const latestOnly = !context.scope.document && !historyRequested(request.question);
-  const included = (e: { latestSaved?: boolean }) => !latestOnly || e.latestSaved !== false;
+  const folder = context.shelf(request.question);
+  const included = (e: { id: string; latestSaved?: boolean }) =>
+    (!latestOnly || e.latestSaved !== false) && (!folder || (!folder.ambiguous && folder.ids.has(e.id)));
   let size = evidence.reduce((n, e) => n + e.text.length, 0);
   const initial =
     plan || request.outline
@@ -134,18 +136,22 @@ export function collector(request: LocalRequest, state: Synthesis) {
       }
     }
   }
-  return { call, append, lookup, checkPins, included };
+  return { call, append, lookup, checkPins, included, folder };
 }
 
 export function collectLocal(
   request: LocalRequest,
   state: Synthesis,
-  { lookup, append, checkPins, included }: ReturnType<typeof collector>,
+  { lookup, append, checkPins, included, folder }: ReturnType<typeof collector>,
 ) {
   const { question, context, progress, plan } = request;
   const { sources } = state;
   const query = retrievalQuery(question);
   let originals = lookup('find_sources', { query });
+  if (folder) {
+    append(originals);
+    return;
+  }
   // A long goal may have low lexical coverage even when it explicitly names a topic.
   // Retry once locally without widening the selected scope.
   if (!originals.length && !anchors(query)) {
@@ -219,7 +225,9 @@ export function assess(
   function note(code: string, message: string) {
     checks.push({ code, message });
   }
-  if (!originals.length) note('no_original', tr('本次没有匹配的原段，暂时无法核对出处。'));
+  if (request.context.shelf(request.question)?.ambiguous)
+    note('ambiguous_shelf', tr('多个目录有相同的末级路径。请先用 list_sources 确认完整目录后再查原文。'));
+  else if (!originals.length) note('no_original', tr('本次没有匹配的原段，暂时无法核对出处。'));
   else if (originals.every((e) => e.via || e.match === 'preview' || e.match === 'title'))
     note('navigation', tr('原段由目录、标题或语义线索定位，请核对是否回答了问题。'));
   if (missing.length && originals.length)

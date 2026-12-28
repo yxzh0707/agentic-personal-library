@@ -946,6 +946,75 @@
   flex: 1;
   color: var(--ink);
 }
+.study-delta {
+  margin: 4px 0 26px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px 20px 12px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.study-delta header,
+.study-delta-row,
+.study-delta-all {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.study-delta header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 9px;
+}
+.study-delta header div {
+  flex: 1 0 min(320px, 100%);
+}
+.study-delta header strong {
+  font-size: 17px;
+}
+.study-delta header p {
+  font-size: 14px;
+  color: var(--body);
+  line-height: 1.65;
+  margin: 6px 0 0;
+}
+.study-delta small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.study-delta > small {
+  display: block;
+  margin-bottom: 12px;
+}
+.study-delta-row,
+.study-delta summary {
+  border-top: 1px solid var(--line);
+  padding: 11px 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.study-delta-row span {
+  flex: 1;
+  min-width: 0;
+}
+.study-delta summary,
+.study-delta-all {
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.study-delta-all {
+  width: fit-content;
+  padding-block: 9px;
+  gap: 3px;
+}
+.study-delta a:hover,
+.study-delta summary:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
 .study-list {
   border-top: 1px solid var(--line);
 }

@@ -5,7 +5,9 @@ import { localData } from './local.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { sourceDirectory, readingStart, type Card } from './reading.ts';
 import { ensure } from './parse.ts';
-import { digest } from './knowledge.ts';
+import { digest, filingGuide, fold } from './knowledge.ts';
+import { sourceVersions } from './projects.ts';
+import { snapshot } from './read-model.ts';
 
 type Step = { title: string; body: string };
 export type Guide = {
@@ -29,6 +31,14 @@ export type Guide = {
 };
 
 export type Sheet = {
+  // Derived locally when a proposal is saved. No historical prose or
+  // removed source IDs are copied into the next edition.
+  update?: {
+    added: number;
+    revised: number;
+    removed: number;
+    sections: { section: number; picks: number[] }[];
+  };
   sources: Record<string, [string, number]>;
   // A path can return to the very same file after a removal or rollback.
   bindings?: Record<string, number>;
@@ -305,15 +315,50 @@ function topicInfo(
           removed: [...old.keys()].filter((id) => !docs.has(id)).length,
         }
       : undefined;
+  // An enrollment change is different from broken evidence. An edition
+  // that only lacks additions can be inspected against its exact old pins.
+  // This copy is never a draft, a review target or an answer source.
+  const prior =
+    changes?.added && !changes.revised && !changes.removed
+      ? compile(db, sheet, path, new Map([...docs].filter(([id]) => old.has(id))))
+      : undefined;
+  const repair = new Set<number>();
+  const anchors = new Map<string, Set<number>>();
+  if (changes && Array.isArray(page?.sections)) {
+    for (const [i, section] of page.sections.entries()) {
+      if (!Array.isArray(section?.refs)) continue;
+      for (const pair of section.refs) {
+        const ref = Array.isArray(pair) ? sheet?.sources?.[pair[0]] : undefined;
+        const doc = Array.isArray(ref) ? docs.get(ref[0]) : undefined;
+        const n = pair?.[1];
+        if (!doc || revised(doc) || !Number.isSafeInteger(n) || n < 1 || n > doc.parts) {
+          repair.add(i + 1);
+          continue;
+        }
+        if (!anchors.has(doc.id)) anchors.set(doc.id, new Set());
+        anchors.get(doc.id)!.add(n);
+      }
+    }
+  }
   const info = {
     path,
     revision,
     sourceCount: docs.size,
+    ...(draft && revision && sheet?.update ? { update: sheet.update } : {}),
     pendingDrafts: material.filter((d) => d.reviewState === 'pending').length,
     pending,
     reviewOnly: !approved,
     status: !active ? 'withdrawn' : !page ? 'missing' : !draft ? 'stale' : approved ? 'approved' : 'draft',
     changes,
+    ...(changes
+      ? {
+          maintenance: {
+            mode: prior ? ('supplement' as const) : ('recheck' as const),
+            affectedSections: [...repair],
+            retained: anchors.size,
+          },
+        }
+      : {}),
     // Only current, visible addresses. An expired synopsis and removed
     // source IDs must not be returned along with the update.
     updates: changes
@@ -336,7 +381,7 @@ function topicInfo(
       material.map((d) => [d.id, d.revision, d.status, d.projectVersion]).sort(),
     ]),
   );
-  return { info, token, draft, sheet };
+  return { info, token, draft, sheet, prior, anchors, cited: new Set(old.keys()) };
 }
 // An approved synthesis may cite raw originals whose individual commentary
 // hasn't been endorsed. Later unreviewed additions must not silently extend it.
@@ -387,6 +432,86 @@ export function studyIndex(db: DatabaseSync, dir: string, all = sourceDirectory(
   }
   return { get, view, list, tree };
 }
+// This is a read model over live sources, not another queue. It deliberately
+// omits earlier prose, removed addresses and unreviewed interpretations.
+type ChangeScope = { project?: string; id?: string; topic?: string };
+export function studyChanges(db: DatabaseSync, dir: string, filter: ChangeScope = {}) {
+  return snapshot(db, () => readChanges(db, dir, filter));
+}
+function readChanges(db: DatabaseSync, dir: string, { project, id, topic }: ChangeScope) {
+  const all = sourceDirectory(db, dir);
+  const source =
+    id === undefined
+      ? undefined
+      : all.find((d) => d.id === id && !d.superseded && (!project || d.linked?.project === project));
+  ensure(id === undefined || source, '该原件不在可用范围');
+  const index = studyIndex(db, dir, all);
+  const versions = project ? sourceVersions(db, project) : undefined;
+  const within = (path: string) => !topic || path === topic || path.startsWith(topic + '/');
+  const entries = [];
+  const names: string[] = [];
+  const first = readingStart(db);
+  for (const [path, docs] of index.tree) {
+    if (!within(path)) continue;
+    if (project && ![...docs.values()].every((d) => d.linked?.project === project)) continue;
+    const { info, cited } = index.get(path);
+    if (versions && [...cited].some((key) => !versions.has(key))) continue;
+    if (
+      source &&
+      !docs.has(source.id) &&
+      !cited.has(source.id) &&
+      info.status !== 'withdrawn' &&
+      cited.size &&
+      [...docs.values()].every((d) => d.linked?.project === source.linked?.project)
+    )
+      names.push(path);
+    if (!info.changes || !info.maintenance || !info.updates) continue;
+    const moved = [...info.updates.added, ...info.updates.revised];
+    if (id && !moved.includes(id) && !(cited.has(id) && !docs.has(id))) continue;
+    const { revision, sourceCount, changes, maintenance } = info;
+    const sample = id && moved.includes(id) ? id : !id ? moved[0] : undefined;
+    const doc = sample && docs.get(sample);
+    entries.push({
+      path,
+      revision,
+      sourceCount,
+      changes,
+      ...maintenance,
+      ...(doc ? { first: { id: doc.id, revision: doc.revision, part: first(doc.id) } } : {}),
+    });
+  }
+  entries.sort(
+    (a, b) =>
+      Number(a.mode === 'supplement') - Number(b.mode === 'supplement') ||
+      a.sourceCount - b.sourceCount ||
+      a.path.localeCompare(b.path),
+  );
+  // A named concept outside a document's filing path is only a lead.
+  // Match original turns, never tags, generated text, notes or instructions.
+  const mentions: { path: string; part: number }[] = [];
+  if (id && names.length) {
+    const match = filingGuide([], names);
+    const seen = new Set<string>();
+    const rows = db.prepare(
+      "SELECT n,text FROM parts WHERE item=? AND role NOT IN ('system','tool') ORDER BY n",
+    );
+    for (const row of rows.iterate(id)) {
+      for (const path of match(fold(String(row.text)), [])) {
+        if (seen.has(path)) continue;
+        seen.add(path);
+        mentions.push({ path, part: Number(row.n) });
+        if (mentions.length === 8) break;
+      }
+      if (mentions.length === 8) break;
+    }
+  }
+  return {
+    navigationOnly: true,
+    items: entries,
+    ...(source ? { source: { id: source.id, revision: source.revision }, mentions } : {}),
+  };
+}
+
 // Local, versioned reading order. Rebuilt on demand even without an editor
 // or an LLM. It never increments, republishes or replaces an editorial study.
 export function studyUpdates(db: DatabaseSync, dir: string, path: string) {
@@ -400,6 +525,7 @@ export function studyUpdates(db: DatabaseSync, dir: string, path: string) {
     state: info.status,
     navigationOnly: true,
     changes: info.changes,
+    ...(info.maintenance ? { maintenance: info.maintenance } : {}),
     documents: [...docs.values()]
       .sort((a, b) => rank(a.id) - rank(b.id) || b.created.localeCompare(a.created))
       .map((d) => ({

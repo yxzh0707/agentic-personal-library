@@ -11,69 +11,140 @@ const deepLink = (p, to) => linkTo(p.path) + '?rev=' + p.info.revision + '&' + t
 const reader = (d, n) => '#read/' + d.id + (n ? '/text/' + n : '');
 const partLabel = (d, r) =>
   d.video && r.time ? r.time : d.kind === 'code' || d.clipping ? r.location : tr('第 {0} 段', r.part);
-const label = (d, r) =>
-  `${d.kind === 'code' || (d.kind === 'web' && !d.video && !d.handle) ? d.label.split(' · ')[0].slice(0, 32) : author(d)} · ${partLabel(d, r)}`;
+const label = (d, r) => {
+  const name = !d.handle && !d.video ? Array.from(d.label).slice(0, 32).join('') : author(d);
+  return `${name} · ${partLabel(d, r)}`;
+};
 const stateName = ({ info }) =>
   ({
     approved: tr('已审核'),
     draft: tr('待审阅'),
     missing: tr('待整理'),
     stale: tr('来源有变化'),
+    previous: tr('上版对照'),
     withdrawn: tr('已撤回'),
   })[info.status];
 const quoteArg = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
 function studyAction(p) {
+  if (p.info.status === 'previous') return '';
   if (p.draft || p.info.status === 'withdrawn') return reviewButtons(p, 'study');
   return `<button class="quiet study-command" data-command="${esc('./library synthesize ' + quoteArg(p.path))}" title="${tr('运行时会把所选主题的原文片段发送给 已接入的 Agent')}">${icon('copy', 14)}${tr('复制整理命令')}</button>`;
 }
 const placeName = (atlas, path) => atlas.locate(path)?.label || path.split('/').join(' / ');
+
+function changeCounts({ added, revised, removed }) {
+  return [
+    added && tr('新增 {0} 份', added),
+    revised && tr('修订 {0} 份', revised),
+    removed && tr('移出 {0} 份', removed),
+  ]
+    .filter(Boolean)
+    .join(tr('、'));
+}
+export function changeBrief({ items, source, mentions, total, next }) {
+  return `<section class="brief-view wiki-check" aria-label="${tr('专题变动')}">
+    <div class="brief-head"><strong>${tr('专题变动')}</strong><small>${tr('{0} 个专题', total)}</small></div>
+    ${
+      total
+        ? items
+            .map(
+              (item) => `<button class="study-delta-row" data-open-study="${esc(item.path)}">
+      <span>${esc(item.path)}<small>${changeCounts(item.changes)} · ${item.mode === 'supplement' ? tr('可对照上版') : tr('需复核')}</small></span>${icon('next', 14)}
+    </button>`,
+            )
+            .join('')
+        : `<p>${tr('当前范围内没有受影响的已有专题。')}</p>`
+    }
+    ${next ? `<button class="quiet" data-more-studies="${next}">${tr('下一批')}</button>` : ''}
+    ${
+      mentions?.length
+        ? `<p class="brief-note">${tr('原文还提到以下专题。点击核对原段，归类和结论均未改变。')}</p>
+      ${mentions.map(({ path, part }) => `<button class="study-delta-row" data-read-pin="${source.id}" data-rev="${source.revision}" data-pin="${part}"><span>${esc(path)}</span><small>${tr('第 {0} 段', part)}</small></button>`).join('')}`
+        : ''
+    }
+  </section>`;
+}
+function changeNote(info) {
+  const { mode, retained, affectedSections } = info.maintenance;
+  if (mode === 'supplement') return tr('原有 {0} 份资料的引用仍可核对。新增内容尚未纳入上版。', retained);
+  if (affectedSections.length)
+    return tr('上版第 {0} 节的依据已变化。已隐藏旧稿，请先核对现有原件。', affectedSections.join(tr('、')));
+  return tr('目录已更新，旧综合已隐藏。请回到原件核对变动。');
+}
+function revisionSummary(page) {
+  const u = page.info.update;
+  if (!u || !page.info.reviewOnly) return '';
+  return `<section class="study-delta study-revision">
+    <strong>${tr('本次更新')} · ${changeCounts(u)}</strong>
+    ${
+      u.sections.length
+        ? `<p>${tr('新增或修订的原件用在以下章节')}</p>
+      ${u.sections.map(({ section: part }) => `<a class="study-delta-row" href="${deepLink(page, 'part=' + part)}"><small>${part}</small><span>${esc(page.draft.sections[part - 1].heading)}</span>${icon('next', 14)}</a>`).join('')}`
+        : ''
+    }
+    <small>${tr('章节链接只标出原件变化。批准会采纳整份专题。')}</small>
+    </section>`;
+}
+function updatePanel(page, byId, online) {
+  const { updates, changes } = page.info;
+  if (!updates) return '';
+  const rows = [...updates.added, ...updates.revised].map((id, i) => {
+    const doc = byId.get(id);
+    if (!doc) return '';
+    return `<a class="study-delta-row" href="${reader(doc)}"><small>${i < updates.added.length ? tr('新增') : tr('修订')}</small><span>${esc(doc.label)}</span>${icon('next', 14)}</a>`;
+  });
+  const action = online
+    ? `<button class="secondary" data-ask-topic="${esc(page.path)}" data-update-study>${icon('refresh', 15)}${tr('让助手更新专题')}</button>`
+    : studyAction(page);
+  const total = rows.length;
+  return `<section class="study-delta" aria-label="${tr('专题变动')}">
+    <header><div><strong>${changeCounts(changes)}</strong>
+    <p>${changeNote(page.info)}</p></div>${action}</header>
+    ${online ? `<small>${tr('点击后把本主题的原文选段交给接入的 Agent。先预览，由你决定是否保存草稿。')}</small>` : ''}
+    ${rows.slice(0, 3).join('')}
+    ${total > 3 ? `<details><summary>${tr('再看 {0} 份变动原件', total - 3)}</summary>${rows.slice(3).join('')}</details>` : ''}
+    <a class="study-delta-all" href="#wiki/${encodeURIComponent(page.path)}">${tr('查看当前全部原件')} ${icon('next', 12)}</a>
+    </section>`;
+}
 function directory(main, pages, atlas) {
   const review = location.hash === '#study?pending';
+  const updates = location.hash === '#study?updates';
   const pending = pages.filter((p) => p.info.status === 'draft');
+  const changed = pages.filter((p) => p.info.maintenance);
   const list = pages
-    .filter((p) => !review || p.info.status === 'draft')
-    .sort(
-      (a, b) =>
-        Number(b.info.guided) - Number(a.info.guided) ||
-        b.info.sourceCount - a.info.sourceCount ||
-        a.path.localeCompare(b.path, locale),
+    .filter((p) => (updates ? p.info.maintenance : !review || p.info.status === 'draft'))
+    .sort((a, b) =>
+      updates
+        ? Number(b.info.maintenance.mode === 'recheck') - Number(a.info.maintenance.mode === 'recheck') ||
+          a.info.sourceCount - b.info.sourceCount
+        : Number(b.info.guided) - Number(a.info.guided) ||
+          b.info.sourceCount - a.info.sourceCount ||
+          a.path.localeCompare(b.path, locale),
     );
   main.innerHTML = `<div class="study index-study"><h1>${tr('专题研读')} <small>${list.length}</small></h1>
- <p>${tr('把同一主题的多份原文串成一条学习路径。先弄清要解决的问题，再跟着案例看证据，最后尝试应用。待审稿供你核对，只有审核通过的版本能用于正式问答。')}</p>
+ <p>${updates ? tr('只列已有研读稿且来源发生变化的专题。先看变动的原件，需要时再更新。') : tr('把同一主题的多份原文串成一条学习路径。先弄清要解决的问题，再跟着案例看证据，最后尝试应用。待审稿供你核对，只有审核通过的版本能用于正式问答。')}</p>
  <div class="study-filters">
  <nav class="study-editions study-filter" aria-label="${tr('筛选专题')}">
-   <a href="#study" ${review ? '' : 'aria-current="page"'}>${tr('全部')} ${pages.length}</a>
+   <a href="#study" ${review || updates ? '' : 'aria-current="page"'}>${tr('全部')} ${pages.length}</a>
+   <a href="#study?updates" ${updates ? 'aria-current="page"' : ''}>${tr('有变动')} ${changed.length}</a>
    <a href="#study?pending" ${review ? 'aria-current="page"' : ''}>${tr('待审阅')} ${pending.length}</a>
  </nav>
  ${list.length ? `<label class="study-search">${icon('search', 16)}<input type="search" maxlength="100" placeholder="${tr('筛选专题或领域')}" aria-label="${tr('筛选专题或领域')}" data-filter-study></label>` : ''}
  </div>
  <p class="no-study" hidden>${tr('没有匹配的专题。')}</p>
+ ${updates && !list.length ? `<p>${tr('已有研读稿没有需要核对的来源变动。')}</p>` : ''}
  ${review && !list.length ? `<p>${tr('当前没有待审专题。')}</p>` : ''}
  <div class="study-list">${list
    .map((p) => {
      const { info, draft } = p;
      const title = draft?.guide?.headline || placeName(atlas, p.path).split(' / ').at(-1);
-     const { added, revised, removed } = info.changes || {};
-     const changed = [
-       added && tr('新增 {0} 份', added),
-       revised && tr('修订 {0} 份', revised),
-       removed && tr('移出 {0} 份', removed),
-     ].filter(Boolean);
-     const desc =
-       draft?.guide?.takeaway ||
-       draft?.intro ||
-       (info.status === 'stale'
-         ? tr(
-             '来源已变动{0}。旧稿已隐藏，请核对当前资料并重新整理。',
-             changed.length ? '（' + changed.join(tr('、')) + '）' : '',
-           )
-         : '');
-     return `<article class="study-entry"><a href="${draft || p.published ? linkTo(p.path) : '#wiki/' + encodeURIComponent(p.path)}">
+     const desc = info.maintenance ? changeNote(info) : draft?.guide?.takeaway || draft?.intro || '';
+     return `<article class="study-entry"><a href="${draft || p.published || info.maintenance ? linkTo(p.path) : '#wiki/' + encodeURIComponent(p.path)}">
    <div class="study-type" title="${esc(p.path)}">${icon(draft?.guide ? 'book' : 'stack', 15)}${esc(placeName(atlas, p.path))}</div>
-   ${title === p.path && !draft ? '' : `<h2>${esc(title)} ${icon('next', 17)}</h2>`}${desc ? `<p>${esc(desc)}</p>` : ''}</a>
-   <footer><span>${tr('{0} 份资料', info.sourceCount)} · ${stateName(p)}${info.coverage === 'selected' ? ` · ${tr('选段')}` : ''}</span>
+   ${title === p.path && !draft && !info.maintenance ? '' : `<h2>${esc(title)} ${icon('next', 17)}</h2>`}${desc ? `<p>${esc(desc)}</p>` : ''}</a>
+   <footer><span>${info.maintenance ? changeCounts(info.changes) : tr('{0} 份资料', info.sourceCount) + ' · ' + stateName(p)}${info.coverage === 'selected' ? ` · ${tr('选段')}` : ''}</span>
      ${p.published ? `<a class="edition-link" href="${editionLink(p)}">${tr('生效中 · 第 {0} 版', p.published.info.revision)}</a>` : ''}
-     ${studyAction(p)}</footer></article>`;
+     ${info.maintenance ? `<a class="edition-link" href="${linkTo(p.path)}">${tr('查看变动')} ${icon('next', 13)}</a>` : studyAction(p)}</footer></article>`;
    })
    .join('')}</div></div>`;
   const field = $('[data-filter-study]', main);
@@ -202,7 +273,7 @@ function download(text, name) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
 }
-function inspect(d, r) {
+function inspect(d, r, comparison) {
   const note = d.video && clipNote(d, r.time);
   return `<div class="evidence-head"><span>${icon(d.video ? 'video' : 'quote', 17)}${d.video ? tr('原片摘录') : d.clipping ? esc(r.location) : tr('原文摘录')}</span><span class="badge ${d.status}">${statusName(d)}</span></div>
   <h3>${esc(d.label)}</h3>
@@ -212,13 +283,15 @@ function inspect(d, r) {
   ${note ? `<div class="reading-comment"><b>${tr('研读说明')}</b><p>${esc(note)}</p></div>` : ''}
   <div class="jump-row">${d.video ? timeLink(d, r.time) : ''}<a class="quiet" rel="noopener" href="${reader(d, r.part)}">${d.video ? tr('查看时间轴') : d.kind === 'code' ? tr('定位原代码') : tr('定位原段落')} ${icon('book', 15)}</a></div>
   ${d.video ? `<small>${tr('点击时间可复制原片对应时间点的链接')}</small>` : d.href ? `<a class="study-ref source-link" rel="noopener noreferrer" href="${esc(d.href)}">${tr('来源链接')} ${icon('link', 13)}</a>` : ''}
-  ${reviewButtons(d)}`;
+  ${comparison ? '' : reviewButtons(d)}`;
 }
-async function study(main, path, docs, atlas) {
+async function study(main, path, docs, atlas, online) {
   main.innerHTML = `<div class="empty" id="loading-study">${spin()}${tr('正在读取专题')}</div>`;
   const pending = $('#loading-study', main);
   try {
-    const { pages, docs: wikiDocs } = await api('wiki?study=' + encodeURIComponent(path || ''));
+    const { pages, docs: wikiDocs } = await api(
+      'wiki?study=' + encodeURIComponent(path || '') + (path ? '&compare' : ''),
+    );
     if (!pending.isConnected) return;
     const byId = new Map(docs.map((d) => [d.id, d]));
     if (
@@ -245,9 +318,23 @@ async function study(main, path, docs, atlas) {
       bindCommands();
       return;
     }
-    const selected = available.find((p) => p.path === path);
-
-    if (!selected) {
+    const selected = pages.find((p) => p.path === path);
+    if (
+      selected?.info.maintenance &&
+      !selected.published &&
+      !selected.previous &&
+      !location.hash.includes('?')
+    ) {
+      main.innerHTML = `<div class="study index-study">
+        <nav class="study-trail"><a href="#study?updates">← ${tr('有变动')}</a></nav>
+        <h1>${esc(placeName(atlas, path))}</h1>
+        ${updatePanel(selected, byId, online)}
+        </div>`;
+      bindCommands();
+      return;
+    }
+    if (selected?.previous) available.push(selected);
+    if (!selected || !available.includes(selected)) {
       main.innerHTML = empty(
         'book',
         path ? tr('这个专题暂无可用综述') : tr('还没有专题研读稿'),
@@ -264,7 +351,11 @@ async function study(main, path, docs, atlas) {
     const usePublished =
       selected.published &&
       (!selected.draft || query.get('rev') === String(selected.published.info.revision));
-    const p = usePublished ? { path: selected.path, ...selected.published } : selected;
+    const p = usePublished
+      ? { path: selected.path, ...selected.published }
+      : selected.previous
+        ? { path: selected.path, ...selected.previous }
+        : selected;
     const part = Number(query.get('part'));
     const useIndex = p.draft.guide?.applications.findIndex((a) => a.label === query.get('use')) ?? -1;
     if (
@@ -316,9 +407,11 @@ async function study(main, path, docs, atlas) {
     main.innerHTML = `<div class="study">
     <div class="study-top">
      <label>${icon('book', 19)}${tr('专题研读')}<select id="study-select" aria-label="${tr('选择研读专题')}">${available.map((o) => `<option value="${esc(o.path)}" ${o === selected ? 'selected' : ''}>${esc(placeName(atlas, o.path))}</option>`).join('')}</select></label>
-     <button id="study-save" class="secondary">${icon('download', 16)}${tr('导出研读稿')}</button>
+     ${selected.previous ? `<small>${tr('上版对照')}</small>` : `<button id="study-save" class="secondary">${icon('download', 16)}${tr('导出研读稿')}</button>`}
     </div>
     ${trail(p, available, atlas)}
+    ${updatePanel(selected, byId, online)}
+    ${revisionSummary(p)}
     ${
       selected.published
         ? `<nav class="study-editions" aria-label="${tr('专题版本')}">
@@ -346,9 +439,12 @@ async function study(main, path, docs, atlas) {
        <h2><span>${String(i + 1).padStart(2, '0')}</span>${esc(s.heading.replace(/^\d+[　\s]+/, ''))}<button type="button" class="quiet part-link" title="${tr('复制本节链接')}" aria-label="${tr('复制第 {0} 节链接', i + 1)}" data-location="part=${i + 1}">${icon('link', 16)}</button></h2>
        <p>${prose(s.body, pages)}</p>
        <div class="proofs">${s.refs
-         .map((r) => {
+         .map((r, j) => {
            const d = byId.get(r.id);
-           return `<button class="proof" data-proof="${refs.findIndex((x) => key(x) === key(r))}" aria-expanded="false" title="${esc(d.label + ' · ' + r.location)}">${icon(d.video ? 'video' : 'quote', 15)}${esc(label(d, r))}</button>`;
+           const changed =
+             p.info.reviewOnly &&
+             p.info.update?.sections.find((c) => c.section === i + 1)?.picks.includes(j + 1);
+           return `<button class="proof" ${changed ? 'data-changed' : ''} data-proof="${refs.findIndex((x) => key(x) === key(r))}" aria-expanded="false" title="${esc(d.label + ' · ' + r.location)}">${icon(d.video ? 'video' : 'quote', 15)}${changed ? tr('有变动') + ' · ' : ''}${esc(label(d, r))}</button>`;
          })
          .join('')}</div></section>`,
        )
@@ -369,7 +465,8 @@ async function study(main, path, docs, atlas) {
       btn.onclick = () => copy(location.origin + '/' + deepLink(p, btn.dataset.location));
     });
     $('#study-select', main).onchange = (e) => (location.hash = linkTo(e.target.value));
-    $('#study-save', main).onclick = () => download(markdown(p, byId, refs, sourceTitle, stats), p.path);
+    if (!selected.previous)
+      $('#study-save', main).onclick = () => download(markdown(p, byId, refs, sourceTitle, stats), p.path);
     $('#study-top', main).onclick = () => (main.scrollTop = 0);
     const buttons = $$('.proof', main),
       viewer = $('#proof-view', main),
@@ -386,7 +483,7 @@ async function study(main, path, docs, atlas) {
       const r = refs[Number(active.dataset.proof)],
         d = byId.get(r.id);
       active.setAttribute('aria-expanded', 'true');
-      viewer.innerHTML = inspect(d, r);
+      viewer.innerHTML = inspect(d, r, selected.previous);
       $$('[data-source-id]', main).forEach((a) =>
         a.classList.toggle('referenced', a.dataset.sourceId === r.id),
       );
@@ -401,7 +498,7 @@ async function study(main, path, docs, atlas) {
     bindGuide(main, (btn) => show(btn, false));
     buttons.forEach((btn) => (btn.onclick = () => show(btn, true)));
     const resize = () => {
-      if (side.isConnected) show(active ?? buttons[0], false);
+      if (side.isConnected) show(active ?? $('.proof[data-changed]', main) ?? buttons[0], false);
     };
     const columns = new ResizeObserver(() => {
       const next = frame.clientWidth <= 1050;
@@ -423,7 +520,7 @@ async function study(main, path, docs, atlas) {
       const target = part ? $$('.study-section', main)[part - 1] : $('#guide-uses', main);
       if (part) {
         if (notes) notes.open = true;
-        show($('.proof', target), false);
+        show($('.proof[data-changed]', target) ?? $('.proof', target), false);
       } else $$('[data-use]', main)[useIndex].click();
       target.tabIndex = -1;
       target.focus({ preventScroll: true });

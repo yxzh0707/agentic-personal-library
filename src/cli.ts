@@ -1,5 +1,5 @@
 import { errorMessage, tr, sourceLocation } from './locale.ts';
-import { legacyProject, snapshots } from './projects.ts';
+import { legacyProject, projectId, snapshots } from './projects.ts';
 import { agentInput, agentSource, captureSource, findX, requests, queueRequest } from './agent-input.ts';
 import { uploadLimit } from './intake.ts';
 import { readFileSync, statSync } from 'node:fs';
@@ -89,6 +89,7 @@ const usage = [
     '  ./library inspect study [主题] [--approved] [--brief | --part 章节 | --use 应用 | --history]    专题目录、导读和依据',
   ),
   tr('  ./library inspect study 主题 --prepare [--full]    只取本轮原文与版本'),
+  tr('  ./library inspect study 主题 --sources ID,ID    在当前专题核对指定原件，不生成提案令牌'),
   tr('  ./library propose study 主题 --token 版本 [--full] < 专题.json    校验后仅保存草稿'),
   tr('  ./library review study 主题             在本人终端逐份审阅，再独立决定是否采用综合'),
   tr('  ./library review published 主题         仅查看或撤回正在使用的已审版本'),
@@ -107,7 +108,7 @@ const usage = [
   tr('  ./library embed                         增量索引普通资料的短描述、主题与已审经验'),
   tr('  ./library embed --passages              另行索引正式来源的原段'),
   tr('  ./library inspect clusters --navigation 查看导航关联、候选主题和新分组'),
-  tr('  ./library inspect study 主题 --updates   查看当前目录与来源变动'),
+  tr('  ./library inspect study [主题] --updates   不填主题时只列需要更新的专题'),
   tr('  ./library principles --scope 项目名称'),
   tr('  ./library review [ID]                   仅本人在终端审阅'),
   tr('  ./library review cluster 分组令牌'),
@@ -116,6 +117,8 @@ const usage = [
   tr('  ./library experience < 经验.json      只提交经验草稿'),
   tr('  ./library experiences                 查看当前经验及待审提案'),
   tr('  ./library review experience ID        交互审核经验'),
+  tr('  ./library review trial grant 来源项目 经验编号 目标项目 小时数    授权一次试用，限 1 到 168 小时'),
+  tr('  ./library review trial list | check 试用编号 | revoke 试用编号    列出、核对或终止试用'),
   tr('  除审批和导出原件外，命令均可加 --json。'),
 ].join('\n');
 
@@ -153,6 +156,7 @@ const { positionals, values: v } = parseArgs({
     asset: { type: 'string' },
     batch: { type: 'boolean' },
     brief: { type: 'boolean' },
+    sources: { type: 'string' },
     prepare: { type: 'boolean' },
     full: { type: 'boolean' },
     approved: { type: 'boolean' },
@@ -187,7 +191,7 @@ async function stdin(max: number) {
   }
   return Buffer.concat(chunks);
 }
-async function run(db: DatabaseSync) {
+function validateOptions() {
   const options: Record<string, string[]> = {
     tools: ['project'],
     tool: ['project'],
@@ -200,7 +204,7 @@ async function run(db: DatabaseSync) {
     propose: ['token', 'batch', ...(args[0] === 'study' ? ['full'] : [])],
     original: ['asset'],
     inbox: ['html'],
-    study: ['part', 'use', 'brief', 'prepare', 'approved', 'history', 'full', 'updates'],
+    study: ['part', 'use', 'brief', 'prepare', 'approved', 'history', 'full', 'updates', 'sources'],
     clusters: ['navigation'],
     embed: ['passages'],
     read: ['part', 'limit'],
@@ -226,6 +230,12 @@ async function run(db: DatabaseSync) {
   for (const key of Object.keys(v)) {
     ensure(key === 'json' || options[command]?.includes(key), '当前命令不支持 --' + key);
   }
+}
+function toolBinding() {
+  ensure(!args.length, '请从标准输入提供工具调用');
+  return { readOnly: inspect, project: v.project === undefined ? undefined : projectId(v.project) };
+}
+async function run(db: DatabaseSync) {
   const [id] = args;
   const limit = Number(v.limit ?? 5);
   const from = Number(v.part ?? 1);
@@ -300,18 +310,15 @@ async function run(db: DatabaseSync) {
       }
       return show(data);
     }
-    case 'tools':
     case 'tool': {
-      ensure(!args.length, '请从标准输入提供工具调用');
-      const { agentManifest, runAgentTool, maxToolBytes } = await import('./agent-actions.ts');
-      const { projectId } = await import('./projects.ts');
-      const binding = {
-        readOnly: inspect,
-        project: v.project === undefined ? undefined : projectId(v.project),
-      };
-      if (command === 'tools') return show(agentManifest(binding));
+      const { runAgentTool } = await import('./agent-actions.ts');
+      const { contractLimits } = await import('./agent-protocol.ts');
+      const { maxToolBytes } = await import('./tool-contract.ts');
+      const binding = toolBinding();
       const input = JSON.parse(
-        new TextDecoder('utf-8', { fatal: true }).decode(await stdin(inspect ? 32768 : maxToolBytes)),
+        new TextDecoder('utf-8', { fatal: true }).decode(
+          await stdin(inspect ? contractLimits.inspectBytes : maxToolBytes),
+        ),
       );
       return show(await runAgentTool(db, home(), input, binding));
     }
@@ -609,8 +616,15 @@ async function run(db: DatabaseSync) {
     }
     case 'study': {
       const { reviewTopic, studyList, studyUpdates } = await import('./wiki.ts');
-      const { studyPacket, studyHistory } = await import('./studies.ts');
+      const { studyPacket, studyHistory, studySources } = await import('./studies.ts');
       ensure(inspect && args.length <= 1, '请用 ./library inspect study [专题路径]');
+      if (v.sources !== undefined) {
+        ensure(
+          id?.trim() && Object.keys(v).every((key) => key === 'sources' || key === 'json'),
+          '请指定专题路径，--sources 只能与 --json 一起使用',
+        );
+        return show(studySources(db, home(), id, v.sources));
+      }
       const modes = [v.part, v.use, v.brief, v.prepare, v.history, v.updates].filter(
         (t) => t !== undefined,
       );
@@ -621,6 +635,10 @@ async function run(db: DatabaseSync) {
         '只选一种查看方式。--full 仅用于 --prepare，正式读取不能生成或查看历史草稿',
       );
       if (!args.length) {
+        if (v.updates) {
+          const { studyChanges } = await import('./study-index.ts');
+          return show(studyChanges(db, home()));
+        }
         ensure(!modes.length, '请指定专题路径');
         return show(studyList(db, home(), v.approved));
       }
@@ -916,12 +934,19 @@ async function main() {
     }
     return show({ node: process.versions.node, home: home(), model });
   }
-  const db = openVault(home(), command === 'init', inspect || command === 'tools');
+  validateOptions();
+  // A client can negotiate support before creating or opening any vault.
+  if (command === 'tools') {
+    const { agentManifest } = await import('./tool-contract.ts');
+    return show(agentManifest(toolBinding()));
+  }
+  const db = openVault(home(), command === 'init', inspect);
   try {
     await run(db);
     if (
       !inspect &&
       command !== 'embed' &&
+      !(command === 'review' && args[0] === 'trial') &&
       !v['reading-only'] &&
       hasNavigation(db) &&
       Number(db.prepare('SELECT total_changes() AS n').get()?.n)

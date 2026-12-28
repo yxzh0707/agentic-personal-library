@@ -1,5 +1,5 @@
 import { tr, sourceLocation, sourceWarning } from './locale.ts';
-import { guardReading } from './personal.ts';
+import { guardPassages, guardReading } from './personal.ts';
 import { legacyNote, projectLink, projectState } from './projects.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { extname, basename } from 'node:path';
@@ -170,7 +170,9 @@ async function parseInput(db: DatabaseSync, value: unknown) {
     input.linked = projectLink(link.project, link.path ?? fallback);
   }
   guardReading(db, input.bytes);
-  return prepareInput(input);
+  const prepared = await prepareInput(input);
+  guardPassages(db, prepared.parsed.parts);
+  return prepared;
 }
 
 export async function inspectInput(db: DatabaseSync, value: unknown) {

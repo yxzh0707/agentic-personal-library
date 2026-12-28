@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import {
   archiveReading,
@@ -22,7 +23,7 @@ import { checkQuotes, publication, readingText } from '../scripts/verify-quote.t
 import { type Generate, type ModelResult, type Visit } from '../src/agent-model.ts';
 import { research, researchPlan, supportedLead, traceLeads } from '../src/research.ts';
 import { studyList, studyUpdates, scopeFor } from '../src/wiki.ts';
-import { studyPacket, proposeStudy, decideStudy } from '../src/studies.ts';
+import { studyPacket, studySources, proposeStudy, decideStudy } from '../src/studies.ts';
 
 function library(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'library-evidence-'));
@@ -35,6 +36,56 @@ function library(t: TestContext) {
     stage(db, { name: 'record.md', topics: [topic], bytes: Buffer.from(text) });
   return { db, dir, put };
 }
+
+test('scoped originals survive a large topic, keep membership and cannot issue a proposal', async (t) => {
+  const { db, dir } = library(t);
+  const path = 'research/log';
+  const add = (text = 'first fixture') =>
+    stage(db, { bytes: Buffer.from(text), kind: 'code', name: 'fixture.txt', topics: [path] });
+  const packet = (full: boolean) => studyPacket(db, dir, path, full);
+  const { id } = await add();
+  const first = packet(true).documents[0];
+  const big = await add('abcdefghijklmnop\n'.repeat(9500));
+  const other = await stage(db, {
+    bytes: Buffer.from('cross-topic'),
+    name: 'other.txt',
+    kind: 'code',
+    topics: ['different'],
+  });
+  const owner = archiveReading(db, { name: 'isolated.txt', bytes: Buffer.from('owner-fixture') });
+  assert.throws(() => packet(true));
+  const select = (ids: string) => studySources(db, dir, path, ids);
+  const data = select([id, other.id, owner.id].join(','));
+  assert.equal(data.missing, 2);
+  assert.equal(data.documents.length, 1);
+  assert.deepEqual(data.documents[0].parts, first.parts);
+  assert.equal(data.documents[0].revision, first.revision);
+  assert.deepEqual(select(other.id).documents, []);
+  assert.doesNotMatch(JSON.stringify(data), /token|owner-fixture|cross-topic|abcdefg/);
+  assert.throws(() => select(big.id));
+  const run = (...flags: string[]) =>
+    spawnSync('./library', ['inspect', 'study', path, '--sources', id, '--json', ...flags], {
+      env: { ...process.env, LIBRARY_HOME: dir },
+      encoding: 'utf8',
+      timeout: 15000,
+    });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), JSON.parse(JSON.stringify(select(id))));
+  for (const flag of ['--prepare', '--full', '--updates', '--approved', '--history']) {
+    assert.notEqual(run(flag).status, 0);
+  }
+  for (const bad of [
+    '',
+    id + ',' + id,
+    'unknown',
+    '../x',
+    id + ',',
+    Array.from({ length: 33 }, (_, i) => i.toString().padStart(20, '0')).join(','),
+  ]) {
+    assert.throws(() => select(bad));
+  }
+});
 
 const out = (data: unknown): ModelResult => ({ data, queries: [], visits: [] });
 async function turn(bot: ReturnType<typeof assistant>, request: Record<string, unknown>) {

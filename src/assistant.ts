@@ -15,6 +15,7 @@ import { AnswerIssue, respond, type Reply, type LastTurn, type Synthesis } from 
 import { requestIndexRefresh } from './query.ts';
 import { localBrief } from './brief.ts';
 import { auditPacket, auditPlan, saveAudit } from './audit.ts';
+import { groupingPacket, groupingPlan, saveGroups } from './clusters.ts';
 import { type Plan, type Round, channels, researchPlan, roundLimit } from './research.ts';
 import {
   filterReflection,
@@ -27,7 +28,7 @@ import {
   saveReflection,
 } from './reflection.ts';
 
-type Mode = 'ask' | 'outline' | 'research' | 'organize' | 'study' | 'reflect' | 'audit';
+type Mode = 'ask' | 'outline' | 'research' | 'organize' | 'study' | 'reflect' | 'audit' | 'grouping';
 type Job = {
   id: string;
   mode: Mode;
@@ -42,6 +43,7 @@ type Job = {
   plan?: Plan;
   limit?: number;
   audit?: ReturnType<typeof auditPlan>;
+  grouping?: ReturnType<typeof groupingPlan>;
   seed?: Reply;
   controller: AbortController;
   status: 'running' | 'done' | 'failed' | 'stopped';
@@ -141,6 +143,7 @@ export function assistant(
     active: !!(running(true) || running(false)),
     activeReflection: running(true)?.id,
     activeAudit: running(false)?.mode === 'audit' ? running(false)?.id : undefined,
+    activeGrouping: running(false)?.mode === 'grouping' ? running(false)?.id : undefined,
     reflection: reflectionInfo(db),
     observations: observations(db, true),
   });
@@ -208,7 +211,29 @@ export function assistant(
     }
     try {
       let result: Reply;
-      if (j.mode === 'audit') {
+      if (j.mode === 'grouping') {
+        let remaining = j.grouping!;
+        const total = remaining.length;
+        while (remaining.length) {
+          signal.throwIfAborted();
+          const packet = groupingPacket(db, dir, {}, remaining)!;
+          progress(
+            tr(
+              '已整理 Wiki 分组 {0}/{1}，正在核对 {2} 份原件。',
+              total - remaining.length,
+              total,
+              packet.items.length,
+            ),
+          );
+          const { data } = await run('grouping', packet.prompt, signal, progress);
+          signal.throwIfAborted();
+          writer((w) => saveGroups(w, dir, packet, data));
+          const done = new Set(packet.items.map((r) => r.id));
+          remaining = remaining.filter((r) => !done.has(r.id));
+        }
+        result = say(tr('已更新 {0} 份原件的 Wiki 分组。原文和审核状态未变。', total));
+        progress(result.paragraphs[0].text);
+      } else if (j.mode === 'audit') {
         let remaining = j.audit!;
         const total = remaining.length;
         let issues = 0;
@@ -274,6 +299,17 @@ export function assistant(
       } else if (j.mode === 'study') {
         const path = j.scope.topic!;
         const packet = studyPacket(db, dir, path);
+        if (packet.delta) {
+          const { added, revised, removed } = packet.delta.changes;
+          progress(
+            tr(
+              '更新专题 · 新增 {0} 份，修订 {1} 份，移出 {2} 份。重新核对保留的原段。',
+              added,
+              revised,
+              removed,
+            ),
+          );
+        }
         progress(
           tr('核对 ') +
             packet.documents.length +
@@ -364,7 +400,7 @@ export function assistant(
         });
       }
       signal.throwIfAborted();
-      if (j.mode !== 'reflect' && j.mode !== 'audit') context.assertCurrent();
+      if (j.mode !== 'reflect' && j.mode !== 'audit' && j.mode !== 'grouping') context.assertCurrent();
       await collect(result);
       signal.throwIfAborted();
       if (j.archiveError) context.assertCurrent();
@@ -397,7 +433,7 @@ export function assistant(
     // A goal alone can only prepare a plan. Live search requires a separate public brief.
     const mode = input.mode === 'research' && input.plan === undefined ? 'outline' : (input.mode as Mode);
     ensure(
-      ['ask', 'outline', 'research', 'organize', 'study', 'reflect', 'audit'].includes(mode),
+      ['ask', 'outline', 'research', 'organize', 'study', 'reflect', 'audit', 'grouping'].includes(mode),
       '不支持的助手任务',
     );
     ensure(
@@ -408,7 +444,7 @@ export function assistant(
     // automatic requests from tabs that predate an on-demand restart.
     if (onDemand && mode === 'reflect')
       ensure(input.includeToday === true, '本次启动只接受手动增量处理，请在每日观察中选择处理范围。');
-    if (mode === 'audit') fields(value, ['op', 'mode', 'question', 'items']);
+    if (mode === 'audit' || mode === 'grouping') fields(value, ['op', 'mode', 'question', 'items']);
     else ensure(input.items === undefined, '请核对提交的字段');
     const context = researchTools(
       db,
@@ -496,6 +532,7 @@ export function assistant(
       seed,
       limit: mode === 'outline' ? roundLimit(input.limit) : undefined,
       audit: mode === 'audit' ? auditPlan(db, dir, input.items) : undefined,
+      grouping: mode === 'grouping' ? groupingPlan(db, dir, input.items) : undefined,
       status: 'running',
       trace: [],
       controller: new AbortController(),

@@ -1,5 +1,6 @@
 import { tr } from './locale.ts';
 import {
+  guardPassages,
   guardReading,
   readingKey,
   readingRow,
@@ -573,6 +574,7 @@ export function insertPrepared(db: DatabaseSync, prepared: Prepared, draftCopy?:
   ensure(db.isTransaction, '请在原件事务内写入');
   const { id, name, note, url, sha, title, parsed, x, input } = prepared;
   guardReading(db, input.bytes);
+  guardPassages(db, parsed.parts);
   if (db.prepare('SELECT id FROM items WHERE id=?').get(id)) {
     const link =
       prepared.linked ??

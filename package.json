@@ -22,6 +22,10 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
-    "test": "node --test test/*.test.ts"
+    "test": "LIBRARY_LANG=zh LIBRARY_REPLY_LANG=auto node --test test/*.test.ts test/*.test.mjs",
+    "demo:agent": "node scripts/agent-example.mjs",
+    "verify:source": "node scripts/verify-source.mjs",
+    "verify": "npm run check && npm test && npm run demo:agent && npm run verify:source",
+    "release:source": "node scripts/package-source.mjs"
   }
 }

@@ -5,11 +5,23 @@ import type { DatabaseSync } from 'node:sqlite';
 import { cliText } from './twitter.ts';
 import { link as xLink } from './x.ts';
 import { digest, topicLabels } from './knowledge.ts';
-import { textInput } from './intake.ts';
+import { textInput, uploadLimit } from './intake.ts';
+import { contractLimits } from './agent-protocol.ts';
 import { ensure, fields, validText } from './parse.ts';
-import { preview, prepareInput, saveInput, tx, getItem, writeEvent, type Input } from './storage.ts';
-import { guardReading } from './personal.ts';
-import { projectRows } from './projects.ts';
+import {
+  preview,
+  prepareInput,
+  insertPrepared,
+  saveInput,
+  tx,
+  getItem,
+  writeEvent,
+  type Input,
+} from './storage.ts';
+import { guardMaterial, guardReading } from './personal.ts';
+import { projectRows, sourceVersion } from './projects.ts';
+import { projectContext } from './feedback.ts';
+import { visible } from './reading.ts';
 
 type Request = { requestId: string; ask: string; url?: string; topics: string[]; project?: string };
 const idOf = (v: unknown) => {
@@ -148,6 +160,7 @@ export function queueRequest(db: DatabaseSync, input: unknown, project?: string)
 }
 function link(db: DatabaseSync, requestId: string, id: string) {
   const task = requests(db, requestId)[0];
+  ensure(visible(db, id), '该原件不在可用范围');
   const source = getItem(db, id);
   if (task.project)
     ensure(
@@ -170,12 +183,24 @@ export function findX(db: DatabaseSync, url: string, note = '', project?: string
     )
     .get(target.id, note.trim(), note.trim(), project ?? null);
   if (!row) return null;
+  ensure(visible(db, String(row.id)), '该原件不在可用范围');
   const item = preview(db, String(row.id));
   ensure(
     !target.handle || item.source?.handle.toLowerCase() === target.handle.toLowerCase(),
     '已有帖号的作者和链接不一致',
   );
   return { ...item, duplicate: true };
+}
+
+async function prepareSource(input: Input) {
+  const prepared = await prepareInput(input);
+  ensure(
+    !(
+      prepared.parsed.parts.length === 1 && /^https?:\/\/\S+$/iu.test(prepared.parsed.parts[0].text.trim())
+    ),
+    '网址没有正文，请作为采集要求提交',
+  );
+  return prepared;
 }
 
 export async function captureSource(db: DatabaseSync, input: Input, requestId?: unknown) {
@@ -189,14 +214,13 @@ export async function captureSource(db: DatabaseSync, input: Input, requestId?: 
     };
   if (task) ensure(task.project === input.linked?.project, '资料与采集要求的项目不一致');
   if (!input.topics?.length && task) input = { ...input, topics: task.topics };
-  const prepared = await prepareInput(input);
-  ensure(
-    !(
-      prepared.parsed.parts.length === 1 && /^https?:\/\/\S+$/iu.test(prepared.parsed.parts[0].text.trim())
-    ),
-    '网址没有正文，请作为采集要求提交',
-  );
-  return saveInput(db, prepared, task ? (id) => link(db, task.requestId, id) : undefined);
+  const prepared = await prepareSource(input);
+  // Deduplication may find a withdrawn record. Validate under the same
+  // transaction as delivery and never expose the old title, topics or id.
+  return saveInput(db, prepared, (id) => {
+    ensure(visible(db, id), '该原件不在可用范围');
+    if (task) link(db, task.requestId, id);
+  });
 }
 
 export async function agentSource(db: DatabaseSync, input: Input, key?: unknown) {
@@ -219,7 +243,10 @@ export async function agentSource(db: DatabaseSync, input: Input, key?: unknown)
       parts: old.parts,
     };
   }
-  const saved = await captureSource(db, input, key);
+  return sourceResult(await captureSource(db, input, key), task?.requestId);
+}
+
+function sourceResult(saved: ReturnType<typeof saveInput>, requestId?: string) {
   return {
     type: 'source',
     id: saved.id,
@@ -232,13 +259,152 @@ export async function agentSource(db: DatabaseSync, input: Input, key?: unknown)
     duplicate: saved.duplicate,
     parts: saved.parts,
     topics: saved.content.topics,
-    requestId: task?.requestId,
+    requestId,
     ...(saved.status === 'pending'
       ? { token: saved.token, next: tr('原文已入库。需要整理时再用 propose 提交草稿，结论须由本人审核。') }
       : {}),
   };
 }
+
+// Single-source counterpart of sync_project. The same project context that
+// the caller inspected must still hold under the writer lock. A lost response
+// is recoverable only for the exact request and its still-current generation.
+export async function conditionalIngest(
+  db: DatabaseSync,
+  data: Record<string, unknown>,
+  linked: NonNullable<Input['linked']>,
+  condition: unknown,
+) {
+  const { context, restore } = fields(condition, ['context', 'restore']);
+  ensure(
+    typeof context === 'string' &&
+      /^[a-f0-9]{64}$/.test(context) &&
+      (restore === undefined || restore === true),
+    '请核对项目写入条件',
+  );
+  fields(data, ['text', 'messages', 'kind', 'name', 'base64', 'title', 'topics', 'note', 'url']);
+  const { requestId: _, ...payload } = Object.hasOwn(data, 'messages') ? conversation(data) : data;
+  const prepared = await prepareSource({ ...textInput(payload), linked });
+  const { id, sha } = prepared;
+  const stale = '项目版本或原件状态已变化，请核对最新交接，不要自动换用新版本重试';
+  // Keep generated, localized filenames and default titles out of the receipt.
+  // The digest binds the canonical bytes, path and submitted metadata, so a
+  // CLI retry over MCP can change language without changing the delivery.
+  const proof = (after: string) =>
+    digest(
+      JSON.stringify([
+        'source.conditional.v1',
+        context,
+        restore === true,
+        id,
+        sha,
+        Object.hasOwn(data, 'messages'),
+        data.name,
+        data.title,
+        data.kind,
+        data.url,
+        data.note,
+        data.topics,
+        after,
+      ]),
+    );
+  return tx(db, () => {
+    guardMaterial(db, { ...linked, data });
+    const before = projectContext(db, linked.project);
+    const head = before.heads.get(linked.path);
+    const known = before.all.get(id);
+    const replayed = before.context !== context;
+    // A missing, rejected or withdrawn head is not a new slot. The ordinary
+    // sync and owner review flows handle those cases separately.
+    ensure(!head || (head.id && before.all.has(head.id) && visible(db, head.id)), stale);
+    if (replayed) {
+      ensure(
+        known?.current &&
+          db
+            .prepare(
+              "SELECT 1 FROM events WHERE item=? AND action='source-receipt' AND json_extract(data,'$.proof')=? LIMIT 1",
+            )
+            .get(id, proof(before.context)),
+        stale,
+      );
+    } else {
+      ensure((!!known && !known.current) === (restore === true), stale);
+    }
+    // insertPrepared also checks protected bytes and individual passages
+    // on duplicates. A replay already points to this id and writes nothing.
+    const stored = insertPrepared(db, prepared);
+    ensure(visible(db, id), stale);
+    const changed = head?.id !== id;
+    const after = changed ? projectContext(db, linked.project) : before;
+    const current = after.all.get(id);
+    ensure(current?.current, stale);
+    if (changed) writeEvent(db, id, 'source-receipt', { proof: proof(after.context) });
+    return {
+      ...sourceResult({ ...stored, ...preview(db, id) }),
+      replayed,
+      sourceVersion: sourceVersion({ ...current, projectVersion: after.heads.get(linked.path)!.seq }),
+    };
+  });
+}
+// A portable, text-only path for explicitly selected messages. Convert one
+// canonical JSON object and let the regular intake/parser handle attribution,
+// deduplication, owner-only checks and the ordinary review lifecycle.
+function conversation(value: unknown) {
+  const v = fields(value, ['messages', 'kind', 'title', 'topics', 'note', 'requestId']);
+  ensure(
+    (v.kind === undefined || v.kind === 'conversation') &&
+      Array.isArray(v.messages) &&
+      v.messages.length >= 1 &&
+      v.messages.length <= contractLimits.messages,
+    '请提供 1 至 10000 条带有说话者和内容的消息',
+  );
+  const identifier = (v: unknown, max: number) =>
+    typeof v === 'string' &&
+    v.trim() &&
+    v.trim() === v &&
+    v.length <= max &&
+    v.isWellFormed() &&
+    !/[\u0000-\u001f\u007f]/u.test(v);
+  const messages = Array.from(v.messages, (item) => {
+    const { role, content, timestamp, turn } = fields(item, ['role', 'content', 'timestamp', 'turn']);
+    ensure(
+      identifier(role, 64) &&
+        typeof content === 'string' &&
+        content.trim() &&
+        content.isWellFormed() &&
+        !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(content) &&
+        (turn === undefined || identifier(turn, 128)) &&
+        (timestamp === undefined ||
+          (typeof timestamp === 'string' &&
+            /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(
+              timestamp,
+            ) &&
+            Number.isFinite(Date.parse(timestamp)) &&
+            new Date(timestamp.slice(0, 10) + 'T00:00:00Z').toISOString().slice(0, 10) ===
+              timestamp.slice(0, 10))),
+      '请核对消息角色、内容、时间和轮次',
+    );
+    return { role, content, timestamp, turn };
+  });
+  const bytes = Buffer.from(JSON.stringify({ messages }));
+  ensure(bytes.length <= uploadLimit, '请选非空文件，单份不超过 12 MiB');
+  return {
+    name: 'conversation.json',
+    kind: 'conversation',
+    base64: bytes.toString('base64'),
+    title: v.title,
+    topics: v.topics,
+    note: v.note,
+    requestId: v.requestId,
+  };
+}
+
 export async function agentInput(db: DatabaseSync, input: unknown, linked?: Input['linked']) {
+  if (input && typeof input === 'object' && Object.hasOwn(input, 'messages')) {
+    // intake - may be invoked directly, outside the tool registry.
+    guardMaterial(db, input);
+    input = conversation(input);
+  }
   const v = fields(input, [
     'ask',
     'url',

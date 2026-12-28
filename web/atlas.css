@@ -1296,6 +1296,83 @@ button.map-core[aria-pressed='true'] .core-info {
 .branch-root {
   padding: 18px var(--gutter) 8px;
 }
+.wiki-uses {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin: 14px 0;
+  padding: 14px 0;
+  border-block: 1px solid var(--line);
+  font-size: 13px;
+}
+.branch-body > .wiki-uses {
+  margin: 8px var(--gutter);
+}
+.wiki-uses > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wiki-uses button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 28px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  text-align: start;
+}
+.wiki-uses select {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  text-overflow: ellipsis;
+  color: var(--body);
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 12px;
+}
+.wiki-uses .usage-chips {
+  justify-content: flex-start;
+  gap: 6px;
+}
+.wiki-uses .usage-chips button {
+  padding: 5px 9px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  color: var(--body);
+}
+.wiki-uses button:hover {
+  color: var(--ink);
+}
+.wiki-uses .usage-chips button:hover {
+  border-color: var(--border);
+}
+.wiki-uses .usage-chips button[aria-pressed='true'] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+}
+.usage-chips small {
+  color: inherit;
+  opacity: 0.83;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-foot {
+  color: var(--muted);
+}
+@media (max-width: 780px) {
+  .wiki-uses button {
+    min-height: 36px;
+  }
+}
 .branch-root h2 {
   font-size: 21px;
   line-height: 1.5;

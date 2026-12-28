@@ -216,19 +216,20 @@ export function installFiling({ render, refresh, read, locate }) {
 
   const jump = (d) =>
     `<button type="button" data-file-locate="${d.id}" aria-label="${tr('定位原文')} · ${esc(d.label || d.title)}">${tr('定位原文')}</button>`;
-  function option(d, inspect) {
+  function option(d, inspect, describe) {
     const { path, finding } = files[d.id];
     return `<div class="file-candidate"><label class="file-choice"><input type="checkbox" data-file-pick checked><span>
       <strong>${esc(d.label || d.title)}</strong>
-      <small>${crumb(path) || tr('未分组')}${finding?.target ? ' → ' + crumb(finding.target) : ''}</small>
-      ${finding && finding.code !== 'clear' ? `<small>${esc(finding.reason)}</small>` : ''}
+      <small>${describe ? esc(describe(d)) : crumb(path) || tr('未分组')}${!describe && finding?.target ? ' → ' + crumb(finding.target) : ''}</small>
+      ${!describe && finding && finding.code !== 'clear' ? `<small>${esc(finding.reason)}</small>` : ''}
       </span></label>${inspect ? jump(d) : ''}</div>`;
   }
   const choices = (
     rows,
     inspect = false,
+    describe,
   ) => `<label class="file-choice"><input type="checkbox" data-file-pick-all checked>${tr('全选本批')}<small data-file-picked aria-live="polite"></small></label>
-        <div class="filing-tree">${rows.map((d) => option(d, inspect)).join('')}</div>`;
+        <div class="filing-tree">${rows.map((d) => option(d, inspect, describe)).join('')}</div>`;
   // Inspecting a passage and returning must not silently reselect exceptions.
   // Keep neither list on disk and never share exclusions between the two actions.
   const skipFiling = new Set(),
@@ -326,10 +327,214 @@ export function installFiling({ render, refresh, read, locate }) {
         }
       };
   }
+  let grouping = new Map(),
+    names = {},
+    groupingActive = false;
+  const groupingSkip = new Set();
+  // Filter the current Wiki branch without moving a source or expanding its scope.
+  function wiki(list, state) {
+    const by = (d) => grouping.get(d.id);
+    const available = list.filter((d) => by(d)?.revision === d.revision);
+    if (!available.length || available.length !== list.length) {
+      const filtered = state.wikiArea || state.wikiUse || state.wikiTheme || state.hideWork;
+      return { html: '', items: filtered ? [] : list };
+    }
+    const location = (d) => [by(d).project, by(d).area].filter(Boolean).join(' / ');
+    const context = (d) => JSON.stringify([by(d).project, by(d).area]);
+    const areas = [...Map.groupBy(available, context)];
+    const area = areas.find(([name]) => state.wikiArea === name);
+    const local = area?.[1] || available;
+    const daily = local.filter((d) => !by(d).working);
+    const workCount = local.length - daily.length;
+    const visible = state.hideWork ? daily : local;
+    const types = [...Map.groupBy(visible, (d) => by(d).use)].sort((a, b) => b[1].length - a[1].length);
+    const use = types.find(([key]) => state.wikiUse === key);
+    const used = use?.[1] || visible;
+    const themes = [...Map.groupBy(used, (d) => by(d).key)]
+      .filter(([, docs]) => docs.length > 1 && by(docs[0]).theme)
+      .sort((a, b) => b[1].length - a[1].length);
+    // A shared folder is useful for navigation. Label that relationship
+    // explicitly instead of claiming that everything in it shares a subject.
+    const subjects = [...themes];
+    const named = new Set(themes.map(([k]) => k));
+    const folders = new Set();
+    if (use || types.length === 1) {
+      const rest = used.filter((d) => !named.has(by(d).key));
+      const contexts = Map.groupBy(rest, context);
+      if (contexts.size > 1) {
+        for (const [areaKey, docs] of contexts) {
+          const key = 'folder:' + areaKey;
+          folders.add(key);
+          subjects.push([key, docs]);
+        }
+      } else if (themes.length && rest.length) subjects.push(['rest', rest]);
+    }
+    const detail = subjects.length > 0 && (!!use || types.length === 1);
+    const subjectName = (key, docs) =>
+      key === 'rest'
+        ? tr('其余原件')
+        : folders.has(key)
+          ? by(docs[0]).area?.split('/').slice(-2).join(' / ') || by(docs[0]).project || tr('未分组')
+          : by(docs[0]).theme;
+    const where = (key, docs) =>
+      folders.has(key)
+        ? [tr('目录'), location(docs[0])].filter(Boolean).join(' · ')
+        : key !== 'rest' && !area && areas.length > 1
+          ? location(docs[0])
+          : '';
+    const theme = subjects.find(([key]) => state.wikiTheme === key);
+    // A refresh or change of folder can remove a selection. Never fall
+    // back to sending a wider set of originals to the agent.
+    const empty =
+      (state.wikiArea && !area) ||
+      (state.wikiUse && !use) ||
+      (state.wikiTheme && !theme) ||
+      !visible.length;
+    const items = empty ? [] : theme?.[1] || used;
+    const nodes = (detail ? subjects : types).map(([key, docs]) => ({
+      key,
+      label: detail ? subjectName(key, docs) : names[key],
+      hint: detail ? where(key, docs) : '',
+      ids: docs.map((d) => d.id),
+    }));
+    const subjectOf = detail ? names[by(used[0]).use] : '';
+    const canMap = nodes.length > 1 || !!subjectOf;
+    const waiting = items.filter((d) => by(d).waiting).length;
+    const agents = items.filter((d) => by(d).agent).length;
+    const chip = (key, text, count) =>
+      `<button data-usage="${key}" aria-pressed="${(use?.[0] || '') === key}">${esc(text)} <small>${count}</small></button>`;
+    const select = (
+      label,
+      field,
+      rows,
+      name,
+      value,
+    ) => `<select aria-label="${label}" data-narrow="${field}">
+    <option value="">${label}</option>${rows.map(([k, docs]) => `<option value="${esc(k)}" ${value === k ? 'selected' : ''}>${esc(name(k, docs))} · ${docs.length}</option>`).join('')}</select>`;
+    const status = active
+      ? esc(progress)
+      : online && waiting
+        ? tr('整理增量 · {0}', waiting)
+        : tr('分组说明');
+    return {
+      items,
+      nodes,
+      subjectOf,
+      canMap,
+      html: `<section class="wiki-uses">
+     <div><strong>${tr('按用途浏览')}</strong>${state.mode === 'graph' && canMap ? `<button data-flip-usage>${icon('network', 14)}${state.byUse ? tr('回主题图') : tr('看用途图')}</button>` : ''}<button data-manage-wiki ${active ? 'data-audit-progress' : ''}>${online && waiting && !active ? icon('spark', 14) : ''}${status}</button></div>
+     ${areas.length > 1 ? select(tr('全部项目与目录'), 'wikiArea', areas, (_, docs) => location(docs[0]) || tr('未分组'), area?.[0]) : ''}
+     ${workCount && (daily.length || state.hideWork) ? `<div class="usage-foot"><small>${tr('日常 {0} 份 · 过程 {1} 份', daily.length, workCount)}</small><button data-toggle-work aria-pressed="${!!state.hideWork}">${state.hideWork ? tr('展开过程资料') : tr('收起过程资料')}</button></div>` : ''}
+     <div class="usage-chips">${chip('', tr('全部'), visible.length)}${types.map(([k, docs]) => chip(k, names[k], docs.length)).join('')}</div>
+     ${subjects.length ? select(tr('进一步筛选 · {0} 组', subjects.length), 'wikiTheme', subjects, (key, docs) => [subjectName(key, docs), !detail ? names[by(docs[0]).use] : '', where(key, docs)].filter(Boolean).join(' · '), theme?.[0]) : ''}
+     ${empty ? `<div class="usage-foot"><small>${tr('筛选后没有匹配的原件。')}</small><button data-clear-wiki>${tr('清除筛选')}</button></div>` : ''}
+     ${agents ? `<div class="usage-foot"><small>${tr('Agent 已细分 {0} 份', agents)}</small><button data-manage-wiki="reset">${tr('恢复本地分组')}</button></div>` : ''}
+     </section>`,
+    };
+  }
+  function clusterInfo(doc) {
+    const g = grouping.get(doc.id);
+    return g && g.revision === doc.revision
+      ? [names[g.use], g.theme, g.working ? tr('过程资料') : '', g.agent ? 'Agent' : '']
+          .filter(Boolean)
+          .join(' · ')
+      : '';
+  }
+  function groupOrigin(doc) {
+    const g = grouping.get(doc.id);
+    if (!g?.agent || g.revision !== doc.revision || !g.part) return '';
+    return `<button class="quiet continue-study" data-atlas-source="${doc.id}" data-part="${g.part}" data-group-origin>
+      ${icon('quote', 14)}${esc([names[g.use], g.theme, tr('分组依据 · 第 {0} 段', g.part)].filter(Boolean).join(' · '))}
+    </button>`;
+  }
+  function organizeWiki(list, reset = false) {
+    if (active) return auditDialog();
+    const index = grouping;
+    const eligible = list.filter((d) => {
+      const row = index.get(d.id);
+      return row && row.revision === d.revision && (reset ? row.agent : row.waiting);
+    });
+    const unclear = (d) => index.get(d.id).use === 'other';
+    const work = (d) => index.get(d.id).working;
+    // Show the weakest local guesses first, even for an initial large import.
+    if (!reset) eligible.sort((a, b) => Number(unclear(b)) - Number(unclear(a)));
+    const picks = eligible.slice(0, 192);
+    const unresolved = picks.filter(unclear).length;
+    const working = picks.filter(work).length;
+    const allow = !!picks.length && (online || reset);
+    const win = section(
+      reset ? tr('恢复本地分组') : tr('整理 Wiki 增量'),
+      `
+      <div data-group-scope>${tr('当前范围 · {0} 份原件', list.length)}</div>
+      <p>${tr('本地按标题、文件名和目录判断用途。同一范围内两份不同原件提到同一对象时，才单列小组。分组只用于浏览。')}</p>
+      <p>${reset ? tr('仅清除所选版本的 Agent 分组。保留原件、主题和审核记录。') : !online ? tr('尚未连接 Agent。本地分组、折叠与检索仍可用。') : !picks.length ? tr('当前范围内没有需要细分的新版本。') : tr('选择后只发送标题、用途提示和最多三段原文节选。按项目和目录分开，每批最多 8 份。结果直接更新 Wiki，可恢复。')}</p>
+      ${
+        allow
+          ? `<strong>${tr('本批 {0} 份，含过程资料 {1} 份', picks.length, working)}</strong>
+        ${eligible.length > picks.length ? `<p>${tr('其余 {0} 份保留到下一批', eligible.length - picks.length)}</p>` : ''}
+        ${
+          !reset
+            ? `<div class="filing-actions">
+        ${unresolved && unresolved < picks.length ? `<button class="quiet" data-limit="unknown">${tr('只选待细分 · {0}', unresolved)}</button>` : ''}
+        ${working && working < picks.length ? `<button class="quiet" data-limit="work">${tr('排除过程资料')}</button>` : ''}
+        </div>`
+            : ''
+        }
+        ${choices(picks, false, (d) => [index.get(d.id).project, index.get(d.id).area, clusterInfo(d)].filter(Boolean).join(' · '))}
+        <div class="filing-actions"><button class="primary" data-start-group></button></div>`
+          : ''
+      }
+      <p role="alert" class="failure"></p>`,
+    );
+    if (!allow) return;
+    const start = $('[data-start-group]', win);
+    const selected = selection(win, picks, [start], reset ? new Set() : groupingSkip, (rows) => {
+      start.textContent = reset
+        ? tr('恢复所选 · {0} 份', rows.length)
+        : tr('交给 Agent · {0} 份', rows.length);
+    });
+    const checks = $$('[data-file-pick]', win);
+    for (const filter of $$('[data-limit]', win))
+      filter.onclick = () => {
+        // A quick filter narrows an explicit selection. It never reselects a
+        // source the owner removed from this batch.
+        const keep = filter.dataset.limit === 'unknown' ? unclear : (d) => !work(d);
+        checks.forEach((c, i) => {
+          if (!keep(picks[i])) c.checked = false;
+        });
+        checks[0].dispatchEvent(new Event('change'));
+      };
+    start.onclick = async () => {
+      const items = selected().map((d) => ({ id: d.id, token: index.get(d.id).token }));
+      if (!items.length) return;
+      const controls = $$('input,[data-start-group],[data-limit]', win);
+      for (const el of controls) el.disabled = true;
+      try {
+        if (reset) {
+          await post('filing', { view: 'reset-groups', items });
+          if (win.contains(start)) win.close();
+          await refresh();
+          toast(tr('已恢复本地分组'));
+        } else {
+          const job = await post('agent', {
+            op: 'start',
+            mode: 'grouping',
+            question: tr('整理 Wiki 增量'),
+            items,
+          });
+          if (win.contains(start)) win.close();
+          watch(job.id, true);
+        }
+      } catch (e) {
+        if (win.contains(start)) $('.failure', win).textContent = e.message;
+        for (const el of controls) el.disabled = false;
+      }
+    };
+  }
   function auditDialog() {
     if (active) {
       const win = section(
-        tr('AI 质检'),
+        groupingActive ? tr('整理 Wiki 增量') : tr('AI 质检'),
         `<p data-audit-progress>${esc(progress)}</p>
         <p>${tr('关闭窗口后仍会继续。停止会保留已核对的批次。')}</p>
         <button class="secondary" data-stop>${tr('停止检查')}</button>`,
@@ -416,15 +621,17 @@ export function installFiling({ render, refresh, read, locate }) {
         }
       };
   }
-  async function watch(id) {
+  async function watch(id, isGrouping = false) {
     active = id;
-    progress = tr('正在检查…');
+    groupingActive = isGrouping;
+    progress = isGrouping ? tr('正在整理…') : tr('正在检查…');
+    for (const el of $$('[data-manage-wiki=""]')) el.setAttribute('data-audit-progress', '');
     for (const el of $$('.file-audit span')) el.textContent = tr('检查中');
     try {
       while (active === id) {
         const job = await post('agent', { op: 'poll', id });
         if (active !== id) return;
-        progress = job.error || job.trace.at(-1) || progress;
+        progress = job.error || job.result?.paragraphs[0]?.text || job.trace.at(-1) || progress;
         for (const el of $$('[data-audit-progress]')) el.textContent = progress;
         if (job.status !== 'running') break;
         await new Promise((done) => setTimeout(done, 1200));
@@ -478,13 +685,31 @@ export function installFiling({ render, refresh, read, locate }) {
     }
   });
   return {
+    wiki,
+    clusterInfo,
+    organizeWiki,
+    groupOrigin,
+    organizeScope(scope, candidates = [...docs.values()]) {
+      const list = candidates.filter(
+        (d) =>
+          !d.superseded &&
+          (!scope.project || d.linked?.project === scope.project) &&
+          (!scope.document || d.id === scope.document) &&
+          (!scope.topic || d.topics.some((t) => below(t, scope.topic))),
+      );
+      organizeWiki(list);
+    },
     configure(info, sources) {
+      grouping = new Map((info.wikiGroups || []).map((g) => [g.id, g]));
+      names = info.uses || {};
       files = info.filing || {};
       queue = info.auditQueue || [];
       if (undo.some(({ id, token }) => files[id]?.token !== token)) undo = [];
       online = info.agent.online;
       docs = new Map(sources.map((d) => [d.id, d]));
       if (info.agent.activeAudit && info.agent.activeAudit !== active) watch(info.agent.activeAudit);
+      if (info.agent.activeGrouping && info.agent.activeGrouping !== active)
+        watch(info.agent.activeGrouping, true);
     },
     reset(saved) {
       path = saved?.path || '';

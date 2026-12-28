@@ -21,6 +21,7 @@ import { strategyShelf } from './strategies.ts';
 import { experimentShelf } from './experiments.ts';
 import { workbench } from './workbench.ts';
 import { collections } from './collection.ts';
+import { vaultStamp } from './read-model.ts';
 
 const host = '127.0.0.1';
 const files = new Map([
@@ -245,8 +246,12 @@ export function createDesk(dir: string, writable = false) {
       // Keep ordinary API clients, guides and Wiki on the regular catalogue.
       const personal =
         req.headers['x-library-view'] === 'personal' && req.headers['sec-fetch-site'] === 'same-origin';
-      if (desk && url.pathname === '/api/workbench')
-        return json(desk.overview(personal, req.headers['sec-fetch-site'] === 'same-origin'));
+      if (desk && url.pathname === '/api/workbench') {
+        const owner = req.headers['sec-fetch-site'] === 'same-origin';
+        if (url.searchParams.has('revision'))
+          return owner ? json({ revision: vaultStamp(db) }) : send(res, 403, 'Forbidden');
+        return json(desk.overview(personal, owner));
+      }
       if (desk && url.pathname === '/api/collections') {
         if (req.headers['sec-fetch-site'] !== 'same-origin') return send(res, 403, 'Forbidden');
         return json(collections(db, personal));
@@ -289,7 +294,15 @@ export function createDesk(dir: string, writable = false) {
       }
       if (url.pathname === '/api/wiki') {
         const q = url.searchParams;
-        if (q.has('study') || q.has('atlas')) return json(wikiView(db, dir, q.get('study')));
+        if (q.has('study') || q.has('atlas'))
+          return json(
+            wikiView(
+              db,
+              dir,
+              q.get('study'),
+              q.has('compare') && !q.has('atlas') && req.headers['sec-fetch-site'] === 'same-origin',
+            ),
+          );
         return json(wiki(db, dir));
       }
       if (url.pathname === '/api/find') {
@@ -379,6 +392,10 @@ export function startDesk(writable = false) {
     if (process.connected) process.disconnect();
   });
   server.listen(port, host, () => {
+    // The listener is already open. On runtimes with drop(), decline new
+    // outbound connections before accepting the first HTTP request.
+    const permissions = process.permission as { drop?: (scope: string) => void } | undefined;
+    if (process.allowedNodeEnvironmentFlags.has('--allow-net')) permissions?.drop?.('net');
     const addr = server.address();
     if (addr && typeof addr === 'object')
       console.log(

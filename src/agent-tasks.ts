@@ -192,7 +192,7 @@ export const studySchema = object({
 export function studyPrompt(packet: StudyPacket) {
   const { path, coverage, documents } = packet;
   const evidence = documents.map(
-    ({ key, title, kind, author, published, accessed, extent, total, parts }) => ({
+    ({ key, title, kind, author, published, accessed, extent, total, parts, change, previousPins }) => ({
       key,
       title,
       kind,
@@ -201,6 +201,8 @@ export function studyPrompt(packet: StudyPacket) {
       accessed,
       extent,
       total,
+      change,
+      previousPins,
       parts,
     }),
   );
@@ -228,7 +230,12 @@ export function studyPrompt(packet: StudyPacket) {
     instruction(
       '如果需要读者练习如何判断，将第一个应用标记为 label “先做一道题”。title 提问，summary 只给场景和条件。steps 逐次只改变一个条件，result 给出判断标准。界面先隐藏步骤和参考答案。缺乏足够依据时无需编题。\n',
     ) +
-    JSON.stringify({ path, coverage, documents: evidence })
+    (packet.delta
+      ? instruction(
+          '这是专题更新。change 为 added 或 revised 时优先读新原文，retained 只从本轮原段核实旧依据，previousPins 是其中曾引用的段号。先说明新材料改变了什么、什么条件下原解释仍成立，随后给完整连贯的综合。找出分歧、例外和重复转述。用同一节的原文引用展示关键差异。没有可比依据就直说，不猜旧稿观点或已移除的内容。不要声称新增材料已经被认可。\n',
+        )
+      : '') +
+    JSON.stringify({ path, coverage, delta: packet.delta, documents: evidence })
   );
 }
 export function normalizeStudy(draft: StudyInput) {

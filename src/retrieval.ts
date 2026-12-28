@@ -190,7 +190,7 @@ export function search(db: DatabaseSync, raw: string, opts: Filters = {}, getEnc
   }
   let semantic: string | undefined;
   let mode: 'grep' | 'lexical' | 'hybrid' = opts.literal ? 'grep' : 'lexical';
-  if (!opts.literal && opts.semantic !== false && !(opts.requireSignal && anchor)) {
+  if (!opts.literal && opts.semantic !== false && !(anchor && (opts.requireSignal || anchor.numeric))) {
     try {
       const e = getEncoder();
       const count = Number(db.prepare('SELECT count(*) c' + base + 'WHERE ' + where).get(...values)?.c);

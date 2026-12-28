@@ -91,13 +91,23 @@ export async function projectPanel(panel, { host, scope, job, initial, select, n
   const call = (name, data) => action(name, { project, ...data });
   const label = (task) => `<p class="task-label">${esc(project)} · ${esc(task)}</p>`;
   const get = (path) => host.context().docs.find((d) => d.id === path);
+  const workFolders = () => {
+    const work = packet.workFiles;
+    if (!work?.items.length) return '';
+    return `<section class="task-list"><details data-work-folders>
+      <summary>${tr('收起的原件 · {0} 份，{1} 个目录', work.count, work.total)}</summary>
+      <p>${tr('按文件导入的回传可以直接查阅。实际进度请回原项目核对。')}</p>
+      ${work.items.map(({ shelf, files }, i) => `<button type="button" class="task-file" data-task="shelf/${i}">${icon('folder', 16)}<span>${esc(shelf.split('/').join(' / '))}<small>${tr('{0} 份原件', files)}</small></span></button>`).join('')}
+      <div class="task-buttons">${packet.previous ? button('folders/' + packet.previous, tr('上一批'), 'prev') : ''}${work.next ? button('folders/' + work.next, tr('下一批')) : ''}</div>
+    </details></section>`;
+  };
   const dashboard = () => {
     const { total, files, reports, lessons, unavailable } = packet;
     const count =
       total.files +
       ` ${tr('份当前原件')} · ` +
       total.reports +
-      ` ${tr('条回传')} · ` +
+      ` ${tr('条直接回传')} · ` +
       total.lessons +
       ` ${tr('条已审经验')}`;
     show(
@@ -105,9 +115,10 @@ export async function projectPanel(panel, { host, scope, job, initial, select, n
       `<p class="task-label">${esc(count)}</p>
     <div class="task-buttons">${button('sync_project', tr('同步资料'), 'refresh')}${button('feedback', tr('回传结果'), 'pen')}${button('select', tr('在对话中使用'), 'chat')}</div>
     <p>${tr('依据最近同步的版本。回传仅作工作记录，结论需另行审核。')}</p>
-    ${packet.recheck ? '<p class="agent-warn">' + packet.recheck + ` ${tr('条经验引用了已换版的资料。请先复核，本次交接已排除。')}</p>` : ''}
-    ${unavailable.map((r) => `<p class="agent-warn">${esc(r.path)} · ${r.reason === 'missing' ? tr('源文件缺失') : tr('已停用')}，${tr('不会回退到旧稿。')}</p>`).join('')}
-    <section class="task-list"><h4>${tr('项目回传')}</h4>
+    ${packet.recheck ? '<p class="agent-warn">' + packet.recheck + ` ${tr('条经验需要复核，请暂停复用。')}</p>` : ''}
+    ${unavailable.map((r) => `<p class="agent-warn">${r.path ? esc(r.path) + ' · ' : ''}${r.reason === 'missing' ? tr('源文件缺失') : tr('已停用')}，${tr('不会回退到旧稿。')}</p>`).join('')}
+    ${workFolders()}
+    <section class="task-list"><h4>${tr('直接回传')}</h4>
     ${
       reports
         .map((r, i) =>
@@ -118,7 +129,8 @@ export async function projectPanel(panel, { host, scope, job, initial, select, n
     ${r.kind === 'observed' && r.basis === 'current' && !r.proposal ? button('draft/' + i, tr('提炼为经验'), 'idea') : r.proposal ? `<small>${r.adopted ? tr('已采纳为经验') : tr('经验已提交，尚未生效')}</small>` : ''}
     </article>`,
         )
-        .join('') || `<p>${tr('还没有项目回传。可以先用独立样本演练。')}</p>`
+        .join('') ||
+      `<p>${total.reports ? tr('这一批没有直接回传。') : tr('尚无直接回传。以文件保存的记录仍可从原件查找。')}</p>`
     }</section>
     <section class="task-list"><h4>${tr('已审经验')}</h4>
     ${
@@ -131,7 +143,7 @@ export async function projectPanel(panel, { host, scope, job, initial, select, n
         )
         .join('') || `<p>${tr('当前没有适用的已审经验。')}</p>`
     }</section>
-    ${packet.recheckItems.length ? `<section class="task-list"><h4>${tr('依据已换版 · 等待复核')}</h4>${packet.recheckItems.map((l) => `<article><strong>${esc(l.title)}</strong>${l.refs.map((r) => button('read/' + r.id + '/' + r.part, `${tr('旧依据')} · ` + r.path, 'file')).join('')}</article>`).join('')}</section>` : ''}
+    ${packet.recheckItems.length ? `<section class="task-list"><h4>${tr('待复核的经验')}</h4>${packet.recheckItems.map((l) => `<article><strong>${esc(l.title)}</strong><small>${l.trialReview ? esc(reviewCaution(l)) : tr('依据已换版 · 等待复核')}</small>${l.refs.map((r) => button('read/' + r.id + '/' + r.part, `${l.trialReview ? tr('本项目依据') : tr('旧依据')} · ` + r.path, 'file')).join('')}</article>`).join('')}</section>` : ''}
     <section class="task-list"><h4>${tr('当前文件')}</h4>${files.map((f) => `<button type="button" class="task-file" data-task="read/${esc(f.id)}">${icon('file', 16)}<span>${esc(f.path)}<small>${currentDate(f.at)}</small></span></button>`).join('') || `<p>${tr('选择资料同步第一份文字快照。')}</p>`}</section>
     <div class="task-buttons">${packet.previous ? button('page/' + packet.previous, tr('上一批'), 'prev') : ''}${packet.next ? button('page/' + packet.next, tr('下一批')) : ''}${button('rehearse_feedback', tr('演练闭环'), 'flask')}</div>`,
     );
@@ -202,6 +214,32 @@ export async function projectPanel(panel, { host, scope, job, initial, select, n
     const [key, arg, pin] = cmd.split('/');
     if (key === 'read') return host.read(arg, Number(pin || 0));
     if (key === 'select') return select(project);
+    if (key === 'shelf-back' || key === 'folders') {
+      if (key === 'folders') packet = await call('handoff', { part: Number(arg) });
+      dashboard();
+      const folders = $('[data-work-folders]', panel);
+      if (folders) folders.open = true;
+      return;
+    }
+    if (key === 'shelf') {
+      const { shelf } = packet.workFiles.items[Number(arg)];
+      const part = Number(pin || 1);
+      const batch = await action('list_sources', {
+        scope: { project },
+        query: shelf,
+        part,
+        currentOnly: true,
+      });
+      const items = batch.sources.filter((d) => d.shelf === shelf && d.working && d.latestSaved);
+      show(
+        shelf.split('/').join(' / '),
+        `<div class="task-buttons">${button('shelf-back', tr('返回交接'), 'prev')}</div>
+        <p>${tr('仅列上次同步的收起原件。内容只代表当时的记录。')}</p>
+        <section class="task-list">${items.map((d) => `<button type="button" class="task-file" data-task="read/${esc(d.id)}">${icon('file', 16)}<span>${esc(d.title)}<small>${currentDate(d.captured)}</small></span></button>`).join('') || '<p>' + tr('这一批没有匹配的收起原件。') + '</p>'}</section>
+        <div class="task-buttons">${part > 1 ? button('shelf/' + arg + '/' + Math.max(1, part - 40), tr('上一批'), 'prev') : ''}${batch.next ? button('shelf/' + arg + '/' + batch.next, tr('下一批')) : ''}</div>`,
+      );
+      return;
+    }
     if (key === 'prev' || key === 'next')
       return pages(key === 'prev' ? Math.max(1, offset - 3) : offset + 3);
     files = null;

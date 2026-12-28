@@ -1,12 +1,20 @@
+import { contractLimits } from './agent-protocol.ts';
 import { tr } from './locale.ts';
 import { guardReading } from './personal.ts';
 import type { DatabaseSync } from 'node:sqlite';
-import { verifyReviewedSources, historyRequested, currentAt, sourceVersions } from './projects.ts';
+import {
+  verifyReviewedSources,
+  historyRequested,
+  currentAt,
+  sourceVersion,
+  sourceVersions,
+} from './projects.ts';
 import { projection, immutable } from './read-model.ts';
 import { hasSignal, textMatch } from './lexical.ts';
 import { anchors, checkDraft, digest } from './knowledge.ts';
 import { checkBudget, ensure, fields, validText } from './parse.ts';
 import { tx, writeEvent } from './storage.ts';
+import { trialWarnings, type TrialReview } from './trial-state.ts';
 import { encoder, search, type Encoder, type Filters } from './retrieval.ts';
 
 export type Reference = { id: string; revision: number; part: number; quote: string };
@@ -24,6 +32,8 @@ export type Experience = Omit<Lesson, 'refs'> & {
   status: 'pending' | 'approved';
   created: string;
   recheck?: 'version' | 'counterexample';
+  trialReview?: TrialReview;
+  trialVersion?: string;
   refs: (Reference & { role: string; title: string; location: string; time?: string })[];
 };
 
@@ -56,15 +66,27 @@ function evidence(db: DatabaseSync) {
     };
   };
 }
+export const unavailableReference = '依据不可用、已变化或原文不匹配，请重新选择';
 export function validateReferences(
   db: DatabaseSync,
   input: unknown,
   included?: (ref: Reference) => boolean,
+  checkBinding = false,
 ) {
-  ensure(Array.isArray(input) && input.length > 0 && input.length <= 4, '请提供 1 至 4 条已收录的原文依据');
+  ensure(
+    Array.isArray(input) && input.length > 0 && input.length <= contractLimits.feedbackReferences,
+    '请提供 1 至 4 条已收录的原文依据',
+  );
   const pinned = evidence(db);
+  let versions: ReturnType<typeof sourceVersions> | undefined;
   const refs = input.map((item): Reference => {
-    const r = fields(item, ['id', 'revision', 'part', 'quote']);
+    const r = fields(item, [
+      'id',
+      'revision',
+      'part',
+      'quote',
+      ...(checkBinding ? ['role', 'sourceVersion'] : []),
+    ]);
     ensure(
       typeof r.id === 'string' &&
         /^[a-f0-9]{20}$/.test(r.id) &&
@@ -74,8 +96,26 @@ export function validateReferences(
         Number.isSafeInteger(r.part),
       '请核对原文版本及段落编号',
     );
-    const ref = { id: r.id, revision: r.revision, part: r.part, quote: validText(r.quote, 450, '原话') };
-    ensure((!included || included(ref)) && pinned(ref), '依据不可用、已变化或原文不匹配，请重新选择');
+    const ref = {
+      id: r.id,
+      revision: r.revision,
+      part: r.part,
+      quote: validText(r.quote, contractLimits.feedbackQuoteUnits, '原话'),
+    };
+    // Role and binding are assertions about the original. Save only canonical
+    // addresses, never a caller-supplied attribution or approval.
+    if (r.role !== undefined || r.sourceVersion !== undefined) ref.quote = String(r.quote);
+    const row = (!included || included(ref)) && pinned(ref);
+    ensure(row && (r.role === undefined || row.role === r.role), unavailableReference);
+    if (r.sourceVersion !== undefined) {
+      versions ??= sourceVersions(db);
+      const created = String(db.prepare('SELECT created FROM items WHERE id=?').get(ref.id)!.created);
+      ensure(
+        sourceVersion({ ...ref, created, projectVersion: versions.get(ref.id)?.projectVersion }) ===
+          r.sourceVersion,
+        unavailableReference,
+      );
+    }
     return ref;
   });
   ensure(new Set(refs.map((r) => r.id + '#' + r.part)).size === refs.length, '请勿重复引用同一段');
@@ -149,7 +189,11 @@ function loadLessons(db: DatabaseSync, includePending: boolean) {
   const reviews = experienceReviews(db);
   const approved = new Map<string, Experience>();
   for (const e of lessons) {
-    if (e.status !== 'approved') continue;
+    if (e.status !== 'approved') {
+      // A verbatim quote can still be readable after its source has been replaced.
+      if (e.refs.some((r) => versions.get(r.id)?.superseded)) e.recheck = 'version';
+      continue;
+    }
     if (e.refs.every((r) => currentAt(versions, r.id, reviews.get(e.id) ?? 0))) approved.set(e.id, e);
     else e.recheck = 'version';
   }
@@ -176,6 +220,12 @@ function loadLessons(db: DatabaseSync, includePending: boolean) {
       )
         lesson.recheck = 'counterexample';
     }
+  }
+  for (const [id, flag] of trialWarnings(db, reviews)) {
+    const entry = approved.get(id);
+    if (!entry) continue;
+    Object.assign(entry, flag);
+    if (flag.trialReview) entry.recheck = 'counterexample';
   }
   return lessons;
 }
@@ -211,28 +261,45 @@ export function decideExperience(
   feedback?: string,
   reviewedAt?: number,
 ) {
-  return tx(db, () => {
-    ensure(['approved', 'rejected', 'withdrawn', 'pending'].includes(status) && exists(db), '找不到经验');
-    if (reviewedAt !== undefined)
-      ensure((experienceReviews(db).get(id) ?? 0) <= reviewedAt, '经验状态已变化，请重新审阅');
-    const old =
-      status === 'pending'
-        ? parkedLessons(db).find((r) => r.id === id)
-        : experiences(db, true).find((r) => r.id === id);
-    ensure(
-      old && (status === 'pending' || old.status === (status === 'withdrawn' ? 'approved' : 'pending')),
-      '经验状态或原文已变化，请重新检查',
+  return tx(db, () => changeDecision(db, id, status, feedback, reviewedAt));
+}
+
+// The owner may withdraw from the same transaction that confirms a trial
+// review. All ordinary checks are shared with the original review command.
+export function withdrawAfterTrial(db: DatabaseSync, id: string) {
+  ensure(db.isTransaction, '请先核对试用交接');
+  return changeDecision(db, id, 'withdrawn');
+}
+
+function changeDecision(
+  db: DatabaseSync,
+  id: string,
+  status: 'approved' | 'rejected' | 'withdrawn' | 'pending',
+  feedback?: string,
+  reviewedAt?: number,
+) {
+  ensure(['approved', 'rejected', 'withdrawn', 'pending'].includes(status) && exists(db), '找不到经验');
+  if (reviewedAt !== undefined)
+    ensure((experienceReviews(db).get(id) ?? 0) <= reviewedAt, '经验状态已变化，请重新审阅');
+  const old =
+    status === 'pending'
+      ? parkedLessons(db).find((r) => r.id === id)
+      : experiences(db, true).find((r) => r.id === id);
+  ensure(
+    old && (status === 'pending' || old.status === (status === 'withdrawn' ? 'approved' : 'pending')),
+    '经验状态或原文已变化，请重新检查',
+  );
+  if (status === 'approved')
+    ensure('refs' in old && !old.recheck, '引用的原件已换版，请依据当前原件重新提案');
+  if ('refs' in old)
+    verifyReviewedSources(
+      db,
+      old.refs.map((r) => r.id),
+      reviewedAt,
     );
-    if ('refs' in old)
-      verifyReviewedSources(
-        db,
-        old.refs.map((r) => r.id),
-        reviewedAt,
-      );
-    db.prepare('UPDATE experiences SET status=?,model=null,vector=null WHERE id=?').run(status, id);
-    writeEvent(db, null, 'experience', { id, status, feedback });
-    return { id, status };
-  });
+  db.prepare('UPDATE experiences SET status=?,model=null,vector=null WHERE id=?').run(status, id);
+  writeEvent(db, null, 'experience', { id, status, feedback });
+  return { id, status };
 }
 
 export const experienceReviews = projection(
@@ -277,7 +344,11 @@ export function layeredSearch(
   db: DatabaseSync,
   raw: string,
   layer: Layer,
-  opts: Filters & { evidenceIds?: ReadonlySet<string>; history?: boolean } = {},
+  opts: Filters & {
+    evidenceIds?: ReadonlySet<string>;
+    history?: boolean;
+    excludeChallenged?: boolean;
+  } = {},
   makeEncoder = encoder,
 ) {
   const query = validText(raw, 350, '检索词');
@@ -315,6 +386,7 @@ export function layeredSearch(
       : experiences(db).filter(
           (e) =>
             (history || e.recheck !== 'version') &&
+            (!opts.excludeChallenged || !e.recheck) &&
             (!opts.topic || e.topics.some((t) => t === opts.topic || t.startsWith(opts.topic + '/'))) &&
             (!opts.evidenceIds || e.refs.every((r) => opts.evidenceIds!.has(r.id))),
         );

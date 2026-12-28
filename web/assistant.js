@@ -2,13 +2,15 @@ import { tr, locale, unit } from './i18n.js';
 import { coverageLine, readDraft, researchView, updatePlan, defaults, depths } from './research.js';
 import { diagramText } from './diagrams.js';
 import { $, $$, api, post, icon, esc, button, spin, toast, copy } from './ui.js';
-import { reviewButtons } from './decisions.js';
+import { reviewButtons, lessonReview } from './decisions.js';
 import { roleLabel, reviewCaution } from './reader.js';
 import { keepReadingPlace } from './navigation.js';
 import { connectPanel, projectPanel, workspaceActions } from './project.js';
 
+import { changeBrief } from './study.js';
+
 const agent = (data) => post('agent', data);
-const tabs = { ask: tr('对话'), research: tr('领域调研'), daily: tr('每日观察') };
+const tabs = { ask: tr('对话'), research: tr('领域调研'), daily: tr('每日观察'), lessons: tr('审经验') };
 const actions = {
   ...workspaceActions,
   request: tr('核对采集要求'),
@@ -66,6 +68,7 @@ function evidenceCard(e, i, open = false, preview = false) {
 // Both the conversation and research planner inspect the same local packet.
 // A layer switch is a view change; it never triggers another search or approval.
 function briefView(packet) {
+  if (packet.navigationOnly) return changeBrief(packet);
   const groups = [
     [tr('原文'), packet.originals],
     [tr('已审知识'), packet.knowledge],
@@ -147,6 +150,12 @@ function message(job) {
   const online = !!job.id;
   const engine = online ? tr('已接入的 Agent') : tr('本地工具');
   const used = new Set(result?.paragraphs.flatMap((p) => p.refs));
+  const canStudy =
+    online &&
+    job.mode === 'ask' &&
+    job.scope?.topic &&
+    ['none', 'study'].includes(result?.action) &&
+    result.evidence.some((e, i) => e.kind === 'source' && used.has(i + 1));
   return `<article class="agent-turn" data-turn="${esc(job.id || '')}">
    ${job.mode !== 'reflect' ? `<div class="agent-question">${esc(job.question)}</div>` : ''}
    <div class="agent-byline">${icon('spark', 15)} ${engine} ${job.scopeLabel ? `<small>${esc(job.scopeLabel)}</small>` : ''}</div>
@@ -181,7 +190,8 @@ function message(job) {
          : ''
      }
      ${job.mode === 'research' && job.plan?.tasks && !job.rounds?.length ? `<div class="agent-next"><button type="button" class="quiet" data-compose-topic>${tr('用原文整理专题草稿')}</button></div>` : ''}
-     ${result.action !== 'none' ? `<button class="secondary" data-assist-next="${result.action}">${esc(actions[result.action])} ${icon('next', 14)}</button>` : ''}
+     ${canStudy ? `<div class="agent-next"><button type="button" class="quiet" data-study-from-ask>${tr('按这个问题整理专题')}</button><small>${tr('只沿用问题，重新核对专题原文。回答不会成为证据。')}</small></div>` : ''}
+     ${!canStudy && result.action !== 'none' ? `<button class="secondary" data-assist-next="${result.action}">${esc(actions[result.action])} ${icon('next', 14)}</button>` : ''}
      ${job.canSave ? `<button class="primary" data-save-proposal>${tr('保存为待审稿')}</button>` : ''}
      ${job.saved ? `<p class="agent-status">${tr('已保存待审稿，尚未批准。')}</p>` : ''}
    </div>`
@@ -284,6 +294,7 @@ export function installAssistant(host) {
     compose = '',
     researchDraft,
     seen = false;
+  const quick = lessonReview(cite, roleLabel);
   let initialized = false,
     completedInBackground = false;
   let dailyRunning = false;
@@ -406,9 +417,10 @@ export function installAssistant(host) {
         researchDraft?.editing ||
         (closedAt === scopeKey(nearby() || {}) && threads().length));
     if (!busy()) {
-      if (next === 'ask' && tab === 'daily') tab = 'ask';
+      if (next === 'ask' && (tab === 'daily' || tab === 'lessons')) tab = 'ask';
       if (!resume) {
         tab = next;
+        if (next === 'lessons') quick.start();
         if (next !== 'daily') switchScope(explicit || nearby() || { raw: true });
       }
       if (scope.document && !context.docs.some((d) => d.id === scope.document)) switchScope({ raw: true });
@@ -421,6 +433,7 @@ export function installAssistant(host) {
       !completedInBackground &&
       priorTab === tab &&
       tab !== 'daily' &&
+      tab !== 'lessons' &&
       !busy() &&
       before === scopeKey(scope) &&
       win.childElementCount;
@@ -454,7 +467,7 @@ export function installAssistant(host) {
   let choicesFor;
   function options() {
     choicesFor = context;
-    const values = [{ raw: true }, {}];
+    const values = tab === 'lessons' ? [{ raw: true }] : [{ raw: true }, {}];
     if (context.doc) values.push({ document: context.doc.id });
     for (const key of new Set([...sessions.keys(), ...drafts.keys()])) {
       const old = JSON.parse(key);
@@ -473,7 +486,7 @@ export function installAssistant(host) {
     const paths = new Set([scope.topic, ...context.topics].filter(Boolean));
     for (const path of paths) values.push({ topic: path });
     return `<label class="agent-scope">${icon(scope.document ? 'file' : scope.topic ? 'network' : 'library', 16)}
-      <select aria-label="${tr('本轮资料范围')}" title="${esc(label(scope))}" ${busy() ? 'disabled' : ''} data-agent-scope>${values.map((s) => `<option value="${esc(scopeKey(s))}" ${scopeKey(s) === scopeKey(scope) ? 'selected' : ''}>${s.document ? `${tr('原文')} · ` : s.topic ? `${tr('主题')} · ` : ''}${esc(s.raw && locale === 'en' ? tr('全部资料') : label(s))}</option>`).join('')}</select></label>`;
+      <select aria-label="${tr('本轮资料范围')}" title="${esc(tab === 'lessons' && scope.raw ? tr('全部待审经验') : label(scope))}" ${busy() ? 'disabled' : ''} data-agent-scope>${values.map((s) => `<option value="${esc(scopeKey(s))}" ${scopeKey(s) === scopeKey(scope) ? 'selected' : ''}>${s.document ? `${tr('原文')} · ` : s.topic ? `${tr('主题')} · ` : ''}${esc(tab === 'lessons' && s.raw ? tr('全部待审经验') : s.raw && locale === 'en' ? tr('全部资料') : label(s))}</option>`).join('')}</select></label>`;
   }
   function chatForm() {
     const local = mode !== 'ask';
@@ -537,6 +550,7 @@ export function installAssistant(host) {
       ${info.online ? '' : `<p class="agent-offline">${tr('本机工具会列出依据。需要综合回答时，可将问题交给外部 Agent。')}</p>`}
       <div class="agent-shortcuts">
         ${scope.topic || scope.project || scope.raw ? `<button data-list-raw>${tr('{0}列出原文', icon('list', 16))}</button>` : ''}
+        ${!formal && !context.restricted ? `<button data-check-wiki>${icon('book', 16)}${tr('检查 Wiki')}</button>` : ''}
         ${info.online && pendingDoc ? `<button data-assist-next="organize">${icon('file', 16)}${tr('整理这篇原文')}</button>` : ''}
         ${info.online && scope.topic ? `<button data-assist-next="study">${icon('book', 16)}${tr('准备专题草稿')}</button>` : ''}
         <button data-assist-next="intake">${icon('plus', 16)}${tr('添加原件')}</button>
@@ -632,12 +646,13 @@ export function installAssistant(host) {
       tab === 'ask' && trail?.mode === 'research'
         ? `<button class="agent-bridge" data-agent-tab="research">${icon('book', 15)}<span>${tr('正在讨论')} · ${esc(trail.plan.topic)}<small>${esc(trail.question)}</small></span>${icon('next', 14)}</button>`
         : '';
+    const reviewing = tab === 'lessons';
     const edit = tab === 'research' && (!rows.length || researchDraft?.editing) && !busy();
     win.innerHTML = `<div class="agent-top"><header class="agent-head"><h2 id="agent-title">${icon('spark', 21)}<span>${tr('知识助手')}</span></h2>
       <small class="agent-service">${info.onDemand ? tr('Agent · 按需') : info.online ? tr('Agent · 已启用') : tr('离线')}</small>
       <div class="agent-controls">
       <button type="button" class="square language-button" data-language aria-haspopup="dialog" aria-label="${tr('助手回复语言')}" title="${tr('助手回复语言')}">${icon('globe', 17)}</button>
-      ${tab !== 'daily' && rows.length && !busy() ? `<button class="quiet" data-clear-assistant aria-label="${tab === 'research' ? tr('新调研') : tr('新对话')}">${icon('plus', 16)}<span>${tab === 'research' ? tr('新调研') : tr('新对话')}</span></button>` : ''}
+      ${tab !== 'daily' && !reviewing && rows.length && !busy() ? `<button class="quiet" data-clear-assistant aria-label="${tab === 'research' ? tr('新调研') : tr('新对话')}">${icon('plus', 16)}<span>${tab === 'research' ? tr('新调研') : tr('新对话')}</span></button>` : ''}
       ${button('minus', tr('收起助手'), 'data-agent-close')}</div></header>
       <nav class="agent-tabs" aria-label="${tr('助手功能')}">${Object.entries(tabs)
         .map(
@@ -645,14 +660,15 @@ export function installAssistant(host) {
             `<button aria-pressed="${tab === k}" data-agent-tab="${k}">${k === 'ask' && !info.online ? tr('本机查找') : l}</button>`,
         )
         .join('')}</nav></div>
-      ${tab === 'daily' || edit ? '' : `<div class="agent-range">${options()}<span>${scopeKey(scope) === '{}' ? tr('已筛选') : tr('结论仅用已审')}</span>${tab === 'ask' ? `<button type="button" class="task-start" data-project-tools ${busy() || context.restricted ? 'disabled' : ''}>${tr('{0}项目工具', icon('folder', 15))}</button>` : ''}</div>`}
+      ${tab === 'daily' || edit || (reviewing && context.restricted) ? '' : `<div class="agent-range">${options()}<span>${reviewing ? tr('仅供审核') : scopeKey(scope) === '{}' ? tr('已筛选') : tr('结论仅用已审')}</span>${tab === 'ask' ? `<button type="button" class="task-start" data-project-tools ${busy() || context.restricted ? 'disabled' : ''}>${tr('{0}项目工具', icon('folder', 15))}</button>` : ''}</div>`}
       ${tab === 'ask' ? '<button class="agent-current" type="button" data-current-scope hidden></button>' : ''}
-      <div class="agent-body">${tab === 'daily' ? daily() : edit ? researchForm() : rows.length ? rows.map((j) => message(j)).join('') : tab === 'ask' ? (bridge ? '' : intro()) : `<p class="agent-none">${tr('助手正在处理另一项任务。')}</p>`}${bridge}</div>
+      <div class="agent-body">${reviewing ? '<div data-lesson-review></div>' : tab === 'daily' ? daily() : edit ? researchForm() : rows.length ? rows.map((j) => message(j)).join('') : tab === 'ask' ? (bridge ? '' : intro()) : `<p class="agent-none">${tr('助手正在处理另一项任务。')}</p>`}${bridge}</div>
       <div id="agent-notice" role="status" hidden></div>
       ${tab === 'ask' ? chatForm() : tab === 'research' && !edit && !busy() ? `<footer class="agent-follow"><button class="secondary" data-repeat>${tr('补充调研')}</button><button class="primary" data-discuss>${tr('讨论这次发现')}</button></footer>` : ''}`;
     follow();
     updatePlan($('#research-form', win));
     const body = $('.agent-body', win);
+    if (reviewing) quick.mount($('[data-lesson-review]', body), scope, context.restricted);
     const latest = scroll && !edit && $('.agent-turn:last-of-type', body);
     const target = latest && body.clientHeight < 320 ? $('.brief-view', latest) || latest : latest;
     // Never scroll the document or adjacent reading pane to reveal an answer.
@@ -671,10 +687,12 @@ export function installAssistant(host) {
       box.hidden = false;
     }
   }
-  async function inspectEvidence() {
+  async function inspectEvidence(wiki = false, part = 1) {
     if (busy() || context.restricted) return;
+    if (wiki && scopeKey(scope) === '{}')
+      return notice(tr('检查 Wiki 需要普通原文。请先选择要查看的范围。'));
     capture();
-    const question = compose.trim();
+    const question = wiki ? tr('检查 Wiki') : compose.trim();
     if (!question) {
       focusComposer();
       return notice(tr('请写下你的问题或要求。'));
@@ -684,9 +702,19 @@ export function installAssistant(host) {
       revision = info.libraryRevision;
     pending = true;
     render();
-    $('[data-inspect-evidence]', win).innerHTML = spin();
+    const trigger = $(wiki ? '[data-check-wiki]' : '[data-inspect-evidence]', win);
+    if (trigger) trigger.innerHTML = spin();
     try {
-      const packet = await agent({ op: 'brief', question, scope });
+      const packet = wiki
+        ? await post('action', {
+            name: 'browse_topics',
+            updates: true,
+            part,
+            id: scope.document,
+            topic: scope.topic,
+            project: scope.project,
+          })
+        : await agent({ op: 'brief', question, scope });
       if (scopeKey(scope) !== key || revision !== info.libraryRevision || host.context().restricted) return;
       rows.push({ mode: 'brief', scopeLabel: label(scope), question, packet, status: 'done' });
     } finally {
@@ -770,7 +798,7 @@ export function installAssistant(host) {
               mode: kind,
               question,
               scope: selection,
-              previous: isDaily ? undefined : prev?.id,
+              previous: isDaily || kind === 'study' ? undefined : prev?.id,
               ...extra,
             }));
       if (!isDaily) active = job;
@@ -1000,6 +1028,12 @@ export function installAssistant(host) {
       return host.go('feed', '', '?batch=' + encodeURIComponent(ds.openBatch));
     }
     if (b.hasAttribute('data-agent-close')) return close();
+    if (ds.checkWiki !== undefined || ds.moreStudies)
+      return inspectEvidence(true, Number(ds.moreStudies || 1));
+    if (ds.openStudy) {
+      if (matchMedia('(max-width: 760px)').matches) close();
+      return host.go('study', ds.openStudy);
+    }
     if (ds.inspectEvidence !== undefined) return inspectEvidence();
     if (ds.evidenceLayer !== undefined) {
       const view = b.closest('.brief-view');
@@ -1026,6 +1060,7 @@ export function installAssistant(host) {
     if (ds.agentTab) {
       capture();
       tab = ds.agentTab;
+      if (tab === 'lessons' && scopeKey(scope) === '{}') switchScope({ raw: true });
       render(true);
       if (tab !== 'ask') $('.agent-body', win).scrollTop = 0;
       return focusComposer();
@@ -1217,6 +1252,18 @@ export function installAssistant(host) {
       }
       if (['study', 'organize'].includes(action)) return startDraft(action);
     }
+    if (ds.studyFromAsk !== undefined) {
+      if (
+        busy() ||
+        host.context().restricted ||
+        job?.mode !== 'ask' ||
+        !job.scope?.topic ||
+        job.scope.topic !== scope.topic
+      )
+        return;
+      capture();
+      return start('study', job.question);
+    }
     if (ds.composeTopic !== undefined && job?.plan) {
       if (!context.topics.includes(job.plan.topic))
         return notice(tr('该主题还没有原件。请先核对并保存需要使用的选摘。'));
@@ -1368,6 +1415,35 @@ export function installAssistant(host) {
     if (e.target.id === 'agent-form') {
       capture();
       const q = compose.trim();
+      if (
+        /^(?:整理\s*wiki|wiki\s+(?:group|organize))$/iu.test(q) &&
+        (mode === 'ask' || mode === 'find_sources')
+      ) {
+        if (context.restricted || scopeKey(scope) === '{}')
+          return notice(tr('检查 Wiki 需要普通原文。请先选择要查看的范围。'));
+        e.target.querySelector('#agent-question').value = compose = '';
+        return host.groupWiki(scope);
+      }
+      if (
+        /^(?:检查\s*wiki|wiki\s+(?:updates|lint))$/iu.test(q) &&
+        (mode === 'ask' || mode === 'find_sources')
+      ) {
+        e.target.querySelector('#agent-question').value = compose = '';
+        return inspectEvidence(true).catch((err) => notice(err.message));
+      }
+      // An explicit local review never sends the request or draft to the chat model.
+      const review = /^(?:审经验|review lessons?)(?:[：:\s]+([^\n]*))?$/iu.exec(q);
+      if (review && (mode === 'ask' || mode === 'find_sources')) {
+        if (context.restricted) return notice(tr('离开仅供本人阅读的原件后再审阅经验。'));
+        const keywords = (review[1] || '').trim();
+        if (keywords.length > 350) return notice(tr('任务关键词最多 350 个字符。'));
+        quick.start(keywords);
+        e.target.querySelector('#agent-question').value = compose = '';
+        if (scopeKey(scope) === '{}') switchScope({ raw: true });
+        tab = 'lessons';
+        render(true);
+        return focusComposer();
+      }
       if (!q && mode !== 'list_sources') return notice(tr('请写下你的问题或要求。'));
       (mode === 'ask' ? start('ask', q) : local(q, mode)).catch((err) => notice(err.message));
     }
@@ -1417,6 +1493,19 @@ export function installAssistant(host) {
     if (!b) return;
     if (b === launch) return toggle();
     const d = b.dataset;
+    if (d.updateStudy !== undefined) {
+      if (busy()) return toast(tr('先完成当前任务，再更新专题。'));
+      const topic = d.askTopic;
+      const ctx = host.context();
+      if (ctx.restricted || !info?.online || !ctx.topics.includes(topic))
+        return toast(tr('专题或连接已变化，请刷新后重试。'));
+      open('ask', { topic });
+      if (scope.topic === topic)
+        start('study', tr('请核对变动原文，说明对原有判断的影响，准备一份带出处的更新稿。')).catch((err) =>
+          notice(err.message),
+        );
+      return;
+    }
     open(
       d.agent || 'ask',
       d.askDocument
@@ -1437,7 +1526,9 @@ export function installAssistant(host) {
       : tr('仅复制问题、限定范围和只读查询指令，不附原文。');
   }
   const changed = () => {
+    const priorRestricted = context?.restricted;
     context = host.context();
+    if (!dock.hidden && tab === 'lessons' && !!priorRestricted !== !!context.restricted) render(true);
     readerButton.hidden = !!context.restricted;
     if (context.restricted) hideTransfer();
     const projectTools = $('[data-project-tools]', win);
@@ -1523,6 +1614,8 @@ export function installAssistant(host) {
   document.addEventListener('visibilitychange', returned);
   return {
     changed,
+    online: () => !!info?.online,
+    reviewed: quick.reviewed,
     askSource(id, selected) {
       if (busy()) {
         open();
@@ -1563,7 +1656,9 @@ export function installAssistant(host) {
       changed();
       if (
         !dock.hidden &&
-        (tab === 'daily' || (revised && tab === 'ask' && threads().some((t) => t.mode === 'brief')))
+        (tab === 'daily' ||
+          tab === 'lessons' ||
+          (revised && tab === 'ask' && threads().some((t) => t.mode === 'brief')))
       ) {
         capture();
         render();

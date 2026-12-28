@@ -8,6 +8,7 @@ import { bindFolder } from './sync.ts';
 import { projectId } from './projects.ts';
 import { ensure } from './parse.ts';
 import { agentManifest, maxToolBytes, runAgentTool, type Binding } from './agent-actions.ts';
+import { outputSchemas } from './agent-protocol.ts';
 
 // stdout belongs exclusively to the JSON-RPC stream. In particular a parser
 // warning must not break subsequent calls or log contents of a source.
@@ -125,6 +126,7 @@ async function serve() {
         },
       });
     });
+  const structured = () => version === '2025-06-18' || version === '2025-11-25';
   let busy: Promise<void> | undefined;
   let active: unknown;
   async function invoke(id: unknown, params: Packet) {
@@ -135,7 +137,14 @@ async function serve() {
         '工具参数有误',
       );
       const data = await runAgentTool(db, dir, { name: params.name, ...args }, binding);
-      send({ id, result: text(data) });
+      const result = text(data);
+      send({
+        id,
+        result:
+          structured() && Object.hasOwn(outputSchemas, params.name)
+            ? { ...result, structuredContent: data }
+            : result,
+      });
     } catch (e) {
       const reason =
         e instanceof Error &&
@@ -206,7 +215,11 @@ async function serve() {
         continue;
       }
       if (method === 'tools/list') {
-        send({ id, result: { tools: agentManifest(binding).tools } });
+        const { tools } = agentManifest(binding);
+        send({
+          id,
+          result: { tools: structured() ? tools : tools.map(({ outputSchema, ...rest }) => rest) },
+        });
         continue;
       }
       if (method !== 'tools/call') {

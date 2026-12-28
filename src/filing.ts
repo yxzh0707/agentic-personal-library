@@ -3,7 +3,7 @@
 // or bookmark signals enter this projection.
 import type { DatabaseSync } from 'node:sqlite';
 import { atlasSettings, shelfRoutes } from './atlas.ts';
-import { digest, topicLabels } from './knowledge.ts';
+import { digest, fold, topicLabels } from './knowledge.ts';
 import { ensure, fields } from './parse.ts';
 import { immutable, projection } from './read-model.ts';
 import { sourceDirectory } from './reading.ts';
@@ -42,6 +42,52 @@ type Entry = {
   choice?: Choice;
 };
 export type Filing = Record<string, Entry>;
+
+// Resolve only explicit paths among this project's visible files. A short
+// path can occur under two different channels. In that case the caller can
+// list both destinations, but should not blend their text for an answer.
+export function shelfSelection(
+  files: Filing,
+  docs: readonly { id: string; linked?: { path: string } }[],
+  query: string,
+) {
+  const normal = (s: string) =>
+    fold(s)
+      .replace(/\s*\/\s*/gu, '/')
+      .replace(/\s+/gu, ' ')
+      .trim();
+  const key = normal(query).replace(/[。？！?!]+$/u, '');
+  if (!key || !/[\/的]/u.test(key) || key.includes('://')) return;
+  const short = key.replace(
+    /^(?:请)?(?:帮我)?(?:总结|概括|列出|查看|梳理|打开|查找|看一下|回看|(?:summari[sz]e|list|show|open|review)\s+)\s*/u,
+    '',
+  );
+  const names = new Set([key, short]);
+  const ids = new Set<string>(),
+    exact = new Set<string>(),
+    roots = new Set<string>();
+  let requested = false;
+  for (const { id, linked } of docs) {
+    if (linked && names.has(normal(linked.path))) return; // literal file lookup
+    const original = files[id]?.path;
+    if (!original) continue;
+    const path = normal(original),
+      parts = path.split('/'),
+      leaf = parts.at(-1)!;
+    for (const name of names) {
+      if (path === name && name.includes('/')) exact.add(id);
+      if (name.endsWith('/' + leaf) || (/\d/u.test(name) && name.endsWith('的' + leaf))) requested = true;
+      const natural = parts.length > 1 && name === parts.at(-2) + '的' + leaf;
+      const offset = name.includes('/') ? ('/' + path + '/').indexOf('/' + name + '/') : -1;
+      if (!natural && offset < 0) continue;
+      roots.add(natural ? path : path.slice(0, offset + name.length));
+      ids.add(id);
+    }
+  }
+  if (exact.size) return { ids: exact, ambiguous: false };
+  if (ids.size || requested) return { ids, ambiguous: roots.size > 1 };
+}
+
 const edition = /^(?:v|rev(?:ision)?[-_ ]?)(\d{1,5})$/i;
 const preserve =
   /(?:^|[^\p{L}])(?:final|published|release|retrospective|postmortem)(?:[^\p{L}]|$)|定稿|成片|交付版|发布版|复盘/iu;
