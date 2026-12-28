@@ -154,6 +154,26 @@ function cardData(p: ReturnType<typeof preview>, names: Labels, reading: ReturnT
       : p.warnings.map(sourceWarning),
   };
 }
+// A file name or a nearby structural folder is a caution about use,
+// not a judgment about the text. Never inspect an absolute host path.
+function templateHint(path: string): 'filename' | 'folder' | undefined {
+  const dirs = path.split('/');
+  const stem = dirs.pop()!.replace(/\.[^.]+$/, '');
+  if (/(?:模板|范本|(?:^|[. _-])template)(?:[. _-]v?\d+)?$/iu.test(stem)) return 'filename';
+  const folder = dirs.at(-1) || '';
+  const container = /^(?:templates?|模板(?:库)?|范本)$/iu;
+  if (container.test(folder)) return 'folder';
+  // Allow one level for a template family. Output and task directories
+  // begin a different context even if a template tree contains them.
+  if (
+    container.test(dirs.at(-2) || '') &&
+    !/^(?:outputs?|exports?|deliver(?:y|ies)|records?|runs?|examples?|demos?|projects?|channels?|tasks?|final|episodes?|ep[-_ ]?\d+|成稿|实例|示例|发布|输出|交付|任务|项目|频道|第.{1,7}[期集])(?:$|[ _.-])/iu.test(
+      folder,
+    )
+  )
+    return 'folder';
+}
+
 function cards(db: DatabaseSync, labels: Labels) {
   const review = sourceReview(db);
   // Markdown imports often supply only "README" or the slug. Use the first
@@ -163,6 +183,7 @@ function cards(db: DatabaseSync, labels: Labels) {
   );
   return (item: ReturnType<typeof preview>, copy: ReturnType<typeof readingMeta>) => {
     const card = { ...cardData(item, labels, copy), ...review(item) };
+    let heading;
     if (
       card.linked &&
       !labels[card.id]?.title &&
@@ -170,9 +191,16 @@ function cards(db: DatabaseSync, labels: Labels) {
       /\.(md|markdown|mdx)$/i.test(card.filename) &&
       card.title === card.filename.replace(/\.[^.]+$/, '')
     ) {
-      card.label = pageHeading(opening.all(card.id))?.label ?? card.label;
+      heading = pageHeading(opening.all(card.id))?.label;
+      if (heading) card.label = heading;
     }
-    return { ...card, sourceVersion: sourceVersion(card) };
+    const hint = templateHint(card.linked?.path || card.filename);
+    return {
+      ...card,
+      ...(heading ? { fromHeading: true as const } : {}),
+      ...(hint ? { templateHint: hint } : {}),
+      sourceVersion: sourceVersion(card),
+    };
   };
 }
 export type Card = ReturnType<typeof catalogue>[number];

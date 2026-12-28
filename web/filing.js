@@ -417,6 +417,7 @@ export function installFiling({ render, refresh, read, locate }) {
       key,
       label: detail ? subjectName(key, docs) : names[key],
       hint: detail ? where(key, docs) : '',
+      context: folderMode && area ? by(docs[0]).folder?.split('/').at(-2) : undefined,
       ids: docs.map((d) => d.id),
     }));
     // A small node can truncate the only difference between two folders.
@@ -487,7 +488,22 @@ export function installFiling({ render, refresh, read, locate }) {
   }
   function groupOrigin(doc) {
     const g = grouping.get(doc.id);
-    if (!g?.agent || g.revision !== doc.revision || !g.part) return '';
+    if (!g || g.sourceVersion !== doc.sourceVersion) return '';
+    if (!g.agent) {
+      const clue = {
+        filename: [tr('按文件名'), doc.filename],
+        title: [tr('按文档标题'), doc.fromHeading ? doc.label : doc.title],
+        folder: [tr('按文件夹'), [g.project, g.folder].filter(Boolean).join(' / ')],
+        topic: [tr('按原始主题'), doc.topics[0]],
+      }[g.basis];
+      if (!clue) return '';
+      return `<details class="local-purpose" data-basis="${esc(g.basis)}">
+        <summary>${icon('folder', 14)}<b>${esc(names[g.use])}</b><span>${clue[0]}</span>${icon('down', 13)}</summary>
+        <div>${esc(clue[1])}</div>
+        ${doc.templateHint ? `<small>${tr('这份资料可能是模板。核实工作结果时请查看实际记录。')}</small>` : ''}
+      </details>`;
+    }
+    if (!g.part) return '';
     return `<button class="quiet continue-study" data-atlas-source="${doc.id}" data-part="${g.part}" data-group-origin>
       ${icon('quote', 14)}${esc([names[g.use], g.theme, tr('分组依据 · 第 {0} 段', g.part)].filter(Boolean).join(' · '))}
     </button>`;

@@ -233,6 +233,8 @@ export function assess(
     note('navigation', tr('原段由目录、标题或语义线索定位，请核对是否回答了问题。'));
   if (missing.length && originals.length)
     note('missing_anchors', tr('本轮原文未能核实这些编号或数值：{0}', missing.slice(0, 8).join(', ')));
+  if (originals.some((e) => e.templateHint))
+    note('template_hint', tr('文件名或目录提示部分内容可能是模板。核对实际执行记录后，再判断是否已完成。'));
   if (counts.historical) note('history', tr('含历史版本，请按原有时间和条件解读。'));
   if (counts.counterexamples) note('counterexample', tr('有经验收到反例反馈，复用前请核对项目交接。'));
   if (counts.sourceGroups < counts.originals)

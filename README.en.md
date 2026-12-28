@@ -131,6 +131,8 @@ A single video project can contain channel guidelines, agent instructions, learn
 
 Local hints come from titles, file names and folders. For a linked Markdown file named only by its file stem, the list tries the first top-level heading. A recurring subject needs two distinct originals with a matching subject in the same context and use. Among the remaining files without a manual assignment, if at least two folders each contain two or more files, the Wiki groups those batches by folder. Singletons stay together at the parent level. Groups adjust when sources change or disappear. The idle Wiki checks the local revision when you return to the window.
 
+Open an original and expand the hint beside its use to see the file name, heading, folder or topic behind a local grouping. For example, `templates/brief.md` and `output/brief.md` may both be called “Production brief”. Select the pair and ask “Compare these two briefs. Which one records actual delivery?” The desk looks for evidence in each source and flags possible templates. Prefilled results alone do not establish that work happened.
+
 Groups help you find things. They leave files, original topics, reviews and access unchanged. Importing a file does not send its contents to a model. Studies and lessons need owner approval before they can serve as reviewed conclusions.
 
 ## Choose an entry point

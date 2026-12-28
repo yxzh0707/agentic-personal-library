@@ -34,6 +34,7 @@ export type Evidence = {
   role?: string;
   author?: string;
   originalTitle?: string;
+  templateHint?: 'filename' | 'folder';
   revision?: number;
   parts?: number;
   published?: string;
@@ -45,6 +46,14 @@ export type Evidence = {
 
 const cap = 8;
 const budget = 5200;
+
+// A request to compare the selected documents addresses the set itself.
+// A comparison of two concepts in a chapter is still a targeted query.
+export function compareSelected(question: string) {
+  return /(?:对照|对比|比较|辨别|区分|逐一查看)\s*(?:所选|选中|这[些几批两三四五六七八九十]|两[份本篇个])|(?:这[些几批两三四五六七八九十]|所选|选中).{0,16}(?:各自|分别|区别|差异|异同|不同)|逐[份篇]对照|\b(?:compare|contrast|distinguish)\s+(?:these|both|the (?:two|selected)|all (?:of )?these)\b|\b(?:each|both) of (?:these|the selected) (?:sources|documents|files|originals)\b/iu.test(
+    question,
+  );
+}
 
 export function overviewRequested(question: string) {
   return /学习路径|学习顺序|从哪(?:里)?开始读|综述|全貌|整体介绍|概览|有哪些资料|概括|总结|梳理|归纳|\boverview\b|\bsummari[zs]e\b|\blearning path\b/iu.test(
@@ -243,6 +252,7 @@ export function passages(
           .slice(0, 3)
       : [];
   const compound = questions.length > 1;
+  const comparing = selection && !exact && compareSelected(query);
   const targets = docs.filter((d) => (code ? code([d.title, d.label].join(' ')) : !exact && named(d, q)));
   const titleHit = (d: Card) => key(d.title) === q || key(d.label) === q;
   if (targets.length > 1) targets.sort((a, b) => Number(titleHit(b)) - Number(titleHit(a)));
@@ -253,12 +263,13 @@ export function passages(
     !/其他|别的|相似|类似|另一|另一个|独立来源|反例|\b(?:other|similar|independent|another) sources?\b|counterexamples?/i.test(
       q,
     );
-  const pool = focused ? targets : docs;
+  const pool = focused && !comparing ? targets : docs;
   const byId = new Map((compound ? docs : pool).map((d) => [d.id, d]));
   // A scoped learning path can navigate by chapter without sending the
   // draft's wording to a model or taking a lead paragraph from every source.
   const guided =
-    !compound && !exact && readingOrder.length && (!targets.length || single) && overviewRequested(query);
+    readingOrder.length &&
+    (comparing || (!compound && !exact && (!targets.length || single) && overviewRequested(query)));
   const hits = guided ? readingOrder : locate(db, pool, query, single);
   // A title-only match should open on readable text, not a heading or the
   // system prompt at the start of an exported conversation.
@@ -329,6 +340,14 @@ export function passages(
   for (const d of targets.slice(0, cap)) {
     if (!exact && d.clipping && d.parts <= 3)
       for (let part = 1; part <= d.parts; part++) add({ id: d.id, part });
+  }
+  if (comparing) {
+    const seen = new Set(rows.map((r) => r.id));
+    for (const hit of readingOrder) {
+      if (seen.has(hit.id)) continue;
+      add(hit);
+      seen.add(hit.id);
+    }
   }
   if (compound) {
     if (hits.length) add(hits[0]);

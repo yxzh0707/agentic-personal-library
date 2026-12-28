@@ -979,6 +979,7 @@ test('folder map disambiguates projects and a filtered question stays on the sel
       await inspect.locator('summary').click();
       const selected = inspect.locator('[data-read-pin]');
       assert.equal(await selected.count(), 2);
+      assert.match(await inspect.innerText(), mobile ? /可能是模板/ : /Possible template/);
       assert.deepEqual(
         new Set(await selected.evaluateAll((els) => els.map((el) => el.getAttribute('data-read-pin')))),
         new Set(visible.map((r) => r.id)),
@@ -990,6 +991,10 @@ test('folder map disambiguates projects and a filtered question stays on the sel
       await packet.waitFor();
       assert.doesNotMatch((await packet.textContent()) || '', /AnotherStudio|HiddenReading/);
       assert.equal(await packet.locator('[data-evidence-list="0"] [data-read-pin]').count(), 2);
+      assert.match(
+        await packet.locator('[data-note="template_hint"]').innerText(),
+        mobile ? /实际执行记录/ : /work record/,
+      );
       const first = packet.locator('[data-evidence-list="0"] [data-read-pin]').first();
       const quote = await packet.locator('[data-evidence-list="0"] blockquote').first().innerText();
       await first.click();
@@ -1002,6 +1007,14 @@ test('folder map disambiguates projects and a filtered question stays on the sel
         ['brief'],
       );
       assert.deepEqual(ops[0].scope, { selection: versions });
+      await page.goto(base + '/#wiki/Design?view=folders');
+      const template = page.locator('.glance-doc:visible').filter({ hasText: 'Notes' }).first();
+      await template.click();
+      const reason = page.locator('.local-purpose[data-basis="filename"]');
+      await reason.locator('summary').click();
+      assert.match(await reason.innerText(), /template.md/);
+      assert.match(await reason.innerText(), mobile ? /这份资料可能是模板/ : /Possible template/);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
       assert.deepEqual(errors, []);
       await page.close();
     }

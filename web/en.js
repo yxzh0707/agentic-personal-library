@@ -1,5 +1,12 @@
 // UI messages only. Numbered slots contain values supplied by the caller.
 export const english = {
+  按文件名: 'From file name',
+  按文档标题: 'From title',
+  按文件夹: 'From folder',
+  按原始主题: 'From original topic',
+  可能是模板: 'Possible template',
+  '这份资料可能是模板。核实工作结果时请查看实际记录。':
+    'Possible template. Check an actual work record before relying on a result.',
   仅查看这个问题的本地依据: 'Check local sources for this question',
   '只问这 {0} 份': 'Ask about these {0}',
   '已选 {0} 份原文': '{0} selected sources',
