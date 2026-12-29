@@ -518,6 +518,9 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
         return {
           ...d,
           sourceVersion: docs[d.document - 1].sourceVersion,
+          ...((scope.project || scope.raw) && docs[d.document - 1].hasPrevious
+            ? { hasPrevious: true }
+            : {}),
           ...(f ? { shelf: f.path, working: !!f.fold } : {}),
         };
       });

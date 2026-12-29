@@ -1026,3 +1026,106 @@ test('folder map disambiguates projects and a filtered question stays on the sel
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('filter revised originals, open both editions in place and refuse stale pages', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'library-editions-'));
+  const db = openVault(dir, true);
+  const server = createDesk(dir, true);
+  const browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' });
+  try {
+    const add = (path: string, version: string) =>
+      stage(db, {
+        name: path,
+        bytes: Buffer.from(
+          [
+            '# Light check',
+            ...Array.from({ length: 7 }, (_, i) => version + ' stop ' + i + ' <b>raw</b>'),
+            'Done',
+          ].join('\n\n'),
+        ),
+        topics: ['Lighting'],
+        linked: { project: 'Hall', path: 'channels/Hall/EP3/' + path },
+      });
+    const old = await add('rig.md', 'First');
+    await add('misc.md', 'Unrelated');
+    const current = await add('rig.md', 'Second');
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const base = 'http://127.0.0.1:' + address.port;
+    for (const mobile of [false, true]) {
+      const page = await browser.newPage({
+        locale: mobile ? 'zh-CN' : 'en-US',
+        viewport: mobile ? { width: 350, height: 816 } : { width: 1390, height: 890 },
+      });
+      page.setDefaultTimeout(5000);
+      const errors: string[] = [],
+        requests: string[] = [];
+      page.on('pageerror', (err) => errors.push(err.message));
+      page.on('request', (r) => {
+        if (r.url().includes('?changes=')) requests.push(r.url());
+      });
+      await page.route('**/*', (r) =>
+        new URL(r.request().url()).origin === base ? r.continue() : r.abort(),
+      );
+      await page.goto(base + '/#wiki/Lighting?view=folders');
+      const filter = page.locator('[data-toggle-editions]:visible').first();
+      await filter.waitFor();
+      assert.match(await filter.innerText(), mobile ? /只看换版/ : /Revised only/);
+      await filter.click();
+      assert.equal(await page.locator('.glance-doc').count(), 1);
+      assert.match(await page.locator('[data-ask-visible]:visible').first().innerText(), /1/);
+      const doc = page.locator('.glance-doc').first();
+      assert.equal(await doc.getAttribute('data-atlas-source'), current.id);
+      await doc.click();
+      const panel = page.locator('.atlas-scroll library-editions:visible').first();
+      await panel.waitFor();
+      assert.equal(requests.length, 0);
+      await panel.locator('summary').click();
+      const part = panel.locator('.edition-part');
+      await part.first().waitFor();
+      assert.equal(await part.count(), 8);
+      assert.equal(await part.locator('b').count(), 0);
+      assert.equal(await part.first().locator('mark').innerText(), 'First');
+      assert.equal(await part.first().locator('span').innerText(), 'First stop 0 <b>raw</b>');
+      assert.match(await panel.innerText(), mobile ? /仅见于上版/ : /Earlier only/);
+      if (!mobile) assert.doesNotMatch(await panel.innerText(), /\p{Script=Han}/u);
+      await fits(page);
+      assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+      await panel.locator('button').click();
+      await part.nth(13).waitFor();
+      assert.match(await part.last().innerText(), /Second stop 6/);
+      assert.equal(requests.length, 2);
+      await part.nth(6).click();
+      await page.locator('#read-panel .emphasis').first().waitFor();
+      assert.match(await page.locator('#read-panel .emphasis').first().innerText(), /First stop 6/);
+      assert.ok(page.url().includes(old.id + '/text/8'));
+      await page.goBack();
+      await page.locator('#read-panel').waitFor({ state: 'hidden' });
+      await panel.waitFor();
+      await fits(page);
+      if (mobile) {
+        if (!(await panel.locator('details[open]').count())) await panel.locator('summary').click();
+        await part.first().waitFor();
+        await panel.locator('summary').click();
+        await part.first().waitFor({ state: 'detached' });
+        await panel.locator('summary').click();
+        await panel.locator('button').waitFor();
+        await add('rig.md', 'Replacement');
+        await panel.locator('button').click();
+        await panel.getByText(/请刷新后重试/).waitFor();
+        assert.equal(await part.count(), 0);
+      }
+      assert.equal(page.context().pages().length, 1);
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+    server.close();
+    server.closeAllConnections();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

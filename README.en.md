@@ -127,6 +127,12 @@ A single video project can contain channel guidelines, agent instructions, learn
 3. Type `wiki organize` in the assistant or select **Group new items**. Grouping in the current topic respects the visible filters. You can keep unclassified items only and exclude working files. On confirmation the connected agent receives a title, a hint and up to three excerpts of 320 characters each per selected revision. Select up to 192 items per run. Each batch contains up to eight sources from a single project and context. Follow **Grouping evidence** in the original or choose **Restore local grouping** to undo the change.
 4. Type `wiki lint` or open [studies with changes](http://127.0.0.1:4178/#study?updates). Compare the previous edition when its references still hold. Recheck the evidence when sources have changed or disappeared. A reader's question can guide a new draft. Its answer is never used as evidence.
 
+**Which originals changed?**
+
+Choose **Revised only** in the topic Wiki to narrow the current folder and purpose. Expand **Compare with previous edition** in the feed, shelf or reader. Each side lists passages unique to that edition. Select one to read it in context. Matching accounts for repeated text and speaker roles. Changes in order are reported separately. System and tool messages are excluded. Comparison runs locally on demand without a model.
+
+When authorized to see earlier editions, an agent can use `document_info` with `changes=true` and the current `sourceVersion`. For later pages, pass `next` as `part` and `previous.sourceVersion` as `priorVersion`. A pinned question still covers only the selected current originals. Earlier passages are historical context. Comparison never edits a source or approves a conclusion.
+
 **How groups change**
 
 Local hints come from titles, file names and folders. For a linked Markdown file named only by its file stem, the list tries the first top-level heading. A recurring subject needs two distinct originals with a matching subject in the same context and use. Among the remaining files without a manual assignment, if at least two folders each contain two or more files, the Wiki groups those batches by folder. Singletons stay together at the parent level. Groups adjust when sources change or disappear. The idle Wiki checks the local revision when you return to the window.

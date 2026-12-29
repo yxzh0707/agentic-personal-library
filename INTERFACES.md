@@ -79,6 +79,7 @@ CLI 的 `tools` 和两种入口的 `library_status` 都返回 `contract`。先�
 | `experience.evidence.v1` | `find_experience` 配合 `currentOnly: true` | 仅当全部原件在本次范围内可读时，随已批准的当前经验返回 `reviewVersion`、`approvedAt` 和逐条 `pins` 的 `role`、`quote`、`sourceVersion`。复用前必须核对批准版本和每条依据，传给 `verify_sources` 前移除显示用的 `label` |
 | `search.current.v1` | 列目录和以上三种 `find_*` 查询可传 `currentOnly: true` | 在排序前筛掉历史版本与需复核的经验，覆盖自然语言中的历史查询提示 |
 | `search.documents.v1` | 仅 `find_sources`、`find_experience` 接受 `documentIds`，必须同时传 `currentOnly: true` | 在排序前与本次可读的当前原件取交集。经验的每条依据都须在交集中 |
+| `source.changes.v1` | `document_info` | 显式指定 `changes: true` 和当前版本，按原段对照同一来源的上版。只读、供定位 |
 | `source.verify.v1` | `verify_sources` | 一次只读快照核对整组引文，不回显原文 |
 | `source.write.v1`, `conversation.write.v1` | `ingest` | 仅保存本人允许的单份材料，导入不改变采纳状态 |
 | `source.conditional.v1` | `handoff`、`ingest` | 贡献端可按交接版本写入一份项目原件，防止延迟请求覆盖后续版本 |
@@ -165,6 +166,26 @@ const retry = await writer.call('ingest', packet)
 - 条件写入要求项目、相对 `path` 和上述三种原文输入之一。采集请求、关联交付、选摘对象等请用原入口。库在写事务内核验整个项目的交接版本。其他路径变化或审核也可能使请求过期。
 - 首次改变当前位置会生成摘要回执。原样重试且交接版本仍与提交后的状态一致时，返回 `replayed: true`，保留 `sourceVersion`，不重复写入。当前位置已经是同一份原件的普通去重可返回 `duplicate: true, replayed: false`，不会用重发的标题或主题改写原件。
 - 拒绝后请核对当前原文和交接，不要自动换新 `context`、移除条件或恢复旧内容。确认要恢复尚可见的历史版本后，用新交接的 `condition: { context, restore: true }` 另发请求。恢复会改变 `sourceVersion`。已标记缺失、撤回或拒绝的当前位置不能走此入口。导入和恢复均不授予审核权。
+
+### 对照原件版本
+
+有权查看这两版原件时，先用 `list_sources` 或 `document_info` 定位有 `hasPrevious` 的当前原件。只问一篇或只选当前版本的委托不包含历史内容。对照不接受 `scope` 或 `selection`，不应将限定范围的查询改为无限定调用。
+
+```js
+const source = await call("document_info", { id })
+if (source.hasPrevious) {
+  const request = { id, changes: true, sourceVersion: source.sourceVersion }
+  let page = await call("document_info", request)
+  const priorVersion = page.previous.sourceVersion
+  while (page.next) {
+    page = await call("document_info", { ...request, part: page.next, priorVersion })
+  }
+}
+```
+
+- 对照使用最近一次绑定到同一项目路径或自动调研网址的不同快照。人工保存的同网址原件相互独立。上版撤回或路径中断时不跳过缺口。恢复旧稿也有新的 `sourceVersion`。任一版本不再匹配时丢弃分页并重新定位。
+- `current` 和 `previous` 各有 `id`、`revision`、`sourceVersion`、`captured`、`historical`、`total` 和 `passages`。每侧每次最多返回 4 个独有段落，包含 `part`、`role` 和 `text`。请求中的 `part` 是独有段落列表的起点，返回段号指向各自原件。两侧列表独立，不能按行推断改写关系。
+- `shared` 表示说话者和文字完全相同的段数，`reordered` 标出这些段落相对次序的变化。按次数匹配重复段落，跳过系统和工具消息。`navigationOnly` 提示调用端回原文核对。旧版交给 `verify_sources` 会返回 `superseded`。
 
 ### 交接和引用复核
 

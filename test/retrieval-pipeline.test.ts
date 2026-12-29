@@ -1175,3 +1175,24 @@ test('passage comparisons preserve role, duplicate counts and reordering without
     reordered: false,
   });
 });
+
+test('daily sampling follows a restored edition before the next revision and respects a missing path', async (t) => {
+  const { db, put } = fixture(t);
+  const path = 'channels/Audio/EP2/brief';
+  const a = await put('Mark scenes by time code.', path);
+  const b = await put('Mark scenes by number.', path);
+  for (const r of [a, b]) decide(db, r.id, r.token, 'approved');
+  await put('Mark scenes by time code.', path);
+  reflectionSetting(db, true);
+  includeProject(db, 'press', true);
+  await put('Mark scenes by name.', path);
+  const p = reflectionPacket(db, true)!;
+  assert.equal(p.docs[1].id, a.id);
+  saveReflection(db, p, { observations: [] });
+  const files = [{ path, missing: true }];
+  const plan = await syncProject(db, 'press', { files });
+  assert.ok('token' in plan);
+  await syncProject(db, 'press', { files, token: plan.token });
+  await put('Start a fresh log.', path);
+  assert.equal(reflectionPacket(db, true)!.docs.length, 1);
+});

@@ -9,7 +9,7 @@ import { type PageText, type Visit } from '../src/agent-model.ts';
 import { researchTools } from '../src/agent-tools.ts';
 import { search } from '../src/retrieval.ts';
 import { readingDesk } from '../src/reading-feed.ts';
-import { catalogue } from '../src/reading.ts';
+import { catalogue, compareEditions } from '../src/reading.ts';
 import { researchPlan, traceLeads, type Lead, type Round } from '../src/research.ts';
 import { archiveResearch, readingBatches } from '../src/research-archive.ts';
 import { archiveReading, decide, openVault, preview, stage, viewParts } from '../src/storage.ts';
@@ -225,10 +225,22 @@ test('web snapshots preserve A–B–A history and do not replace a page with an
   const next = (await ingest('2', { ...page, body: page.body + '\n\nNew protocol.' })).items[0];
   assert.equal(next.state, 'updated');
   assert.deepEqual(current(), [next.id]);
+  const before = cards().find((d) => d.id === next.id)!;
+  assert.equal(before.hasPrevious, true);
+  const comparison = compareEditions(db, before.id, before);
+  assert.equal(comparison.previous.id, first.id);
+  assert.equal(comparison.previous.total, 0);
+  assert.equal(comparison.current.passages[0].text, 'New protocol.');
   const again = await ingest('3', page);
   assert.equal(again.items[0].id, first.id);
   assert.equal(cards().length, 2);
   assert.deepEqual(current(), [first.id]);
+  assert.throws(() => compareEditions(db, before.id, before));
+  const restored = cards().find((d) => d.id === first.id)!;
+  const backwards = compareEditions(db, restored.id, restored);
+  assert.equal(backwards.previous.id, next.id);
+  assert.equal(backwards.previous.passages[0].text, 'New protocol.');
+  assert.equal(backwards.current.total, 0);
   assert.equal(search(db, 'New protocol', { originals: true, literal: true }).matches.length, 0);
   assert.equal(
     search(db, 'New protocol', { originals: true, literal: true, id: next.id }).matches.length,

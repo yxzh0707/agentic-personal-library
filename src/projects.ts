@@ -40,7 +40,15 @@ export type Snapshot = {
 };
 // A point lookup and a whole-shelf read use the same head resolution.
 // Reading every project in one pass avoids a pair of scans per project.
-function readProjects(db: DatabaseSync, only?: string) {
+// Keep only the immediately preceding distinct assignment. A mounted
+// capture can write two consecutive events for the same snapshot. A missing
+// path ends the chain, and a withdrawn predecessor must never be skipped.
+type Earlier = Map<number, { id: string; at: string; before: string } | null>;
+function rememberEarlier(earlier: Earlier | undefined, head: Head, id: string | null, at: string) {
+  if (earlier && head.id && id !== head.id && !earlier.has(head.seq))
+    earlier.set(head.seq, id ? { id, at: head.at, before: at } : null);
+}
+function readProjects(db: DatabaseSync, only?: string, earlier?: Earlier) {
   const states = new Map<string, { rows: Snapshot[]; heads: Map<string, Head> }>();
   function state(name: string) {
     if (!states.has(name)) states.set(name, { rows: [], heads: new Map() });
@@ -58,9 +66,12 @@ function readProjects(db: DatabaseSync, only?: string) {
     .iterate(...(only ? [only] : []))) {
     const { heads } = state(String(r.project));
     const path = String(r.path);
-    if (!heads.has(path))
+    const top = heads.get(path);
+    const id = r.id === null ? null : String(r.id);
+    if (top) rememberEarlier(earlier, top, id, String(r.at));
+    else
       heads.set(path, {
-        id: r.id === null ? null : String(r.id),
+        id,
         seq: Number(r.seq),
         at: String(r.at),
         ...(r.origin ? { origin: String(r.origin) } : {}),
@@ -101,10 +112,11 @@ type Version = {
 
 // Never reconstruct "current" from visible documents. A missing or withdrawn
 // head is still authoritative. A restored file has a new sequence, even A→B→A.
-export const sourceVersions = projection((db, only?: string): ReadonlyMap<string, Version> => {
+export const sourceHistory = projection((db, only?: string) => {
+  const earlier: Earlier = new Map();
   // Project-scoped checks need neither the web index nor other projects' cards.
-  const versions = new Map<string, Version>(only ? undefined : webVersions(db).versions);
-  for (const [project, { rows, heads }] of readProjects(db, only)) {
+  const versions = new Map<string, Version>(only ? undefined : webVersions(db, earlier).versions);
+  for (const [project, { rows, heads }] of readProjects(db, only, earlier)) {
     for (const { id, path } of rows) {
       const head = heads.get(path)!;
       versions.set(id, {
@@ -114,8 +126,14 @@ export const sourceVersions = projection((db, only?: string): ReadonlyMap<string
       });
     }
   }
-  return versions;
+  return {
+    versions: versions as ReadonlyMap<string, Version>,
+    earlier: earlier as ReadonlyMap<number, { id: string; at: string; before: string } | null>,
+  };
 });
+export function sourceVersions(db: DatabaseSync, only?: string) {
+  return sourceHistory(db, only).versions;
+}
 
 // Opaque, local to one import and head assignment. A -> B -> A produces a
 // different value even when the item and its editorial revision are identical.
@@ -240,17 +258,18 @@ export function projectLinks(db: DatabaseSync, dir: string) {
 // An imported web page can change or return to a previous version. Only
 // snapshots made by automatic research share a head. Manually filed sources
 // at the same URL stay independent, as do explicit project bindings.
-export function webVersions(db: DatabaseSync) {
-  const heads = new Map<string, { id: string; seq: number }>();
+export function webVersions(db: DatabaseSync, earlier?: Earlier) {
+  const heads = new Map<string, { id: string; seq: number; at: string }>();
   const versions = new Map<string, { projectVersion: number; superseded?: true }>();
   for (const r of db
     .prepare(
-      "SELECT item,seq,json_extract(data,'$.url') AS url FROM events WHERE action='research-current' ORDER BY seq DESC",
+      "SELECT item,seq,time,json_extract(data,'$.url') AS url FROM events WHERE action='research-current' ORDER BY seq DESC",
     )
     .iterate()) {
     const id = String(r.item),
       url = String(r.url);
-    const head = heads.get(url) ?? { id, seq: Number(r.seq) };
+    const head = heads.get(url) ?? { id, seq: Number(r.seq), at: String(r.time) };
+    rememberEarlier(earlier, head, id, String(r.time));
     heads.set(url, head);
     versions.set(id, {
       projectVersion: head.seq,

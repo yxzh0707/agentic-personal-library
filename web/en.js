@@ -1,5 +1,24 @@
 // UI messages only. Numbered slots contain values supplied by the caller.
 export const english = {
+  只看换版: 'Revised only',
+  取消换版筛选: 'Show all editions in scope',
+  已换版: 'Revised',
+  '可对照上版 · {0} 份': 'With earlier editions · {0}',
+  仅见于上版: 'Earlier only',
+  仅见于本版: 'Current only',
+  阅读上版原文: 'Read the previous edition',
+  阅读本版原文: 'Read the current edition',
+  无独有段落: 'No unique passages',
+  对照上一版: 'Compare with previous edition',
+  '正在对照原段…': 'Comparing passages\u2026',
+  '两版相同 {0} 段': 'Shared passages \u00b7 {0}',
+  共同段落顺序有变化: 'Shared passages changed order',
+  '按发言者和原文逐段对照，点段落可查看上下文。':
+    'Compared by role and exact text. Select a passage to read it in context.',
+  '没有独有段落。': 'No unique passages.',
+  '继续对照 · 还剩 {0} 段': 'Show more \u00b7 {0} remaining',
+  '无法对照这两个版本，请刷新后重试。': 'These editions cannot be compared. Refresh and try again.',
+
   按文件名: 'From file name',
   按文档标题: 'From title',
   按文件夹: 'From folder',

@@ -10,6 +10,7 @@ import {
   projectLink,
   projectRows,
   sourceReview,
+  sourceHistory,
   sourceVersion,
   legacyNote,
   projectState,
@@ -20,7 +21,7 @@ import { syncProject } from './sync.ts';
 import { contractLimits } from './agent-protocol.ts';
 import { ensure, fields, validText } from './parse.ts';
 import { applyCluster, entries, preview, principles, proposeBatch, stance, viewParts } from './storage.ts';
-import { sourceDirectory, selectedSources, visible } from './reading.ts';
+import { sourceDirectory, selectedSources, visible, priorEdition, compareEditions } from './reading.ts';
 import { experiences, proposeExperience, validateReferences } from './experience.ts';
 import {
   filterReflection,
@@ -756,6 +757,12 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
         },
       };
     case 'document_info': {
+      if (v.changes) {
+        const result = compareEditions(db, String(v.id), v, selected);
+        guardMaterial(db, result, '无法对照这两个版本，请刷新后重试。');
+        return result;
+      }
+      ensure(v.sourceVersion === undefined && v.priorVersion === undefined, '请核对提交的字段');
       const d = localSource(db, v.id, selected);
       const state = sourceReview(db)(d);
       const { linked, recheck } = state;
@@ -780,6 +787,7 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
         id: d.id,
         sha: d.sha,
         sourceVersion: sourceVersion({ ...d, ...state }),
+        ...(priorEdition(db, sourceHistory(db, selected))(d.id) ? { hasPrevious: true } : {}),
         title: d.title,
         topics: d.content.topics,
         revision: d.revision,

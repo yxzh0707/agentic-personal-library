@@ -7,6 +7,7 @@ import {
   renderBlocks,
   thumb,
   readingText,
+  editionPanel,
   reviewCaution,
   readingQuery,
 } from './reader.js';
@@ -448,6 +449,7 @@ export function readingFeed(main, host, saved) {
         <h2><button data-feed="read" dir="auto">${esc(d.title)}</button></h2>
         ${d.superseded ? `<small class="post-version">${tr('历史版本 · 以最新原文为准')}</small>` : ''}
         ${m?.kind === 'local' ? partLink(d, m.part, `${tr('库内依据 · 第 {0} 段', m.part)}`) : ''}
+        ${editionPanel(d)}
         <div class="post-body">${body(d)}</div>
         <div class="post-scope">${label ? `<button data-feed="topic" title="${esc(label)}">${icon('folder', 14)}<span>${esc(leaf(label))}</span></button>` : ''}
         ${!batch && batches.some((b) => b.items.some((v) => v.id === id)) ? `<button data-feed="batch" data-batch="${batches.find((b) => b.items.some((v) => v.id === id)).id}">${icon('layers', 13)}${tr('调研合集')}</button>` : ''}

@@ -14,6 +14,7 @@ import {
   clipNote,
   assetURL,
   readingText,
+  editionPanel,
 } from './reader.js';
 import { personalProse } from './personal.js';
 import { sourceActions } from './sources.js';
@@ -255,7 +256,7 @@ export function preview(current, { detail, docs, guides, query, part }) {
      ? personalProse(current)
      : journal
        ? `<div class="tabs-body journal">${lessonView(d, docs)}</div>`
-       : `<div class="slim-tabs">${[
+       : `${editionPanel(d)}<div class="slim-tabs">${[
            [
              'text',
              d.video ? tr('时间轴') : d.reading ? tr('网页正文') : d.clipping ? tr('网页选摘') : tr('原文'),

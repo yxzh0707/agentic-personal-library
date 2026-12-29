@@ -11,6 +11,7 @@ import {
   displayNames,
   type Card,
   documentData,
+  compareEditions,
   findPassages,
   visible,
 } from './reading.ts';
@@ -323,12 +324,32 @@ export function createDesk(dir: string, writable = false) {
       const match = url.pathname.match(
         /^\/api\/items\/([0-9a-f]{20})(?:\/(original|(?:assets|frames)\/[1-9]\d{0,3}))?$/,
       );
-      if (match && personal && !match[2]) {
+      if (match && personal && !match[2] && !url.searchParams.has('changes')) {
         const reading = readingDocument(db, match[1]);
         if (reading) return json(reading);
       }
       if (!match || !visible(db, match[1])) return send(res, 404, 'Not found');
       const [, id, action] = match;
+      if (!action && url.searchParams.has('changes')) {
+        if (req.headers['sec-fetch-site'] !== 'same-origin') return send(res, 403, 'Forbidden');
+        const q = url.searchParams;
+        try {
+          return json(
+            compareEditions(db, id, {
+              sourceVersion: q.get('sourceVersion'),
+              priorVersion: q.get('priorVersion') ?? undefined,
+              part: q.has('part') ? Number(q.get('part')) : 1,
+            }),
+          );
+        } catch {
+          return send(
+            res,
+            409,
+            JSON.stringify({ error: tr('无法对照这两个版本，请刷新后重试。') }),
+            'application/json; charset=utf-8',
+          );
+        }
+      }
       if (!action) {
         const data = documentData(db, id, displayNames(dir));
         return json({ ...data, card: includeFrames(dir, data.card) });

@@ -5,8 +5,15 @@ import { tr, instruction } from './locale.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { digest } from './knowledge.ts';
 import { maintenanceKey, templateCaution } from './clusters.ts';
-import { passageDelta, templateHint } from './reading.ts';
-import { legacyProject, projectId, projectRows, sourceVersions, currentAt } from './projects.ts';
+import { priorEdition, passageDelta, templateHint } from './reading.ts';
+import {
+  legacyProject,
+  projectId,
+  projectRows,
+  sourceHistory,
+  sourceVersions,
+  currentAt,
+} from './projects.ts';
 import { ensure, fields, validText } from './parse.ts';
 import { tx, previews, writeEvent } from './storage.ts';
 
@@ -273,7 +280,8 @@ export function reflectionPacket(
 ) {
   const config = policy(db);
   if (!config.enabled) return null;
-  const versions = sourceVersions(db);
+  const history = sourceHistory(db);
+  const { versions } = history;
   const pending = due(db, config.from, today, includeToday, versions).filter(
     (d) =>
       (!d.project || config.included.includes(d.project)) &&
@@ -299,13 +307,16 @@ export function reflectionPacket(
   // Prefer the old edition of each changed file to recent topic neighbours.
   // An older comparison must itself be approved or previously processed
   // since opt-in. Do not pull arbitrary historical snapshots into the batch.
-  const history = new Set<number>();
-  for (const v of versions.values()) if (v.superseded) history.add(v.projectVersion);
+  const previous = priorEdition(db, history);
+  const preceding: string[] = [];
   const heads = new Map<number, string>();
   const hashes = new Set(batch.map((d) => d.sha));
   for (const { id } of batch) {
-    const seq = versions.get(id)?.projectVersion;
-    if (seq && history.has(seq)) heads.set(seq, id);
+    const old = previous(id);
+    if (old) {
+      heads.set(old.projectVersion, id);
+      preceding.push(old.id);
+    }
   }
   const comparisons = new Map<string, string>();
   const peers: { id: string; sha: string }[] = [];
@@ -318,9 +329,10 @@ export function reflectionPacket(
     AND (i.status='approved' OR (i.status='pending' AND i.id IN (
       SELECT x.value FROM events e,json_each(e.data,'$.items') x
       WHERE e.action='reflection-batch' AND e.seq>?
-    ))) AND i.created <= ? ORDER BY i.created DESC,i.rowid DESC`,
+    ))) AND i.created <= ?
+    ORDER BY (i.id IN (SELECT value FROM json_each(?))) DESC,i.created DESC,i.rowid DESC`,
     )
-    .iterate(project, currentTopic, config.from, batch.at(-1)!.created)) {
+    .iterate(project, currentTopic, config.from, batch.at(-1)!.created, JSON.stringify(preceding))) {
     const id = String(r.id),
       sha = String(r.sha);
     if (hashes.has(sha) || scope(id, String(r.filename)) !== key) continue;

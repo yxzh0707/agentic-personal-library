@@ -771,8 +771,11 @@ test('the deployed MCP worker ingests a PDF, DOCX, HTML and dialogue, preserving
     input,
     env: { PATH: process.env.PATH, LIBRARY_HOME: dir },
     encoding: 'utf8',
-    timeout: 20000,
+    // One cold process loads both document parsers and handles four requests.
+    // This is a deadlock guard, not a wall-clock performance assertion.
+    timeout: 60000,
   });
+  assert.ifError(res.error);
   assert.equal(res.status, 0, res.stderr);
   const rows = res.stdout
     .trim()
