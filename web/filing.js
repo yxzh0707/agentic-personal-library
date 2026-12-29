@@ -234,7 +234,7 @@ export function installFiling({ render, refresh, read, locate }) {
   // Keep neither list on disk and never share exclusions between the two actions.
   const skipFiling = new Set(),
     skipCheck = new Set();
-  function selection(win, snapshot, actions, skipped, changed) {
+  function selection(win, snapshot, actions, skipped, changed, initial) {
     const checks = $$('[data-file-pick]', win);
     if (!checks.length) return () => snapshot;
     const versions = snapshot.map(({ id }) => files[id].token);
@@ -251,7 +251,7 @@ export function installFiling({ render, refresh, read, locate }) {
       changed?.(rows);
     };
     checks.forEach((c, i) => {
-      c.checked = !skipped.has(versions[i]);
+      c.checked = !skipped.has(versions[i]) && (!initial || initial(snapshot[i]));
       c.onchange = count;
     });
     all.onchange = () => {
@@ -444,7 +444,8 @@ export function installFiling({ render, refresh, read, locate }) {
     const choices = folderMode && theme ? visible.filter((d) => byFolder(d) === theme[0]) : visible;
     const chips = choices === visible ? types : [...Map.groupBy(choices, (d) => by(d).use)];
     const canMap = nodes.length > 1 || (!!nodes.length && !!subjectOf);
-    const waiting = items.filter((d) => by(d).waiting).length;
+    const waiting = items.some((d) => by(d).waiting);
+    const priority = items.filter((d) => by(d).suggested).length;
     const agents = items.filter((d) => by(d).agent).length;
     const chip = (key, text, count) =>
       `<button data-usage="${key}" aria-pressed="${(use?.[0] || '') === key}">${esc(text)} <small>${count}</small></button>`;
@@ -459,7 +460,9 @@ export function installFiling({ render, refresh, read, locate }) {
     const status = active
       ? esc(progress)
       : online && waiting
-        ? tr('整理增量 · {0}', waiting)
+        ? priority
+          ? tr('建议整理 · {0}', priority)
+          : tr('整理增量')
         : tr('分组说明');
     return {
       items,
@@ -489,7 +492,12 @@ export function installFiling({ render, refresh, read, locate }) {
   function clusterInfo(doc) {
     const g = grouping.get(doc.id);
     return g && g.revision === doc.revision
-      ? [names[g.use], g.theme, g.working ? tr('过程资料') : '', g.agent ? 'Agent' : '']
+      ? [
+          names[g.use],
+          g.theme,
+          g.working && g.use !== 'record' ? tr('过程资料') : '',
+          g.agent ? 'Agent' : '',
+        ]
           .filter(Boolean)
           .join(' · ')
       : '';
@@ -503,6 +511,8 @@ export function installFiling({ render, refresh, read, locate }) {
         title: [tr('按文档标题'), doc.fromHeading ? doc.label : doc.title],
         folder: [tr('按文件夹'), [g.project, g.folder].filter(Boolean).join(' / ')],
         topic: [tr('按原始主题'), doc.topics[0]],
+        working: [tr('按过程资料规则'), tr('归档规则或所在目录将这份原件标为过程资料。')],
+        external: [tr('按外部来源'), doc.href],
       }[g.basis];
       if (!clue) return '';
       return `<details class="local-purpose" data-basis="${esc(g.basis)}">
@@ -516,52 +526,111 @@ export function installFiling({ render, refresh, read, locate }) {
       ${icon('quote', 14)}${esc([names[g.use], g.theme, tr('分组依据 · 第 {0} 段', g.part)].filter(Boolean).join(' · '))}
     </button>`;
   }
-  function organizeWiki(list, reset = false) {
+  function organizeWiki(list, reset = false, page = 0) {
     if (active) return auditDialog();
     const index = grouping;
     const eligible = list.filter((d) => {
       const row = index.get(d.id);
       return row && row.revision === d.revision && (reset ? row.agent : row.waiting);
     });
+    const suggested = (d) => index.get(d.id).suggested;
     const unclear = (d) => index.get(d.id).use === 'other';
     const work = (d) => index.get(d.id).working;
-    // Show the weakest local guesses first, even for an initial large import.
-    if (!reset) eligible.sort((a, b) => Number(unclear(b)) - Number(unclear(a)));
-    const picks = eligible.slice(0, 192);
+    const rank = (d) => (suggested(d) ? (unclear(d) ? 0 : 1) : work(d) ? 3 : 2);
+    if (!reset) eligible.sort((a, b) => rank(a) - rank(b));
+    const limit = 192;
+    const pages = Math.ceil(eligible.length / limit);
+    page = Math.max(0, Math.min(page, pages - 1));
+    const picks = eligible.slice(page * limit, (page + 1) * limit);
+    const recommended = picks.filter(suggested).length;
     const unresolved = picks.filter(unclear).length;
     const working = picks.filter(work).length;
     const allow = !!picks.length && (online || reset);
+    const reason = (d) =>
+      !suggested(d)
+        ? ''
+        : d.hasPrevious
+          ? tr('已换版')
+          : index.get(d.id).basis === 'topic'
+            ? tr('仅有主题线索')
+            : tr('用途不明');
+    const describe = (d) => {
+      const { area, project } = index.get(d.id);
+      const context = area.split('/').includes(project)
+        ? area
+        : [project, area].filter(Boolean).join(' / ');
+      return [reason(d), unclear(d) && suggested(d) ? '' : clusterInfo(d), context]
+        .filter(Boolean)
+        .join(' · ');
+    };
     const win = section(
       reset ? tr('恢复本地分组') : tr('整理 Wiki 增量'),
       `
-      <div data-group-scope>${tr('当前范围 · {0} 份原件', list.length)}</div>
-      <p>${tr('本地按标题、文件名和目录判断用途。同一范围内两份不同原件提到同一对象时，才单列小组。分组只用于浏览。')}</p>
-      <p>${reset ? tr('仅清除所选版本的 Agent 分组。保留原件、主题和审核记录。') : !online ? tr('尚未连接 Agent。本地分组、折叠与检索仍可用。') : !picks.length ? tr('当前范围内没有需要细分的新版本。') : tr('选择后只发送标题、用途提示和最多三段原文节选。按项目和目录分开，每批最多 8 份。结果直接更新 Wiki，可恢复。')}</p>
+      <div class="group-heading">
+      <span data-group-scope>${tr('当前范围 · {0} 份原件', list.length)}</span>
+      ${!reset && allow ? `<strong data-group-priority>${recommended ? tr('建议先整理 {0} 份', recommended) : tr('本批无需优先整理，可按需勾选。')}</strong>` : ''}</div>
+      ${!reset && allow ? `<details class="group-policy"><summary>${tr('如何选择和发送？')}</summary><p>${tr('优先勾选用途不明、仅依赖主题或有上版可对照的原件。过程资料默认不选。')}</p><p>${tr('选择后只发送标题、用途提示和最多三段原文节选。按项目和目录分开，每批最多 8 份。结果直接更新 Wiki，可恢复。')}</p></details>` : ''}
+      ${
+        reset
+          ? `<p>${tr('仅清除所选版本的 Agent 分组。保留原件、主题和审核记录。')}</p>`
+          : allow
+            ? ''
+            : `<p>${tr('本地按标题、文件名、目录和来源判断用途。同一范围内两份不同原件提到同一对象时，才单列小组。分组只用于浏览。')}</p>
+        <p>${!online ? tr('尚未连接 Agent。本地分组、折叠与检索仍可用。') : tr('当前范围内没有需要细分的新版本。')}</p>`
+      }
       ${
         allow
-          ? `<strong>${tr('本批 {0} 份，含过程资料 {1} 份', picks.length, working)}</strong>
-        ${eligible.length > picks.length ? `<p>${tr('其余 {0} 份保留到下一批', eligible.length - picks.length)}</p>` : ''}
+          ? `
         ${
-          !reset
-            ? `<div class="filing-actions">
+          pages > 1
+            ? `<div class="filing-actions group-pages">
+          <button class="quiet" data-group-page="-1" ${page ? '' : 'disabled'}>${tr('上一批')}</button>
+          <small>${tr('仅处理本页 · {0}/{1}', page + 1, pages)}</small>
+          <button class="quiet" data-group-page="1" ${page + 1 < pages ? '' : 'disabled'}>${tr('下一批')}</button>
+        </div>`
+            : ''
+        }
+        ${
+          !reset && ((unresolved && unresolved < picks.length) || (working && working < picks.length))
+            ? `<div class="filing-actions group-limits">
         ${unresolved && unresolved < picks.length ? `<button class="quiet" data-limit="unknown">${tr('只选待细分 · {0}', unresolved)}</button>` : ''}
         ${working && working < picks.length ? `<button class="quiet" data-limit="work">${tr('排除过程资料')}</button>` : ''}
         </div>`
             : ''
         }
-        ${choices(picks, false, (d) => [index.get(d.id).project, index.get(d.id).area, clusterInfo(d)].filter(Boolean).join(' · '))}
-        <div class="filing-actions"><button class="primary" data-start-group></button></div>`
+        ${choices(picks, false, describe)}
+        <div class="filing-actions group-send"><small aria-live="polite" data-group-count></small><button class="primary" data-start-group></button></div>`
           : ''
       }
       <p role="alert" class="failure"></p>`,
     );
     if (!allow) return;
+    for (const b of $$('[data-group-page]', win))
+      b.onclick = () => organizeWiki(list, reset, page + Number(b.dataset.groupPage));
     const start = $('[data-start-group]', win);
-    const selected = selection(win, picks, [start], reset ? new Set() : groupingSkip, (rows) => {
-      start.textContent = reset
-        ? tr('恢复所选 · {0} 份', rows.length)
-        : tr('交给 Agent · {0} 份', rows.length);
-    });
+    const selected = selection(
+      win,
+      picks,
+      [start],
+      reset ? new Set() : groupingSkip,
+      (rows) => {
+        start.textContent = reset
+          ? tr('恢复所选 · {0} 份', rows.length)
+          : tr('交给 Agent · {0} 份', rows.length);
+        if (reset) return;
+        const batches = Map.groupBy(rows, (d) => {
+          const { project, area } = index.get(d.id);
+          return JSON.stringify([project, area]);
+        });
+        const calls = [...batches.values()].reduce((n, group) => n + Math.ceil(group.length / 8), 0);
+        $('[data-group-count]', win).textContent = tr(
+          '预计 {0} 批 · 含过程资料 {1} 份',
+          calls,
+          rows.filter(work).length,
+        );
+      },
+      reset ? undefined : suggested,
+    );
     const checks = $$('[data-file-pick]', win);
     for (const filter of $$('[data-limit]', win))
       filter.onclick = () => {
@@ -576,7 +645,7 @@ export function installFiling({ render, refresh, read, locate }) {
     start.onclick = async () => {
       const items = selected().map((d) => ({ id: d.id, token: index.get(d.id).token }));
       if (!items.length) return;
-      const controls = $$('input,[data-start-group],[data-limit]', win);
+      const controls = $$('input,[data-start-group],[data-limit],[data-group-page]:enabled', win);
       for (const el of controls) el.disabled = true;
       try {
         if (reset) {

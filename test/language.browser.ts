@@ -1,7 +1,8 @@
 // Optional offline browser test. Run with node --test test/language.browser.ts.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -1128,4 +1129,108 @@ test('filter revised originals, open both editions in place and refuse stale pag
     db.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('connected desk offers a small scoped selection, previews batches and sends only checked revisions', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wiki-priority-'));
+  const db = openVault(dir, true);
+  let stop: (() => Promise<void>) | undefined;
+  t.after(async () => {
+    await stop?.();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const add = (name: string, path: string, text: string) =>
+    stage(db, {
+      name: name + '.md',
+      title: name,
+      bytes: Buffer.from(text),
+      topics: ['Studio'],
+      linked: { project: 'Workshop', path: 'channels/' + path + '/' + name + '.md' },
+    });
+  for (let n = 0; n < 9; n++) await add('Field ' + n, 'One/EP2', 'Lens angle ' + n + ' is worth trying.');
+  await add('Room', 'Two/EP2', 'Lens distance in a small space.');
+  await add('Script', 'One/EP2', 'Do not select this clearly labelled source.');
+  await add('Temp', 'Two/EP2/wip', 'Do not select working files.');
+  archiveReading(db, { name: 'journal.md', bytes: Buffer.from('Do not select private copies.') });
+  const file = join(dir, 'adapter.mjs');
+  writeFileSync(
+    file,
+    [
+      '#!/usr/bin/env node',
+      "import { readFileSync } from 'node:fs';",
+      "const req=JSON.parse(readFileSync(0,'utf8'));",
+      "if(req.task!=='grouping'||req.web||req.prompt.includes('Do not select'))process.exit(1);",
+      "const rows=JSON.parse(req.prompt.split('\\n').at(-1));",
+      "const groups=rows.map(({document,parts})=>({document,use:'idea',theme:'Lens',part:parts[0].n,quote:parts[0].text}));",
+      "console.log(JSON.stringify({type:'result',data:{groups}}));",
+    ].join('\n'),
+    { mode: 0o700 },
+  );
+  const proc = spawn(join(import.meta.dirname, '../library'), ['workbench', '--on-demand', '--port', '0'], {
+    env: { PATH: process.env.PATH, HOME: dir, LIBRARY_HOME: dir, LIBRARY_AGENT: file },
+  });
+  const exit = once(proc, 'exit');
+  stop = async () => {
+    if (proc.exitCode === null) proc.kill('SIGTERM');
+    await exit;
+  };
+  const url = await Promise.race([
+    once(proc.stdout, 'data', { signal: AbortSignal.timeout(20000) }).then(
+      ([b]) => String(b).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0],
+    ),
+    exit.then(() => undefined),
+  ]);
+  assert.ok(url);
+  const browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 370, height: 780 } });
+  page.setDefaultTimeout(12000);
+  const errors: string[] = [],
+    sent: string[][] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().endsWith('/workbench/agent')) {
+      const job = r.postDataJSON();
+      if (job.op === 'start') sent.push(job.items.map((v: { id: string }) => v.id));
+    }
+  });
+  await page.route('**/*', (r) => (new URL(r.request().url()).origin === url ? r.continue() : r.abort()));
+  await page.goto(url + '/#wiki/Studio');
+  const open = page.locator('.wiki-uses:visible [data-manage-wiki=""]').first();
+  await open.click();
+  const win = page.locator('#modal'),
+    checked = win.locator('[data-file-pick]:checked');
+  await win.locator('[data-group-count]').waitFor();
+  assert.equal(await win.locator('[data-file-pick]').count(), 12);
+  assert.equal(await checked.count(), 10);
+  assert.match(await win.locator('[data-group-count]').innerText(), /3\D+0/);
+  await win.locator('.group-policy summary').click();
+  assert.doesNotMatch(await win.innerText(), /journal|\p{Script=Han}/u);
+  await win.locator('.group-policy summary').click();
+  await fits(page);
+  assert.ok(await win.evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
+  await win.locator('[data-file-pick-all]').click();
+  assert.equal(await checked.count(), 12);
+  await win.locator('[data-limit=work]').click();
+  assert.equal(await checked.count(), 11);
+  await win.locator('.file-choice').filter({ hasText: 'Field 2' }).locator('input').uncheck();
+  await win.locator('[data-limit=unknown]').click();
+  assert.equal(await checked.count(), 9);
+  assert.match(await win.locator('[data-group-count]').innerText(), /2\D+0/);
+  assert.equal(sent.length, 0);
+  await win.locator('[data-start-group]').click();
+  await page.locator('.wiki-uses:visible [data-manage-wiki=reset]').first().waitFor();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].length, 9);
+  const done = wikiGroups(db, dir).filter((v) => v.agent);
+  assert.deepEqual(done.map((v) => v.id).sort(), sent[0].sort());
+  assert.equal(done.filter((v) => v.theme === 'Lens').length, 8);
+  assert.equal(wikiGroups(db, dir).filter((v) => v.suggested).length, 1);
+  await open.click();
+  await win.locator('[data-group-count]').waitFor();
+  assert.equal(await checked.count(), 0);
+  assert.ok(await win.locator('[data-start-group]').isDisabled());
+  assert.equal(page.context().pages().length, 1);
+  assert.deepEqual(errors, []);
 });

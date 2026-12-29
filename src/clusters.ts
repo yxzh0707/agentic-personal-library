@@ -102,14 +102,36 @@ function purpose(name: string, title: string, topic = '', folder = '') {
   return { use: 'other', basis: 'unknown' } as const;
 }
 
-function classify(doc: Card, area: string) {
+function localUse(
+  doc: Card,
+  name: string,
+  title: string,
+  topic: string | undefined,
+  folder: string | undefined,
+  working: boolean,
+) {
+  if (doc.templateHint) return { use: 'method', basis: doc.templateHint } as const;
+  const hint = purpose(name, title, topic, folder);
+  if (hint.use !== 'other') return hint;
+  // Folding a duplicate or an older edition says nothing about its purpose.
+  if (working) return { use: 'record', basis: 'working' } as const;
+  // A saved external source is a reference. A link pasted into a note is not.
+  if (
+    !doc.linked &&
+    doc.kind === 'web' &&
+    doc.href &&
+    (doc.page || doc.video || doc.source || doc.clipping)
+  )
+    return { use: 'research', basis: 'external' } as const;
+  return hint;
+}
+
+function classify(doc: Card, area: string, working: boolean) {
   const file = doc.linked?.path.split('/') ?? [];
   const name = file.pop() || doc.filename;
   const title = doc.fromHeading ? doc.label : doc.title;
   const parts = doc.topics[0]?.split('/') ?? [];
-  const { use, basis } = doc.templateHint
-    ? { use: 'method' as const, basis: doc.templateHint }
-    : purpose(name, title, parts.at(-1), file.at(-1));
+  const { use, basis } = localUse(doc, name, title, parts.at(-1), file.at(-1), working);
   // Importers often render a hierarchy as “Episode · Ideas · v2 · Object · Note”.
   // Keep the object, never an episode, version, repeated parent or file leaf.
   const contextNames = new Set(
@@ -209,7 +231,7 @@ function build(db: DatabaseSync, dir: string, settings: ReturnType<typeof filing
     if (!info || doc.superseded) return [];
     const row = current.get(doc.id)!;
     const area = info.choice?.path ?? context(doc.topics[0], doc.linked?.path);
-    const local = classify(doc, area);
+    const local = classify(doc, area, info.fold === 'working');
     const project = doc.linked?.project;
     const folder = doc.linked?.path.split('/').slice(0, -1).join('/');
     const partition = stamp([project, area]);
@@ -217,7 +239,12 @@ function build(db: DatabaseSync, dir: string, settings: ReturnType<typeof filing
     const last = prev.get(doc.id);
     const mark = last?.stamp.version === version ? last.stamp.mark : undefined;
     const token = stamp([version, last?.seq]);
-    const eligible = !!row.n && !doc.parked && !info.choice && (!info.fold || info.fold === 'working');
+    const waiting =
+      !!row.n && !doc.parked && !info.choice && (!info.fold || info.fold === 'working') && !mark;
+    // A navigation suggestion never grants processing permission. Do not
+    // queue well-labelled originals or production traces by default.
+    const suggested =
+      waiting && !info.fold && (local.basis === 'unknown' || local.basis === 'topic' || !!doc.hasPrevious);
     return [
       {
         id: doc.id,
@@ -234,7 +261,8 @@ function build(db: DatabaseSync, dir: string, settings: ReturnType<typeof filing
         mark: mark ?? local.mark,
         basis: mark ? ('agent' as const) : local.basis,
         agent: !!mark,
-        waiting: eligible && !mark,
+        waiting,
+        suggested,
         working: !!info.fold,
         topics: doc.topics,
       },
@@ -294,6 +322,7 @@ function partition(items: Row[]) {
       agent: r.agent,
       working: r.working,
       waiting: r.waiting,
+      suggested: r.suggested,
     };
   });
   // When a purpose contains several real batches, expose their boundaries.
@@ -359,6 +388,7 @@ export function clusterDirectory(
         count: docs.length,
         working: docs.filter((r) => r.working).length,
         waiting: docs.filter((r) => r.waiting).length,
+        suggested: docs.filter((r) => r.suggested).length,
       };
     })
     .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
