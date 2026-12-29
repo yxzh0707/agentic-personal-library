@@ -12,6 +12,26 @@ export function recordCodes(value: string) {
   return [...new Set([...(text.match(record) ?? []), ...(text.match(version) ?? [])])];
 }
 
+// Match the cited occurrence against the original passage, even when the
+// quote or the supplied sample cuts a longer code in half.
+export function quotedCodes(text: string, sample: string, quote: string, codes: string[]) {
+  if (!quote || !text.startsWith(sample)) return false;
+  const whole = fold(text);
+  const spans = [...whole.matchAll(record), ...whole.matchAll(version)];
+  for (let i = sample.indexOf(quote); i >= 0; i = sample.indexOf(quote, i + 1)) {
+    // Keep verbatim occurrences distinct. Compatibility normalization can change offsets.
+    const start = fold(sample.slice(0, i)).length,
+      end = start + fold(quote).length;
+    if (
+      codes.every((code) =>
+        spans.some((m) => m[0] === code && m.index >= start && m.index + code.length <= end),
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
 // FTS token boundaries depend on ICU and punctuation. Keep the original
 // spelling (including sign, leading zeros and trailing precision) instead of
 // round-tripping through a floating point value. A digit in a name or date

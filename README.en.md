@@ -130,7 +130,7 @@ A single video project can contain channel guidelines, agent instructions, learn
 
 **What became of a pitch?**
 
-Suppose “Field audio: idea”, “Field audio: script” and “Field audio: feedback” arrive separately for the same project, channel and episode. Choose **By subject** in the topic Wiki, then **Field audio** to bring these uses together. Filter by use or ask about the visible revisions. A later episode with the same name stays separate.
+Suppose “Field audio: idea”, “Field audio: script” and “Field audio: feedback” arrive separately for the same project, channel and episode. Choose **By subject** in the topic Wiki, then **Field audio** to bring these uses together. Filter by use or ask about the visible revisions. A later episode with the same name stays separate. Grouping within and across uses preserves separators in identifiers. `AB-12` and `AB12` stay separate, while `ab-12` and `AB-12` match.
 
 The view requires a matching name from a title or an evidence-checked assignment, distinct source content and at least two identified uses. A name match is a navigation aid. Check the originals for completion or publication. Revising, withdrawing or removing the supporting sources can dissolve a link.
 
