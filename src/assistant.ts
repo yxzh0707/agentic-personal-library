@@ -15,7 +15,7 @@ import { AnswerIssue, respond, type Reply, type LastTurn, type Synthesis } from 
 import { requestIndexRefresh } from './query.ts';
 import { localBrief } from './brief.ts';
 import { auditPacket, auditPlan, saveAudit } from './audit.ts';
-import { groupingPacket, groupingPlan, saveGroups } from './clusters.ts';
+import { groupingCorrection, groupingPacket, groupingPlan, saveGroups } from './clusters.ts';
 import { type Plan, type Round, channels, researchPlan, roundLimit } from './research.ts';
 import {
   filterReflection,
@@ -225,8 +225,15 @@ export function assistant(
               packet.items.length,
             ),
           );
-          const { data } = await run('grouping', packet.prompt, signal, progress);
+          let { data } = await run('grouping', packet.prompt, signal, progress);
           signal.throwIfAborted();
+          const retry = groupingCorrection(db, dir, packet, data);
+          if (retry) {
+            progress(tr('仅重新核对 {0} 份原件的分组依据。', retry.count));
+            const patch = await run('grouping', retry.prompt, signal, progress);
+            signal.throwIfAborted();
+            data = retry.combine(patch.data);
+          }
           writer((w) => saveGroups(w, dir, packet, data));
           const done = new Set(packet.items.map((r) => r.id));
           remaining = remaining.filter((r) => !done.has(r.id));

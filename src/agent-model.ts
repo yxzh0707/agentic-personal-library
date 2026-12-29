@@ -107,15 +107,19 @@ export const schemas = {
   }),
   organize: proposalSchema,
   grouping: record({
-    groups: array(
-      record({
-        document: integer,
-        use: { ...string, enum: Object.keys(uses) },
-        theme: string,
-        part: integer,
-        quote: string,
-      }),
-    ),
+    groups: {
+      ...array(
+        record({
+          document: integer,
+          use: { ...string, enum: Object.keys(uses) },
+          theme: { ...string, maxLength: 28 },
+          part: integer,
+          quote: { ...string, minLength: 1, maxLength: 120 },
+        }),
+      ),
+      minItems: 1,
+      maxItems: 8,
+    },
   }),
   audit: record({
     findings: array(
