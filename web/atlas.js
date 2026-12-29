@@ -26,7 +26,7 @@ const initial = () => ({
   wikiArea: '',
   wikiUse: '',
   wikiTheme: '',
-  folderMode: false,
+  wikiAxis: 'use',
   useGraph: null,
   byUse: false,
   camera: { x: 0, y: 0, scale: 1 },
@@ -38,15 +38,15 @@ export function startAtlas(path, { view, source = '', part = 0, tab }, saved) {
   const mode =
     view === 'list'
       ? 'list'
-      : !path || ['project', 'all', 'graph', 'uses', 'folders'].includes(view)
+      : !path || ['project', 'all', 'graph', 'uses', 'folders', 'subjects'].includes(view)
         ? 'graph'
         : 'branch';
   Object.assign(atlasState, initial(), {
     path,
     mode,
-    cluster: ['graph', 'project', 'uses', 'folders'].includes(view) ? path : '',
-    useGraph: ['uses', 'folders'].includes(view) ? true : null,
-    folderMode: view === 'folders',
+    cluster: ['graph', 'project', 'uses', 'folders', 'subjects'].includes(view) ? path : '',
+    useGraph: ['uses', 'folders', 'subjects'].includes(view) ? true : null,
+    wikiAxis: view === 'folders' ? 'folder' : view === 'subjects' ? 'subject' : 'use',
     selectFirst: view === 'project',
     tab: tab || (mode === 'graph' ? 'overview' : 'intro'),
     ...saved,
@@ -196,6 +196,7 @@ function askVisible(v, n, state) {
     n === v.page.ids.length &&
     !v.project &&
     !state?.filter &&
+    state?.wikiAxis !== 'subject' &&
     !state?.wikiTheme &&
     !state?.wikiUse &&
     !state?.wikiArea &&
@@ -789,7 +790,7 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
         label,
         hint,
         context,
-        icon: subjectOf ? 'folder' : icons[key],
+        icon: subjectOf ? (state.wikiAxis === 'subject' ? 'network' : 'folder') : icons[key],
         children: [],
         page: { ids },
       })),
@@ -915,7 +916,7 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
         flip: (v) => {
           state.wide = false;
           if (v.filter) return narrowBy(v.filter, v.key);
-          if (v.byUse) return narrowBy(state.folderMode ? 'wikiTheme' : 'wikiUse', '');
+          if (v.byUse) return narrowBy(state.wikiAxis === 'use' ? 'wikiUse' : 'wikiTheme', '');
           pick(v.path, 'overview', true);
         },
       });
@@ -977,7 +978,7 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
         wikiArea: '',
         wikiUse: '',
         wikiTheme: '',
-        folderMode: false,
+        wikiAxis: 'use',
         useGraph: null,
       });
     state.path = path;
@@ -1161,7 +1162,7 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
     scroll.scrollTop = state.scroll;
   }
   function narrowBy(key, value) {
-    if ((key === 'wikiUse' && !state.folderMode) || key === 'wikiArea') state.wikiTheme = '';
+    if ((key === 'wikiUse' && state.wikiAxis === 'use') || key === 'wikiArea') state.wikiTheme = '';
     state[key] = value;
     const scroller = branch.hidden ? $('.atlas-scroll', pane) : $('.branch-body', branch);
     const scroll = scroller?.scrollTop || 0;
@@ -1192,9 +1193,9 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
     if (ds.askVisible !== undefined) return navigation.askSelection(visibleSources());
     if (ds.resetDirectory !== undefined) return narrowBy('wikiTheme', '');
     if (ds.axis) {
-      const next = ds.axis === 'folder';
-      if (next === state.folderMode) return;
-      state.folderMode = next;
+      if (ds.axis === state.wikiAxis) return;
+      if (ds.axis === 'subject') state.wikiUse = '';
+      state.wikiAxis = ds.axis;
       state.slice = 0;
       if (state.mode === 'graph') {
         state.useGraph = true;
@@ -1215,6 +1216,7 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
       return;
     }
     if (ds.clearWiki !== undefined) {
+      if (state.wikiAxis === 'subject') state.wikiAxis = 'use';
       state.wikiArea = '';
       state.wikiTheme = '';
       state.hideWork = false;

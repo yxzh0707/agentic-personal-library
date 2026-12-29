@@ -289,6 +289,10 @@ const themeKey = (r: Row) => stamp([r.partition, r.mark.use, norm(r.mark.theme)]
 // original or replacing it can shrink a group back into its parent instantly.
 function partition(items: Row[]) {
   const themes = new Map<string, { name: string; sources: Set<string> }>();
+  // A second, overlapping view links work on the same named subject across
+  // uses. Keep identifiers intact: AB-12 and AB12 can be different jobs.
+  const subjects = new Map<string, Row[]>();
+  const linked = new Map<string, string>();
   for (const row of items) {
     if (
       !row.mark.theme ||
@@ -301,6 +305,25 @@ function partition(items: Row[]) {
     group.sources.add(row.sha);
     if (row.mark.theme < group.name) group.name = row.mark.theme;
     themes.set(key, group);
+    if (
+      row.project &&
+      !row.placed &&
+      row.mark.use !== 'other' &&
+      norm(row.mark.theme) !== norm(row.project)
+    ) {
+      const subjectKey = 's_' + stamp([row.partition, fold(row.mark.theme)]).slice(0, 22);
+      const members = subjects.get(subjectKey) ?? [];
+      members.push(row);
+      subjects.set(subjectKey, members);
+    }
+  }
+  for (const [key, members] of subjects) {
+    if (
+      !members.some((r) => r.mark.use !== members[0].mark.use) ||
+      !members.some((r) => r.sha !== members[0].sha)
+    )
+      continue;
+    for (const r of members) linked.set(r.id, key);
   }
   const groups = items.map((r) => {
     const candidate = r.mark.theme ? themes.get(themeKey(r)) : undefined;
@@ -315,6 +338,7 @@ function partition(items: Row[]) {
       area: r.area,
       ...(r.folder !== undefined ? { folder: r.folder, folderKey: folderKey(r) } : {}),
       use: r.mark.use,
+      ...(linked.has(r.id) ? { subjectKey: linked.get(r.id), subject: r.mark.theme } : {}),
       basis: r.basis,
       byFolder: false,
       theme,
@@ -355,11 +379,28 @@ export function clusterDirectory(
   dir: string,
   scope: Scope,
   key?: string,
-  folders = false,
+  // Existing local callers passed a folders flag as the fifth argument.
+  view: 'groups' | 'folders' | 'subjects' | boolean = 'groups',
 ) {
   const sliced = partition(rows(db, dir, scope));
-  if (key) return sliced.filter((r) => r.key === key || r.folderKey === key);
-  if (folders)
+  if (key) return sliced.filter((r) => r.key === key || r.folderKey === key || r.subjectKey === key);
+  if (view === 'subjects')
+    return [
+      ...Map.groupBy(
+        sliced.filter((r) => r.subjectKey),
+        (r) => r.subjectKey!,
+      ),
+    ]
+      .map(([key, members]) => ({
+        key,
+        project: members[0].project,
+        area: members[0].area,
+        subject: members.map((r) => r.subject!).sort()[0],
+        uses: [...new Set(members.map((r) => r.use))].sort(),
+        count: members.length,
+      }))
+      .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
+  if (view === 'folders' || view === true)
     return [
       ...Map.groupBy(
         sliced.filter((r) => r.folderKey),

@@ -194,6 +194,7 @@ export function describeTools(tools: { name: string }[]) {
     'wiki.browse.v1': ['browse_topics'],
     'wiki.grouping.v1': ['prepare_draft', 'submit_draft'],
     'wiki.folders.v1': ['browse_topics'],
+    'wiki.subjects.v1': ['browse_topics'],
     'source.selection.v1': ['list_sources', 'read_source', 'research_brief', 'verify_sources'],
     'project.handoff.v1': ['handoff'],
     'source.write.v1': ['ingest'],

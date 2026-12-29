@@ -211,7 +211,8 @@ function operations() {
           ' 传 updates=true 只看有变化的专题。传原件 id 可查受影响的专题和原文点名的其他专题，mentions 仅供定位。',
         ) +
         tr(' 传 groups=true 读当前 Wiki 用途分组，沿用项目和主题范围传 group=key 读组内原件。') +
-        tr(' 传 folders=true 按项目和原始相对目录列组，可跨用途查同批文件。'),
+        tr(' 传 folders=true 按项目和原始相对目录列组，可跨用途查同批文件。') +
+        tr(' 传 subjects=true 查同一项目范围内跨用途的同名对象，仅作导航。'),
       {
         ...project,
         topic: string,
@@ -219,6 +220,7 @@ function operations() {
         updates: boolean,
         groups: boolean,
         folders: boolean,
+        subjects: boolean,
         group: string,
         ...part,
       },

@@ -6,6 +6,8 @@ export const english: Record<string, string> = {
     ' The different count covers passages without the same role and exact text in the other edition. Check passages marked different first. A wording or formatting change alone does not establish a change in meaning.',
   'templateHint 表示文件名或目录提示这可能是复用模板。区分空白格式与真实交付，不能凭预填示例推断做过。':
     'templateHint flags a possible template based on the file name or folder. Distinguish a reusable form from a deliverable. A filled example does not establish that work happened.',
+  ' 传 subjects=true 查同一项目范围内跨用途的同名对象，仅作导航。':
+    ' Use subjects=true to browse matching names across uses in the same project context, for navigation only.',
   ' 传 folders=true 按项目和原始相对目录列组，可跨用途查同批文件。':
     ' Use folders=true to list source directories within each project, across purposes.',
   ' 也可单独指定 selection，只读选定版本。':
