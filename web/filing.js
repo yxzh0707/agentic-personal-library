@@ -156,6 +156,7 @@ export function installFiling({ render, refresh, read, locate }) {
     return `<div class="file-note">
       <div><span title="${crumb(f.path)}">${icon('folder', 15)} ${crumb(f.path) || tr('未分组')}</span>
       <button data-file="edit" data-id="${id}">${choice ? tr('已手动整理') : tr('整理位置')} ${icon('down', 13)}</button></div>
+      ${grouping.has(id) && docs.has(id) ? `<div><span>${esc(clusterInfo(docs.get(id)))}</span>${changeButton(id)}</div>` : ''}
       ${
         a && a.code !== 'clear' && !choice
           ? `<details ${currentView === 'issues' ? 'open' : ''}><summary>${tr('AI 提示')} · ${status}</summary>
@@ -222,7 +223,7 @@ export function installFiling({ render, refresh, read, locate }) {
       <strong>${esc(d.label || d.title)}</strong>
       <small>${describe ? esc(describe(d)) : crumb(path) || tr('未分组')}${!describe && finding?.target ? ' → ' + crumb(finding.target) : ''}</small>
       ${!describe && finding && finding.code !== 'clear' ? `<small>${esc(finding.reason)}</small>` : ''}
-      </span></label>${inspect ? jump(d) : ''}</div>`;
+      </span></label>${inspect === 'group' ? `<button data-proof="${d.id}" aria-label="${tr('查看依据')} · ${esc(d.label || d.title)}">${tr('查看依据')}</button>` : inspect ? jump(d) : ''}</div>`;
   }
   const choices = (
     rows,
@@ -515,31 +516,81 @@ export function installFiling({ render, refresh, read, locate }) {
      ${theme && !empty && fromFolder(theme[0], items) ? `<div class="folder-path">${icon('folder', 14)}<span>${esc([parentName(items[0]), dirName(items[0])].filter(Boolean).join(' / '))}</span><button data-reset-directory aria-label="${tr('全部目录')}">${icon('close', 14)}</button></div>` : ''}
      ${changed.length || state.changesOnly ? `<div class="usage-foot edition-filter"><small>${tr('可对照上版 · {0} 份', changed.length)}</small><button data-toggle-editions aria-pressed="${!!state.changesOnly}">${state.changesOnly ? tr('取消换版筛选') : tr('只看换版')}</button></div>` : ''}
      ${empty || (state.changesOnly && !changed.length) ? `<div class="usage-foot"><small>${tr('筛选后没有匹配的原件。')}</small><button data-clear-wiki>${tr('清除筛选')}</button></div>` : ''}
-     ${agents ? `<div class="usage-foot"><small>${tr('Agent 已细分 {0} 份', agents)}</small><button data-manage-wiki="reset">${tr('恢复本地分组')}</button></div>` : ''}
+     ${agents ? `<div class="usage-foot"><small>${tr('Agent 已细分 {0} 份', agents)}</small><button data-manage-wiki="reset">${tr('查看分组变化')}</button></div>` : ''}
      </section>`,
     };
   }
   function clusterInfo(doc) {
     const g = grouping.get(doc.id);
-    return g && g.revision === doc.revision
+    return g && g.sourceVersion === doc.sourceVersion
       ? [
           names[g.use],
           g.theme,
           g.working && g.use !== 'record' ? tr('过程资料') : '',
-          g.agent ? 'Agent' : '',
+          g.agent ? 'Agent' : g.basis === 'owner' ? tr('手动指定') : '',
         ]
           .filter(Boolean)
           .join(' · ')
       : '';
   }
+  const changeButton = (id) =>
+    `<button class="quiet" data-file="use" data-id="${id}">${tr('更正用途')}</button>`;
+  function changeUse(id) {
+    const g = grouping.get(id),
+      doc = docs.get(id);
+    if (!g || g.sourceVersion !== doc?.sourceVersion) return toast(tr('资料已移出当前视图，请刷新资料库'));
+    const fixed = g.basis === 'owner';
+    const automatic = fixed ? g.fallbackUse : g.use;
+    const win = section(
+      tr('更正用途'),
+      `
+      <strong>${esc(doc.label || doc.title)}</strong>
+      <p>${tr('仅更改当前版本的 Wiki 用途。原文、审批和同步路径保持不变。')}</p>
+      <label>${tr('资料用途')}<select data-choose-use>
+       <option value="">${tr('自动分组 · {0}', esc(names[automatic]))}</option>
+       ${Object.entries(names)
+         .filter(([key]) => key !== automatic || (fixed && key === g.use))
+         .map(
+           ([key, name]) =>
+             `<option value="${esc(key)}" ${fixed && key === g.use ? 'selected' : ''}>${esc(name)}</option>`,
+         )
+         .join('')}
+      </select></label>
+      <p class="failure" role="alert"></p>
+      <div class="filing-actions"><button class="primary" data-save-use disabled>${tr('保存用途')}</button></div>`,
+    );
+    const field = $('[data-choose-use]', win),
+      save = $('[data-save-use]', win);
+    const initial = field.value;
+    field.onchange = () => {
+      save.disabled = initial === field.value;
+    };
+    save.onclick = async () => {
+      save.disabled = field.disabled = true;
+      try {
+        await post('filing', { view: 'wiki-use', id, token: g.token, use: field.value || null });
+        if (win.contains(save)) win.close();
+        await refresh();
+        toast(tr('Wiki 用途已更新。'));
+      } catch (e) {
+        if (win.contains(save)) $('.failure', win).textContent = e.message;
+        save.disabled = field.disabled = false;
+      }
+    };
+  }
   function groupOrigin(doc) {
     const g = grouping.get(doc.id);
     if (!g || g.sourceVersion !== doc.sourceVersion) return '';
+    const origin = purposeClue(doc, g);
+    return `<div class="wiki-purpose">${origin || `<span>${esc(names[g.use])}</span>`}${changeButton(doc.id)}</div>`;
+  }
+  function purposeClue(doc, g) {
     if (!g.agent) {
       const clue = {
         filename: [tr('按文件名'), doc.filename],
         title: [tr('按文档标题'), doc.fromHeading ? doc.label : doc.title],
         folder: [tr('按文件夹'), [g.project, g.folder].filter(Boolean).join(' / ')],
+        owner: [tr('手动指定'), tr('自动分组 · {0}', names[g.fallbackUse])],
         fields: [tr('按待填字段'), tr('开头有多处空白栏或字段占位符。')],
         topic: [tr('按原始主题'), doc.topics[0]],
         working: [tr('按过程资料规则'), tr('归档规则或所在目录将这份原件标为过程资料。')],
@@ -557,22 +608,29 @@ export function installFiling({ render, refresh, read, locate }) {
       ${icon('quote', 14)}${esc([names[g.use], g.theme, tr('分组依据 · 第 {0} 段', g.part)].filter(Boolean).join(' · '))}
     </button>`;
   }
-  function organizeWiki(list, reset = false, page = 0) {
+  function organizeWiki(list, reset = false, { page = 0, inspect = read, differences = false } = {}) {
     if (active) return auditDialog();
     const index = grouping;
     const eligible = list.filter((d) => {
       const row = index.get(d.id);
-      return row && row.revision === d.revision && (reset ? row.agent : row.waiting);
+      return row && row.sourceVersion === d.sourceVersion && (reset ? row.agent : row.waiting);
     });
     const suggested = (d) => index.get(d.id).suggested;
     const unclear = (d) => index.get(d.id).use === 'other';
     const work = (d) => index.get(d.id).working;
     const rank = (d) => (suggested(d) ? (unclear(d) ? 0 : 1) : work(d) ? 3 : 2);
-    if (!reset) eligible.sort((a, b) => rank(a) - rank(b));
+    const conflict = (d) => {
+      const { fallbackUse, use } = index.get(d.id);
+      return fallbackUse !== 'other' && fallbackUse !== use;
+    };
+    if (reset) eligible.sort((a, b) => Number(conflict(b)) - Number(conflict(a)));
+    else eligible.sort((a, b) => rank(a) - rank(b));
+    const disagreements = reset ? eligible.filter(conflict) : [];
+    const choicesInView = differences ? disagreements : eligible;
     const limit = 192;
-    const pages = Math.ceil(eligible.length / limit);
+    const pages = Math.ceil(choicesInView.length / limit);
     page = Math.max(0, Math.min(page, pages - 1));
-    const picks = eligible.slice(page * limit, (page + 1) * limit);
+    const picks = choicesInView.slice(page * limit, (page + 1) * limit);
     const recommended = picks.filter(suggested).length;
     const unresolved = picks.filter(unclear).length;
     const working = picks.filter(work).length;
@@ -587,25 +645,37 @@ export function installFiling({ render, refresh, read, locate }) {
             : d.descriptor && index.get(d.id).basis === 'title'
               ? tr('需核对标题与用途')
               : tr('用途不明');
-    const describe = (d) => {
+    const contextOf = (d) => {
       const { area, project } = index.get(d.id);
-      const context = area.split('/').includes(project)
-        ? area
-        : [project, area].filter(Boolean).join(' / ');
+      return area.split('/').includes(project) ? area : [project, area].filter(Boolean).join(' / ');
+    };
+    const shared =
+      reset && picks.length && picks.every((d) => contextOf(d) === contextOf(picks[0]))
+        ? contextOf(picks[0])
+        : '';
+    const describe = (d) => {
+      const context = shared ? '' : contextOf(d);
+      if (reset) {
+        const g = index.get(d.id);
+        return [tr('本地 {0} → Agent {1}', names[g.fallbackUse], names[g.use]), g.theme, context]
+          .filter(Boolean)
+          .join(' · ');
+      }
       return [reason(d), unclear(d) && suggested(d) ? '' : clusterInfo(d), context]
         .filter(Boolean)
         .join(' · ');
     };
     const win = section(
-      reset ? tr('恢复本地分组') : tr('整理 Wiki 增量'),
+      reset ? tr('查看分组变化') : tr('整理 Wiki 增量'),
       `
       <div class="group-heading">
-      <span data-group-scope>${tr('当前范围 · {0} 份原件', list.length)}</span>
+      <span data-group-scope>${reset ? tr('Agent 已细分 {0} 份', eligible.length) : tr('当前范围 · {0} 份原件', list.length)}</span>
+      ${disagreements.length && disagreements.length < eligible.length ? `<button class="quiet" data-only-differences aria-pressed="${differences}">${differences ? tr('查看全部') : tr('只看分歧 · {0}', disagreements.length)}</button>` : ''}
       ${!reset && allow ? `<strong data-group-priority>${recommended ? tr('建议先整理 {0} 份', recommended) : tr('本批无需优先整理，可按需勾选。')}</strong>` : ''}</div>
       ${!reset && allow ? `<details class="group-policy"><summary>${tr('如何选择和发送？')}</summary><p>${tr('优先勾选用途不明、仅依赖主题、标题可能与用途说明不符或有上版可对照的原件。过程资料默认不选。')}</p><p>${tr('确认后每份只发送标题、用途线索和最多三段节选。每批最多 8 份，按项目和目录分开。若依据未通过核对，仅重发相应节选和线索一次。分组可恢复。')}</p></details>` : ''}
       ${
         reset
-          ? `<p>${tr('仅清除所选版本的 Agent 分组。保留原件、主题和审核记录。')}</p>`
+          ? `${shared ? `<small class="group-place">${crumb(shared)}</small>` : ''}<p>${tr('仅勾选需要恢复本地分组的资料。')}</p>`
           : allow
             ? ''
             : `<p>${tr('本地按标题、文件名、目录、待填字段和来源判断用途。同一范围内两份不同原件提到同一对象时，才单列小组。分组只用于浏览。')}</p>
@@ -631,15 +701,24 @@ export function installFiling({ render, refresh, read, locate }) {
         </div>`
             : ''
         }
-        ${choices(picks, false, describe)}
+        ${choices(picks, reset ? 'group' : false, describe)}
         <div class="filing-actions group-send"><small aria-live="polite" data-group-count></small><button class="primary" data-start-group></button></div>`
           : ''
       }
       <p role="alert" class="failure"></p>`,
     );
     if (!allow) return;
+    const narrow = $('[data-only-differences]', win);
+    if (narrow) narrow.onclick = () => organizeWiki(list, reset, { inspect, differences: !differences });
     for (const b of $$('[data-group-page]', win))
-      b.onclick = () => organizeWiki(list, reset, page + Number(b.dataset.groupPage));
+      b.onclick = () =>
+        organizeWiki(list, reset, { page: page + Number(b.dataset.groupPage), inspect, differences });
+    for (const b of $$('[data-proof]', win))
+      b.onclick = () => {
+        const id = b.dataset.proof;
+        win.close();
+        inspect(id, index.get(id).part);
+      };
     const start = $('[data-start-group]', win);
     const selected = selection(
       win,
@@ -662,7 +741,7 @@ export function installFiling({ render, refresh, read, locate }) {
           rows.filter(work).length,
         );
       },
-      reset ? undefined : suggested,
+      reset ? () => false : suggested,
     );
     const checks = $$('[data-file-pick]', win);
     for (const filter of $$('[data-limit]', win))
@@ -678,7 +757,10 @@ export function installFiling({ render, refresh, read, locate }) {
     start.onclick = async () => {
       const items = selected().map((d) => ({ id: d.id, token: index.get(d.id).token }));
       if (!items.length) return;
-      const controls = $$('input,[data-start-group],[data-limit],[data-group-page]:enabled', win);
+      const controls = $$(
+        'input,[data-proof],[data-only-differences],[data-start-group],[data-limit],[data-group-page]:enabled',
+        win,
+      );
       for (const el of controls) el.disabled = true;
       try {
         if (reset) {
@@ -837,6 +919,7 @@ export function installFiling({ render, refresh, read, locate }) {
       }
       return;
     }
+    if (file === 'use') return changeUse(id);
     if (file === 'edit') return edit([docs.get(id)]);
     if (file === 'read') return read(id, Number(part) || 0);
     if (file === 'folders') return folders();

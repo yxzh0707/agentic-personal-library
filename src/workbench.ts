@@ -24,7 +24,7 @@ import { readingDesk } from './reading-feed.ts';
 import { bookmarks, bookmark } from './collection.ts';
 import { adjustFiling, filing } from './filing.ts';
 import { auditQueue } from './audit.ts';
-import { wikiGroups, resetGroups, uses } from './clusters.ts';
+import { wikiGroups, resetGroups, setWikiUse, uses } from './clusters.ts';
 
 function bodyLimit(path: string) {
   if (path === 'action') return maxToolBytes;
@@ -171,7 +171,9 @@ export function workbench(dir: string, db: DatabaseSync) {
       ensure(owner && !personal, '请在本机助手操作。');
       const w = openVault(dir);
       try {
-        if ((input as { view?: string } | null)?.view === 'reset-groups') return resetGroups(w, dir, input);
+        const view = (input as { view?: string } | null)?.view;
+        if (view === 'reset-groups') return resetGroups(w, dir, input);
+        if (view === 'wiki-use') return setWikiUse(w, dir, input);
         return adjustFiling(w, dir, input);
       } finally {
         w.close();
