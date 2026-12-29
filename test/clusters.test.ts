@@ -1255,6 +1255,7 @@ test('a use and the subject view keep the same separators in project identifiers
     assert.equal(row.theme, code);
     assert.equal(row.key, item(b.id).key);
     assert.equal(row.subjectKey, item(c.id).subjectKey);
+    assert.equal(item(b.id).subject, code);
     keys.add(row.key);
   }
   assert.equal(keys.size, names.length);

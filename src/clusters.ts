@@ -311,7 +311,7 @@ function partition(items: Row[]) {
   // A second, overlapping view links work on the same named subject across
   // uses. Keep identifiers intact: AB-12 and AB12 can be different jobs.
   const subjects = new Map<string, Row[]>();
-  const linked = new Map<string, string>();
+  const linked = new Map<string, { subjectKey: string; subject: string }>();
   for (const row of items) {
     if (
       !row.mark.theme ||
@@ -342,7 +342,9 @@ function partition(items: Row[]) {
       !members.some((r) => r.sha !== members[0].sha)
     )
       continue;
-    for (const r of members) linked.set(r.id, key);
+    // The workbench and tools show the same spelling regardless of arrival order.
+    const subject = members.map((r) => r.mark.theme).sort()[0];
+    for (const r of members) linked.set(r.id, { subjectKey: key, subject });
   }
   const groups = items.map((r) => {
     const candidate = r.mark.theme ? themes.get(themeKey(r)) : undefined;
@@ -357,7 +359,7 @@ function partition(items: Row[]) {
       area: r.area,
       ...(r.folder !== undefined ? { folder: r.folder, folderKey: folderKey(r) } : {}),
       use: r.mark.use,
-      ...(linked.has(r.id) ? { subjectKey: linked.get(r.id), subject: r.mark.theme } : {}),
+      ...linked.get(r.id),
       basis: r.basis,
       ...(r.fallbackUse ? { fallbackUse: r.fallbackUse } : {}),
       byFolder: false,
@@ -415,7 +417,7 @@ export function clusterDirectory(
         key,
         project: members[0].project,
         area: members[0].area,
-        subject: members.map((r) => r.subject!).sort()[0],
+        subject: members[0].subject!,
         uses: [...new Set(members.map((r) => r.use))].sort(),
         count: members.length,
       }))
