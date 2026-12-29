@@ -84,6 +84,56 @@ export function readingStart(db: DatabaseSync) {
     return row ? Number(row.n) : undefined;
   };
 }
+// Pick positions in the eligible turns, not the raw transcript. Preserve
+// the original passage numbers so every quote remains directly checkable.
+export function sampleReader(db: DatabaseSync) {
+  const select = db.prepare(`
+    WITH eligible AS (
+      SELECT n,row_number() OVER (ORDER BY n) AS pos,count(*) OVER () AS total
+      FROM parts WHERE item=? AND n>=? AND role NOT IN ('system','tool') AND trim(text)<>''
+    )
+    SELECT n,role,substr(text,1,?) AS text FROM parts
+    WHERE item=? AND n IN (SELECT n FROM eligible WHERE pos IN (1,total/2+1,total) OR n=?) ORDER BY n`);
+  return (id: string, size: number, start = 1, pin = 0) =>
+    select
+      .all(id, start, size, id, pin)
+      .map((p) => ({ n: Number(p.n), role: String(p.role), text: String(p.text) }));
+}
+
+// Compare two already authorized originals by verbatim turn and role.
+// Pair repeated paragraphs in order. Inserting an introduction must not
+// make every subsequent paragraph look changed. No normalized text or
+// summary is stored, and order alone is reported separately.
+export function passageDelta(db: DatabaseSync, current: string, prior: string) {
+  const select = db.prepare(
+    "SELECT n,role,text FROM parts WHERE item=? AND role NOT IN ('system','tool') ORDER BY n",
+  );
+  const remaining = new Map<string, number[]>();
+  const added: number[] = [];
+  let last = 0,
+    reordered = false,
+    shared = 0;
+  for (const row of select.iterate(prior)) {
+    const key = row.role + '\0' + row.text;
+    const ns = remaining.get(key) ?? [];
+    ns.push(Number(row.n));
+    remaining.set(key, ns);
+  }
+  for (const ns of remaining.values()) ns.reverse();
+  for (const row of select.iterate(current)) {
+    const before = remaining.get(row.role + '\0' + row.text)?.pop();
+    if (before === undefined) {
+      added.push(Number(row.n));
+      continue;
+    }
+    if (before < last) reordered = true;
+    last = before;
+    shared++;
+  }
+  const removed = [...remaining.values()].flat().sort((a, b) => a - b);
+  return { added, removed, shared, reordered };
+}
+
 export function visible(db: DatabaseSync, id: string) {
   return !!db.prepare('SELECT 1 FROM items WHERE ' + live + ' AND id=?').get(id);
 }
@@ -156,7 +206,7 @@ function cardData(p: ReturnType<typeof preview>, names: Labels, reading: ReturnT
 }
 // A file name or a nearby structural folder is a caution about use,
 // not a judgment about the text. Never inspect an absolute host path.
-function templateHint(path: string): 'filename' | 'folder' | undefined {
+export function templateHint(path: string): 'filename' | 'folder' | undefined {
   const dirs = path.split('/');
   const stem = dirs.pop()!.replace(/\.[^.]+$/, '');
   if (/(?:模板|范本|(?:^|[. _-])template)(?:[. _-]v?\d+)?$/iu.test(stem)) return 'filename';

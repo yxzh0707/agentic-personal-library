@@ -2,6 +2,8 @@
 export const english: Record<string, string> = {
   '文件名或目录提示部分内容可能是模板。核对实际执行记录后，再判断是否已完成。':
     'Some file names or folders suggest templates. Check the work record before claiming completion.',
+  'different 是在对方版本找不到相同说话者和文字的段数。优先对照标有 different 的原段。文字或排版变化本身不能证明结论改变。':
+    ' The different count covers passages without the same role and exact text in the other edition. Check passages marked different first. A wording or formatting change alone does not establish a change in meaning.',
   'templateHint 表示文件名或目录提示这可能是复用模板。区分空白格式与真实交付，不能凭预填示例推断做过。':
     'templateHint flags a possible template based on the file name or folder. Distinguish a reusable form from a deliverable. A filled example does not establish that work happened.',
   ' 传 folders=true 按项目和原始相对目录列组，可跨用途查同批文件。':

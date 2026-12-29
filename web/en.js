@@ -206,8 +206,10 @@ export const english = {
   当前列表没有需要检查的新版本: 'No new versions to check in this list',
   '跳过过程资料、历史版本、本人专读和已处理项。优先检查缺引文和未分类的原件。':
     'Skips working files, older versions, private readings and completed items. Prioritizes missing citations and unfiled sources.',
-  '按项目分批，把标题、主题、草稿片段和原文选段交给已连接的 Agent。检查结果仅供核对，不会删除或批准内容。':
-    'Sends titles, topics, draft snippets and original excerpts to your connected agent in batches by project. Findings are advisory. Nothing is deleted or approved.',
+  '按项目、主主题和可识别的频道与期数分开。模板单独处理。同一文件有可用旧版时，优先看改动的段落。':
+    'Separate batches by project, primary topic and identifiable channel and episode. Templates are processed separately. Changes take priority when an eligible earlier version exists.',
+  '按项目、主主题和可识别的频道与期数分批，模板单独检查。会向 Agent 提供标题、主题、草稿片段和原文选段。不会删除或批准内容。':
+    'Batches stay within one project, primary topic and identifiable channel and episode. Templates are checked separately. The agent receives titles, topics, draft snippets and original excerpts. Nothing is deleted or approved.',
   '尚未连接 Agent。本地分组、折叠与检索仍可用。':
     'No agent connected. Local grouping, folding and search are available.',
   '检查前 {0} 份': 'Check first {0}',
