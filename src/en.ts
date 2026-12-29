@@ -176,6 +176,9 @@ export const english: Record<string, string> = {
   '请核对消息角色、内容、时间和轮次': 'Check the role, text, timestamp and turn identifier.',
   '核对资料、项目、主题、待审数和能力。项目限制由接入方决定。':
     'Check sources, projects, topics, review queue and available capabilities within the bound scope.',
+  '无法对照这两个版本，请刷新后重试。': 'These editions cannot be compared. Refresh and try again.',
+  ' 有 hasPrevious 时，传 changes=true 和 sourceVersion 可对照上版原段。翻页用 next 作为 part 并传 priorVersion。旧版只供核对。':
+    ' When hasPrevious is true, use changes=true with sourceVersion to compare passages. For later pages pass next as part and include priorVersion. The earlier edition is historical only.',
   '按资料 id 查版本、状态、原段目录和变更记录。原文用 read_source。':
     'Get a source revision, status, passage index and change log by id. Use read_source for text.',
   '查看全库主题树、聚类建议，或按 topic 查看已审专题及来源变动。指定项目只看本项目目录。':

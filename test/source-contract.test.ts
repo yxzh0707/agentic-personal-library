@@ -902,3 +902,105 @@ test('only current, reviewed lessons with all originals in scope issue complete 
   assert.deepEqual(await latest(), []);
   assert.equal((await verify(pins)).valid, false);
 });
+
+test('compare only the last two bound editions and pin both while paging', async (t) => {
+  const { read, other, writer, sync, changes, verify } = fixture(t);
+  assert.ok(
+    agentManifest({ project: 'editorial', readOnly: true }).contract.capabilities.includes(
+      'source.changes.v1',
+    ),
+  );
+  const file = (label: string) => ({
+    path: 'notes/routing.md',
+    text: [
+      '# Check in',
+      ...Array.from({ length: 10 }, (_, i) => label + ' stop ' + i),
+      'End of route',
+    ].join('\n\n'),
+  });
+  const head = async () => (await read('list_sources', { currentOnly: true })).sources[0];
+  await sync([file('First')]);
+  const one = await head();
+  assert.equal((await read('document_info', { id: one.id })).hasPrevious, undefined);
+  await sync([file('Second')]);
+  const two = await head();
+  const request = { id: two.id, changes: true, sourceVersion: two.sourceVersion };
+  const before = changes();
+  const info = await read('document_info', { id: two.id });
+  assert.equal(info.hasPrevious, true);
+  assert.ok(!JSON.stringify(info).includes('First stop'));
+  const data = await read('document_info', request);
+  assert.equal(data.navigationOnly, true);
+  assert.equal(data.shared, 2);
+  assert.equal(data.next, 5);
+  assert.equal(data.current.id, two.id);
+  assert.equal(data.current.historical, false);
+  assert.equal(data.previous.id, one.id);
+  assert.equal(data.previous.historical, true);
+  assert.equal(data.current.total, 10);
+  assert.equal(data.previous.total, 10);
+  const follow = { ...request, priorVersion: data.previous.sourceVersion, part: data.next };
+  const second = await read('document_info', follow);
+  const last = await read('document_info', { ...follow, part: second.next });
+  assert.equal(last.next, undefined);
+  for (const side of ['current', 'previous']) {
+    const passages = [data, second, last].flatMap((s) => s[side].passages);
+    assert.deepEqual(
+      passages.map((p) => p.part),
+      Array.from({ length: 10 }, (_, i) => i + 2),
+    );
+    assert.deepEqual(
+      passages.map((p) => p.text),
+      Array.from({ length: 10 }, (_, i) => (side === 'current' ? 'Second' : 'First') + ' stop ' + i),
+    );
+    const pin = ref({ ...data[side], ...passages[0] });
+    assert.deepEqual(await verify([pin]), outcome(side === 'current' ? 'current' : 'superseded'));
+  }
+  await assert.rejects(other('document_info', request));
+  for (const wrong of [
+    { ...request, part: data.next },
+    { ...follow, part: 11 },
+    { ...follow, priorVersion: two.sourceVersion },
+    { ...follow, changes: false },
+    { ...request, sourceVersion: one.sourceVersion },
+    { ...request, id: one.id },
+    { id: two.id, changes: true },
+    { ...request, selection: [two.sourceVersion] },
+  ])
+    await assert.rejects(read('document_info', wrong));
+  assert.equal(changes(), before);
+  await sync([file('Third')]);
+  await assert.rejects(read('document_info', follow));
+  // A return to original bytes must compare with the actual previous binding.
+  await sync([file('First')]);
+  await sync([file('Second')]);
+  const restored = await head();
+  assert.equal(two.id, restored.id);
+  await assert.rejects(read('document_info', request));
+  const fresh = { ...request, sourceVersion: restored.sourceVersion };
+  const compared = await read('document_info', fresh);
+  assert.equal(compared.previous.id, one.id);
+  assert.notEqual(compared.previous.sourceVersion, follow.priorVersion);
+  decide(writer, one.id, preview(writer, one.id).token, 'source');
+  withdraw(writer, one.id, preview(writer, one.id).token);
+  await assert.rejects(read('document_info', fresh));
+  assert.equal((await read('document_info', { id: two.id })).hasPrevious, undefined);
+});
+
+test('a missing path, hidden reading, or another project never supplies a comparison', async (t) => {
+  const { read, sync, writer, other } = fixture(t);
+  const path = 'notes.md';
+  const missing = { path, missing: true };
+  const head = async () => (await read('list_sources', { currentOnly: true })).sources[0];
+  const secret = archiveReading(writer, { name: path, bytes: Buffer.from('OwnerOnly') });
+  await other('ingest', { path, data: { text: 'Elsewhere' } });
+  await sync([{ path, text: 'Here' }]);
+  const first = await head();
+  await sync([missing]);
+  await sync([{ path, text: 'Current' }]);
+  const now = await head();
+  assert.equal((await read('document_info', { id: now.id })).hasPrevious, undefined);
+  for (const id of [first.id, secret.id, now.id]) {
+    await assert.rejects(read('document_info', { id, changes: true, sourceVersion: now.sourceVersion }));
+  }
+});

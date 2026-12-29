@@ -1,4 +1,4 @@
-import { tr, locale, unit } from './i18n.js';
+import { tr, locale, unit, languageHeaders } from './i18n.js';
 import { diagramText } from './diagrams.js';
 import { displayBlocks, tableView, localReferences } from './prose.js';
 import { personalProse } from './personal.js';
@@ -34,7 +34,8 @@ export const author = (d) =>
 const shortDate = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' });
 const fullDate = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric' });
 export const day = (s, full = false) => {
-  const date = new Date(s);
+  // A calendar date in source metadata is already a local day.
+  const date = new Date(/^\d{4}-\d\d-\d\d$/.test(s) ? s + 'T00:00:00' : s);
   return Number.isFinite(+date) ? (full ? fullDate : shortDate).format(date) : '';
 };
 export const clipDates = (c) =>
@@ -282,6 +283,147 @@ export function readingText(doc) {
    <h3 class="copy-end">${tr('已存选摘')}</h3></section>`;
 }
 
+// All readers use the same disclosure. A collapsed comparison contains no
+// earlier passages. Reopening and paging both check the active versions.
+export const editionPanel = (card) =>
+  card.hasPrevious && !card.superseded
+    ? `<library-editions data-source-id="${card.id}" data-version="${card.sourceVersion}"></library-editions>`
+    : '';
+
+const editionDate = new Intl.DateTimeFormat(locale, {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+// Highlight a narrow wording change only at matching positions. Long
+// insertions, reorders and unrelated passages stay as independent lists.
+const segments = new Intl.Segmenter(locale, { granularity: 'word' });
+function editionText(part, other) {
+  if (!other || part.part !== other.part || part.role !== other.role) return esc(part.text);
+  const units = (s) => Array.from(segments.segment(s), (x) => x.segment);
+  const a = units(part.text),
+    b = units(other.text);
+  const length = Math.min(a.length, b.length);
+  let start = 0,
+    end = 0;
+  while (start < length && a[start] === b[start]) start++;
+  while (start + end < length && a.at(-1 - end) === b.at(-1 - end)) end++;
+  const before = a.slice(0, start).join('');
+  const after = a.slice(a.length - end).join('');
+  const edit = a.slice(start, a.length - end).join('');
+  if (!edit.trim() || before.length + after.length < Math.max(5, part.text.length / 4))
+    return esc(part.text);
+  return esc(before) + '<mark>' + esc(edit) + '</mark>' + esc(after);
+}
+function editionSide(doc, other) {
+  const name = doc.historical ? tr('仅见于上版') : tr('仅见于本版');
+  const url = '#read/' + doc.id + '/text/';
+  const parts = doc.passages
+    .map(
+      (p, i) => `<a class="edition-part" href="${url + p.part}">
+    <small>${tr('第 {0} 段', p.part)}${p.role === 'author' ? '' : ' · ' + esc(roleLabel(p.role))}${icon('next', 13)}</small><span dir="auto">${editionText(p, other?.passages[i])}</span>
+  </a>`,
+    )
+    .join('');
+  return `<div class="edition-side">
+    <div class="edition-label"><b>${name} · ${doc.total}</b><a href="${url}1" title="${esc(day(doc.captured, true))}" aria-label="${doc.historical ? tr('阅读上版原文') : tr('阅读本版原文')}">${esc(editionDate.format(new Date(doc.captured)))} ${icon('book', 14)}</a></div>
+    <div class="edition-list">${parts || `<span class="edition-blank">${tr('无独有段落')}</span>`}</div></div>`;
+}
+if (typeof customElements !== 'undefined')
+  customElements.define(
+    'library-editions',
+    class extends HTMLElement {
+      connectedCallback() {
+        this.innerHTML = `<details><summary>${icon('stack', 15)} ${tr('对照上一版')}${icon('down', 15)}</summary><div role="status"></div><div class="edition-content"></div></details>`;
+        const box = this.querySelector('details'),
+          content = this.querySelector('.edition-content'),
+          status = this.querySelector('[role=status]');
+        let pending;
+        box.ontoggle = () => {
+          pending?.abort();
+          content.replaceChildren();
+          if (box.open) load();
+        };
+        const load = async (next, priorVersion) => {
+          const request = (pending = new AbortController());
+          const q = new URLSearchParams({ changes: '1', sourceVersion: this.dataset.version });
+          if (next) {
+            q.set('part', next);
+            q.set('priorVersion', priorVersion);
+          }
+          const old = content.querySelector('button');
+          if (old) old.disabled = true;
+          status.textContent = tr('正在对照原段…');
+          try {
+            const response = await fetch('/api/items/' + this.dataset.sourceId + '?' + q, {
+              cache: 'no-store',
+              headers: languageHeaders(),
+              signal: request.signal,
+            });
+            if (!response.ok) throw new Error();
+            const result = await response.json();
+            if (request.signal.aborted || !this.isConnected || !box.open) return;
+            const { current, previous, shared, reordered } = result;
+            const side = (d) =>
+              editionSide(
+                d,
+                !reordered && previous.total === current.total
+                  ? d === previous
+                    ? current
+                    : previous
+                  : undefined,
+              );
+            status.textContent = '';
+            if (!next) {
+              const counts =
+                tr('两版相同 {0} 段', shared) + (reordered ? ' · ' + tr('共同段落顺序有变化') : '');
+              const note =
+                previous.total || current.total
+                  ? tr('按发言者和原文逐段对照，点段落可查看上下文。')
+                  : tr('没有独有段落。');
+              content.innerHTML = `<div class="edition-note"><b>${counts}</b><span>${note}</span></div><div class="edition-sides">${side(previous)}${side(current)}</div>`;
+            } else {
+              const lists = content.querySelectorAll('.edition-list');
+              [previous, current].forEach((doc, i) => {
+                if (!doc.passages.length) return;
+                const temp = document.createElement('div');
+                temp.innerHTML = side(doc);
+                lists[i].append(...temp.querySelectorAll('.edition-part'));
+              });
+            }
+            const button = old ?? document.createElement('button');
+            if (result.next) {
+              button.type = 'button';
+              button.disabled = false;
+              button.textContent = tr(
+                '继续对照 · 还剩 {0} 段',
+                Math.max(0, current.total - result.next + 1) +
+                  Math.max(0, previous.total - result.next + 1),
+              );
+              button.onclick = () => load(result.next, previous.sourceVersion);
+              if (!old) content.append(button);
+            } else old?.remove();
+            if (next) {
+              const first = content.querySelector(`.edition-list .edition-part:nth-child(${next})`);
+              first?.focus({ preventScroll: true });
+              first?.scrollIntoView({ block: 'nearest' });
+            }
+          } catch {
+            if (request.signal.aborted || !this.isConnected) return;
+            content.replaceChildren();
+            status.textContent = tr('无法对照这两个版本，请刷新后重试。');
+          }
+        };
+        this.stop = () => pending?.abort();
+      }
+      disconnectedCallback() {
+        this.stop?.();
+      }
+    },
+  );
+
 export function original({ card: d, blocks, minutes, reading }) {
   const cover = d.assets.find((f) => f.kind === 'cover');
   const name = d.status === 'personal' ? tr('特殊标记') : author(d);
@@ -298,6 +440,7 @@ export function original({ card: d, blocks, minutes, reading }) {
     ${reviewCaution(d) ? `<div class="timeline-info">${reviewCaution(d)}</div>` : ''}
     ${d.video ? `<div class="timeline-info">${tr('视频文字摘录 · 点击时间可复制原片对应时间点的链接')}</div>` : ''}
     ${d.clipping && !reading ? `<div class="timeline-info">${tr('网页选摘 · 共')} ` + blocks.length + ` ${unit('段', blocks.length)} · ` + esc(d.clipping.accessed) + ` ${tr('查阅。可复制来源链接核对全文。')}</div>` : ''}
+    ${editionPanel(d)}
     ${readingText({ card: d, reading })}
     ${cover ? media(d, cover.n, true) : ''}
     <div class="prose" dir="auto">${d.status === 'personal' ? personalProse({ card: d, blocks }) : renderBlocks(d, blocks)}</div>

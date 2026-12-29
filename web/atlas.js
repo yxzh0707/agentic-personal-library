@@ -5,7 +5,7 @@ import { buildGraph, mountGraph, contour, groupURL, groupStats } from './graph.j
 import { reviewButtons } from './decisions.js';
 import { itemActions } from './collection.js';
 import { extent, sourceText, sourceRow } from './sources.js';
-import { roleLabel, readingQuery } from './reader.js';
+import { day, roleLabel, readingQuery } from './reader.js';
 const initial = () => ({
   path: '',
   tab: 'intro',
@@ -22,6 +22,7 @@ const initial = () => ({
   branchScroll: 0,
   filter: '',
   hideWork: false,
+  changesOnly: false,
   wikiArea: '',
   wikiUse: '',
   wikiTheme: '',
@@ -141,10 +142,10 @@ function listRow(d, index, graph, category) {
       web: tr('网页'),
     }[d.kind] ||
     tr('文档');
-  const date = (d.published || d.created).slice(0, 10).replaceAll('-', '.');
+  const date = day(d.published || d.created, true);
   return `<button class="glance-doc" data-atlas-source="${d.id}" title="${esc(d.title)}">
     <span class="doc-index">${String(index + 1).padStart(2, '0')}</span>
-    <span class="doc-copy"><b>${esc(titleOf(d, graph))}</b><span class="doc-from"><span title="${esc(source)}">${esc(category || source)}</span><i></i><time>${esc(date)}</time></span></span>
+    <span class="doc-copy"><b>${esc(titleOf(d, graph))}</b><span class="doc-from"><span title="${esc(source)}">${esc(category || source)}</span><i></i><time>${esc(date)}</time>${d.hasPrevious ? `<i></i>${tr('已换版')}` : ''}</span></span>
     ${icon('next', 14)}</button>`;
 }
 function studyCard(page) {
@@ -198,7 +199,8 @@ function askVisible(v, n, state) {
     !state?.wikiTheme &&
     !state?.wikiUse &&
     !state?.wikiArea &&
-    !state?.hideWork
+    !state?.hideWork &&
+    !state?.changesOnly
   )
     return button('chat', tr('问这个主题'), `data-ask-topic="${esc(v.path)}"`);
   return n <= 500
@@ -971,6 +973,7 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
         filter: '',
         branchScroll: 0,
         hideWork: false,
+        changesOnly: false,
         wikiArea: '',
         wikiUse: '',
         wikiTheme: '',
@@ -1173,7 +1176,9 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
         ? $$('[data-usage]', scope).find((el) => el.dataset.usage === value)
         : key === 'hideWork'
           ? $('[data-toggle-work]', scope)
-          : $('[data-narrow="' + key + '"]', scope);
+          : key === 'changesOnly'
+            ? $('[data-toggle-editions]', scope)
+            : $('[data-narrow="' + key + '"]', scope);
     next?.focus({ preventScroll: true });
   }
   function narrow(e) {
@@ -1213,8 +1218,10 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
       state.wikiArea = '';
       state.wikiTheme = '';
       state.hideWork = false;
+      state.changesOnly = false;
       return narrowBy('wikiUse', '');
     }
+    if (ds.toggleEditions !== undefined) return narrowBy('changesOnly', !state.changesOnly);
     if (ds.toggleWork !== undefined) return narrowBy('hideWork', !state.hideWork);
     if (ds.usage !== undefined) return narrowBy('wikiUse', ds.usage);
     if (ds.manageWiki !== undefined)

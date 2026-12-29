@@ -182,6 +182,7 @@ export function describeTools(tools: { name: string }[]) {
   const names = new Set(tools.map((t) => t.name));
   const features: Record<string, string[]> = {
     'source.read.v1': ['read_source', 'find_sources', 'list_sources'],
+    'source.changes.v1': ['document_info'],
     'source.verify.v1': ['verify_sources'],
     'knowledge.read.v1': ['find_knowledge'],
     'experience.read.v1': ['find_experience'],

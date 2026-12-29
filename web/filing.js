@@ -336,7 +336,8 @@ export function installFiling({ render, refresh, read, locate }) {
     const by = (d) => grouping.get(d.id);
     const available = list.filter((d) => by(d)?.revision === d.revision);
     if (!available.length || available.length !== list.length) {
-      const filtered = state.wikiArea || state.wikiUse || state.wikiTheme || state.hideWork;
+      const filtered =
+        state.wikiArea || state.wikiUse || state.wikiTheme || state.hideWork || state.changesOnly;
       return { html: '', items: filtered ? [] : list };
     }
     const location = (d) => [by(d).project, by(d).area].filter(Boolean).join(' / ');
@@ -412,14 +413,20 @@ export function installFiling({ render, refresh, read, locate }) {
       (state.wikiUse && !use) ||
       (state.wikiTheme && !theme) ||
       !visible.length;
-    const items = empty ? [] : theme?.[1] || used;
-    const nodes = (detail ? subjects : types).map(([key, docs]) => ({
-      key,
-      label: detail ? subjectName(key, docs) : names[key],
-      hint: detail ? where(key, docs) : '',
-      context: folderMode && area ? by(docs[0]).folder?.split('/').at(-2) : undefined,
-      ids: docs.map((d) => d.id),
-    }));
+    // Intersect at the end: a two-source group stays addressable even
+    // when only one member has an earlier edition.
+    const scope = empty ? [] : theme?.[1] || used;
+    const changed = scope.filter((d) => d.hasPrevious);
+    const items = state.changesOnly ? changed : scope;
+    const nodes = (detail ? subjects : types)
+      .map(([key, docs]) => ({
+        key,
+        label: detail ? subjectName(key, docs) : names[key],
+        hint: detail ? where(key, docs) : '',
+        context: folderMode && area ? by(docs[0]).folder?.split('/').at(-2) : undefined,
+        ids: docs.filter((d) => !state.changesOnly || d.hasPrevious).map((d) => d.id),
+      }))
+      .filter((n) => n.ids.length);
     // A small node can truncate the only difference between two folders.
     // Keep a distinguishing parent visible and the whole path on focus.
     if (detail)
@@ -436,7 +443,7 @@ export function installFiling({ render, refresh, read, locate }) {
     const subjectOf = detail ? (folderMode && !use ? tr('原始目录') : names[by(used[0]).use]) : '';
     const choices = folderMode && theme ? visible.filter((d) => byFolder(d) === theme[0]) : visible;
     const chips = choices === visible ? types : [...Map.groupBy(choices, (d) => by(d).use)];
-    const canMap = nodes.length > 1 || !!subjectOf;
+    const canMap = nodes.length > 1 || (!!nodes.length && !!subjectOf);
     const waiting = items.filter((d) => by(d).waiting).length;
     const agents = items.filter((d) => by(d).agent).length;
     const chip = (key, text, count) =>
@@ -473,7 +480,8 @@ export function installFiling({ render, refresh, read, locate }) {
      <div class="usage-chips">${chip('', tr('全部'), choices.length)}${chips.map(([k, docs]) => chip(k, names[k], docs.length)).join('')}</div>
      ${subjects.length ? select(tr(folderMode ? '选择目录 · {0} 组' : '进一步筛选 · {0} 组', subjects.length), 'wikiTheme', subjects, (key, docs) => [subjectName(key, docs), !detail ? names[by(docs[0]).use] : '', where(key, docs)].filter(Boolean).join(' · '), theme?.[0]) : ''}
      ${theme && !empty && fromFolder(theme[0], items) ? `<div class="folder-path">${icon('folder', 14)}<span>${esc([parentName(items[0]), dirName(items[0])].filter(Boolean).join(' / '))}</span><button data-reset-directory aria-label="${tr('全部目录')}">${icon('close', 14)}</button></div>` : ''}
-     ${empty ? `<div class="usage-foot"><small>${tr('筛选后没有匹配的原件。')}</small><button data-clear-wiki>${tr('清除筛选')}</button></div>` : ''}
+     ${changed.length || state.changesOnly ? `<div class="usage-foot edition-filter"><small>${tr('可对照上版 · {0} 份', changed.length)}</small><button data-toggle-editions aria-pressed="${!!state.changesOnly}">${state.changesOnly ? tr('取消换版筛选') : tr('只看换版')}</button></div>` : ''}
+     ${empty || (state.changesOnly && !changed.length) ? `<div class="usage-foot"><small>${tr('筛选后没有匹配的原件。')}</small><button data-clear-wiki>${tr('清除筛选')}</button></div>` : ''}
      ${agents ? `<div class="usage-foot"><small>${tr('Agent 已细分 {0} 份', agents)}</small><button data-manage-wiki="reset">${tr('恢复本地分组')}</button></div>` : ''}
      </section>`,
     };

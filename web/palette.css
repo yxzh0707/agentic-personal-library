@@ -248,3 +248,136 @@ button.language-button {
   outline: 2px solid var(--ink);
   outline-offset: 3px;
 }
+
+/* Keep the source comparison usable in a narrow pane as well as the reader. */
+library-editions {
+  display: block;
+  container-type: inline-size;
+  margin: 12px 0 16px;
+  color: var(--body);
+  font: 14px/1.55 var(--ui);
+  text-align: start;
+}
+library-editions details {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  overflow: hidden;
+}
+library-editions summary,
+library-editions .edition-label,
+library-editions small,
+library-editions .edition-label a {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+library-editions summary {
+  padding: 10px 13px;
+  list-style: none;
+  font-size: 13px;
+  color: var(--ink);
+  font-weight: 550;
+  cursor: pointer;
+}
+library-editions summary::-webkit-details-marker {
+  display: none;
+}
+library-editions summary svg:last-child {
+  margin-inline-start: auto;
+}
+library-editions details[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+library-editions [role='status']:not(:empty),
+library-editions .edition-note {
+  display: grid;
+  gap: 3px;
+  padding: 0 14px 11px;
+  font-size: 12px;
+  color: var(--muted);
+}
+library-editions .edition-sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+library-editions .edition-side + .edition-side {
+  border-inline-start: 1px solid var(--line);
+}
+library-editions .edition-label {
+  padding: 12px 14px 8px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  color: var(--ink);
+  font-size: 13px;
+}
+library-editions a.edition-part,
+library-editions .edition-label a {
+  color: inherit;
+  text-decoration: none;
+}
+library-editions .edition-label a,
+library-editions .edition-blank,
+library-editions small {
+  font: 12px/1.5 var(--ui);
+  color: var(--muted);
+}
+library-editions a.edition-part,
+library-editions .edition-blank {
+  display: block;
+  padding: 10px 14px 14px;
+}
+library-editions .edition-part + .edition-part {
+  border-top: 1px solid var(--line);
+}
+library-editions .edition-part mark {
+  background: var(--mark);
+  color: var(--ink);
+  border-radius: 3px;
+  font-weight: 600;
+}
+library-editions .edition-part span {
+  display: block;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  line-height: 1.65;
+}
+library-editions small {
+  margin-bottom: 5px;
+  font-variant-numeric: tabular-nums;
+}
+library-editions button {
+  color: var(--ink);
+  font-size: 13px;
+  background: none;
+  display: block;
+  cursor: pointer;
+  text-align: center;
+  width: 100%;
+  padding: 11px;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+library-editions :is(button, summary, .edition-part):hover {
+  background: var(--field);
+}
+library-editions .edition-label a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+library-editions :is(button, summary, a):focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+@container (max-width: 545px) {
+  library-editions .edition-sides {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  library-editions .edition-side + .edition-side {
+    border-inline-start: 0;
+    border-top: 1px solid var(--border);
+  }
+}

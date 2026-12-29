@@ -1,13 +1,13 @@
-import { projection, immutable } from './read-model.ts';
+import { projection, immutable, snapshot } from './read-model.ts';
 import { tr, sourceLocation, sourceWarning, language } from './locale.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { hasSignal, lexical, originalScope, ranked, type Selection } from './lexical.ts';
 import { compactAddress } from './knowledge.ts';
 import { localData } from './local.ts';
-import { sourceReview, sourceVersion } from './projects.ts';
+import { sourceReview, sourceVersion, sourceHistory } from './projects.ts';
 import { readingMeta, readingCopy } from './reading-copy.ts';
 import { preview, previews, viewParts } from './storage.ts';
-import type { Part } from './parse.ts';
+import { ensure, type Part } from './parse.ts';
 import type { Snapshot } from './x.ts';
 
 export const live = "status IN ('pending','approved','source')";
@@ -224,7 +224,80 @@ export function templateHint(path: string): 'filename' | 'folder' | undefined {
     return 'folder';
 }
 
+// Resolve both sides under the same project and binding, before reading
+// any passage. Do not advertise a hidden, withdrawn or unrelated earlier id.
+export function priorEdition(db: DatabaseSync, { versions, earlier } = sourceHistory(db)) {
+  const available = db.prepare('SELECT 1 FROM items WHERE id=? AND ' + live);
+  return (id: string) => {
+    const now = versions.get(id);
+    if (!now || now.superseded) return;
+    const old = earlier.get(now.projectVersion);
+    if (!old) return;
+    const prior = versions.get(old.id);
+    if (prior?.superseded && prior.projectVersion === now.projectVersion && available.get(old.id))
+      return { ...old, projectVersion: now.projectVersion };
+  };
+}
+
+type ChangeRequest = { sourceVersion?: unknown; priorVersion?: unknown; part?: unknown };
+export function compareEditions(db: DatabaseSync, id: string, request: ChangeRequest, project?: string) {
+  return snapshot(db, () => {
+    const missing = '无法对照这两个版本，请刷新后重试。';
+    const old = priorEdition(db, sourceHistory(db, project))(id);
+    ensure(old && visible(db, id), missing);
+    const projectVersion = old.projectVersion;
+    const info = db.prepare(
+      'SELECT created,(SELECT max(revision) FROM drafts WHERE item=i.id) AS revision FROM items i WHERE id=?',
+    );
+    function metadata(id: string, captured: string, historical: boolean) {
+      const r = info.get(id)!;
+      const item = { id, created: String(r.created), revision: Number(r.revision) };
+      return {
+        id,
+        revision: item.revision,
+        sourceVersion: sourceVersion({ ...item, projectVersion }),
+        captured,
+        historical,
+      };
+    }
+    const current = metadata(id, old.at, false);
+    const previous = metadata(old.id, old.before, true);
+    const start = request.part ?? 1;
+    ensure(
+      typeof start === 'number' &&
+        Number.isSafeInteger(start) &&
+        start >= 1 &&
+        request.sourceVersion === current.sourceVersion &&
+        ((start === 1 && request.priorVersion === undefined) ||
+          request.priorVersion === previous.sourceVersion),
+      missing,
+    );
+    const { added, removed, shared, reordered } = passageDelta(db, id, old.id);
+    const total = Math.max(added.length, removed.length);
+    ensure(start === 1 || start <= total, missing);
+    const limit = 4;
+    const page = (doc: typeof current, parts: number[]) => ({
+      ...doc,
+      total: parts.length,
+      passages: parts.slice(start - 1, start - 1 + limit).map((part) => {
+        const { role, text } = viewParts(db, doc.id, part, 1)[0];
+        return { part, role, text };
+      }),
+    });
+    return {
+      navigationOnly: true,
+      shared,
+      reordered,
+      part: start,
+      current: page(current, added),
+      previous: page(previous, removed),
+      next: start + limit <= total ? start + limit : undefined,
+    };
+  });
+}
+
 function cards(db: DatabaseSync, labels: Labels) {
+  const previous = priorEdition(db);
   const review = sourceReview(db);
   // Markdown imports often supply only "README" or the slug. Use the first
   // real heading for display, keeping citation titles and bytes intact.
@@ -250,6 +323,7 @@ function cards(db: DatabaseSync, labels: Labels) {
       ...(heading ? { fromHeading: true as const } : {}),
       ...(hint ? { templateHint: hint } : {}),
       sourceVersion: sourceVersion(card),
+      ...(previous(card.id) ? { hasPrevious: true as const } : {}),
     };
   };
 }

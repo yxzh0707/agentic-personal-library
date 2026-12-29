@@ -189,8 +189,18 @@ function operations() {
     document_info: tool(
       'read',
       'any',
-      tr('按资料 id 查版本、状态、原段目录和变更记录。原文用 read_source。'),
-      { ...project, id: string, ...part },
+      tr('按资料 id 查版本、状态、原段目录和变更记录。原文用 read_source。') +
+        tr(
+          ' 有 hasPrevious 时，传 changes=true 和 sourceVersion 可对照上版原段。翻页用 next 作为 part 并传 priorVersion。旧版只供核对。',
+        ),
+      {
+        ...project,
+        id: string,
+        ...part,
+        changes: boolean,
+        sourceVersion: verificationRef.properties.sourceVersion,
+        priorVersion: verificationRef.properties.sourceVersion,
+      },
       ['id'],
     ),
     browse_topics: tool(
