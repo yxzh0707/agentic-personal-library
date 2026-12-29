@@ -6,7 +6,8 @@ import { digest, topicLabels } from './knowledge.ts';
 import { instruction } from './locale.ts';
 import { ensure, fields, validText } from './parse.ts';
 import { guardReading } from './personal.ts';
-import { sourceDirectory, type Card } from './reading.ts';
+import { maintenanceKey, templateCaution } from './clusters.ts';
+import { sourceDirectory, sampleReader, type Card } from './reading.ts';
 import { tx, writeEvent } from './storage.ts';
 
 export const auditLimit = 8;
@@ -14,11 +15,14 @@ type Scope = { project?: string; topic?: string; id?: string };
 type Version = { id: string; token: string };
 type Pick = Version & { compare?: Version };
 function topicKey(d: Card) {
-  return JSON.stringify([d.linked?.project, d.topics[0]]);
+  return maintenanceKey(d.topics[0], d.linked, d.filename);
 }
 export function auditQueue(db: DatabaseSync, dir: string, scope: Scope = {}) {
   const index = filing(db, dir);
-  const docs = sourceDirectory(db, dir);
+  const eligible = db.prepare(
+    "SELECT 1 FROM parts WHERE item=? AND role NOT IN ('system','tool') AND trim(text)<>'' LIMIT 1",
+  );
+  const docs = sourceDirectory(db, dir).filter((d) => d.kind !== 'conversation' || eligible.get(d.id));
   const peers = new Map<string, Version>();
   if (!scope.id)
     for (const d of docs) {
@@ -84,14 +88,6 @@ export function auditPlan(db: DatabaseSync, dir: string, input: unknown) {
   });
 }
 
-function excerpt(db: DatabaseSync, doc: Card) {
-  // Opening, midpoint, ending and first cited passage, if distinct.
-  const ns = new Set([doc.citations[0]?.part ?? 1, 1, doc.parts, Math.ceil(doc.parts / 2)]);
-  const part = db.prepare('SELECT n,role,substr(text,1,?) AS text FROM parts WHERE item=? AND n=?');
-  return [...ns].map(
-    (n) => part.get(Math.floor(1080 / ns.size), doc.id, n) as { n: number; role: string; text: string },
-  );
-}
 export function auditPacket(
   db: DatabaseSync,
   dir: string,
@@ -110,7 +106,7 @@ export function auditPacket(
     return cards.get(r.id)!;
   });
   const head = group[0];
-  const root = head.topics[0]?.split('/')[0];
+  const key = topicKey(head);
   const peer = plan || compare ? rows[0].compare : undefined;
   const source = peer && cards.get(peer.id);
   if (peer)
@@ -119,19 +115,13 @@ export function auditPacket(
         index[peer.id]?.token === peer.token &&
         !index[peer.id].fold &&
         source.topics[0] &&
-        topicKey(source) === topicKey(head),
+        topicKey(source) === key,
       '资料或整理结果已变化，请刷新后重试。',
     );
-  // Each model invocation stays within one project, or one unbound root.
   const targets = group
-    .filter(
-      (d, i) =>
-        d.linked?.project === head.linked?.project &&
-        (!(plan || compare) || rows[i].compare?.id === peer?.id) &&
-        (source ? topicKey(d) === topicKey(head) : head.linked || d.topics[0]?.split('/')[0] === root),
-    )
-    .sort((a, b) => Number(b.topics[0] === head.topics[0]) - Number(a.topics[0] === head.topics[0]))
+    .filter((d, i) => topicKey(d) === key && (!(plan || compare) || rows[i].compare?.id === peer?.id))
     .slice(0, source ? auditLimit - 1 : auditLimit);
+  const excerpt = sampleReader(db);
   const sample = (d: Card, i: number, reference = false) => ({
     id: d.id,
     version: index[d.id].version,
@@ -142,7 +132,8 @@ export function auditPacket(
       topics: d.topics.slice(0, 3),
       ...(reference ? { comparisonOnly: true } : {}),
       draft: !reference && d.reviewState === 'pending' ? d.summary.slice(0, 320) : '',
-      excerpts: excerpt(db, d),
+      ...(d.templateHint ? { templateHint: d.templateHint } : {}),
+      excerpts: excerpt(d.id, d.citations.length ? 270 : 360, 1, d.citations[0]?.part),
     },
   });
   const items = targets.map((d, i) => sample(d, i));
@@ -168,6 +159,7 @@ export function auditPacket(
           ),
         ]
       : []),
+    ...(head.templateHint ? [instruction(templateCaution)] : []),
     JSON.stringify(samples.map((i) => i.sample)),
   ].join('\n');
   return {

@@ -82,7 +82,7 @@ The [reading feed](http://127.0.0.1:4178/#feed) opens on recent additions. Selec
 Open [Library](http://127.0.0.1:4178/#library) and choose **Browse by project and task**. A project source gets a primary browsing group. If its topic is broad, directory headings can supply a channel, issue or task. Earlier snapshots remain in history. The feed folds explicit work logs, identical copies in the same context and older version folders of the same file. **Working** reveals process records and **All** includes history. A search can still find the text.
 
 - **Local filing** follows the directory without a model. Choose **File this** under a title to change its group or move it between Reading and Working. The original, topics, sync path and approval stay intact. You can undo the last batch in the current window.
-- **AI check** starts on request. Clear any checkboxes you want to exclude before sending titles, topics, draft snippets and source excerpts to your connected agent. Select up to 48 items per run. Each batch contains at most eight sources from one project or one unbound subject. Opt in to compare with an earlier source in the same scope and topic. Your adapter determines model costs and data handling.
+- **AI check** starts on request. Clear any checkboxes you want to exclude before sending titles, topics, draft snippets and source excerpts to your connected agent. Select up to 48 items per run. Each batch contains at most eight sources and stays within a project, primary topic and any channel and episode identifiable in the path. Files marked as templates by name or folder are checked separately. Opt in to compare with an earlier source in the same scope. Your adapter determines model costs and data handling.
 - **Flags** collect missing citations, possible misfilings, thin leads, draft mismatches and potential conflicts. Choose a flag to review up to 200 items together. Check the proposed groups and reasons, deselect exceptions and file the rest in one step. Conflicts and overlaps require exact quotes from both sources. The library checks quotes and versions. Sampling cannot establish the accuracy of an entire document. Stopping keeps completed batches. Checks skip unchanged versions and expire on revision.
 - **Adoption** stays with the owner. Ordinary originals are ready to read. Checks never delete files, approve drafts or put suggestions into reviewed knowledge. Folding reduces browsing noise without reclaiming disk space.
 
@@ -306,7 +306,7 @@ Choose **Project tools** → **Sync sources** to compare selected documents. For
 
 Restoring identical bytes reuses the original. Earlier interpretations still need checking. If a referenced source changes after preview, confirmation requires a new review. Unrelated project updates leave the preview valid.
 
-**Daily insights** is opt-in. Include synced projects individually. It samples new passages by day, project and topic and may skip a batch with no useful change. A comparison with a previous file version must cite both versions. An insight enters the knowledge layer only after review.
+**Daily insights** is opt-in. Include synced projects individually. Samples use the same boundaries as AI checks, one day at a time. Up to two earlier originals per batch can provide context. Earlier versions of the same file take priority if approved or processed since opt-in. The sampler compares role and exact text, skips tool and system messages and prioritizes changed passages. Wording alone does not prove a change in meaning. A batch may yield no insights. A comparison with a previous file version must cite both versions. An insight enters the knowledge layer only after review.
 
 ## Optional features
 
@@ -355,7 +355,7 @@ Each task starts a fresh process in a temporary directory. The executable path m
 | Field | Meaning |
 | --- | --- |
 | `version` | Protocol version, currently `1` |
-| `task` | `answer`, `organize`, `audit` for quality checks, `reflect`, `study`, `outline`, `web`, `report`, `identify` for screenshots or `discover` for public post lookup |
+| `task` | `answer`, `organize`, `grouping` for Wiki navigation, `audit` for quality checks, `reflect`, `study`, `outline`, `web`, `report`, `identify` for screenshots or `discover` for public post lookup |
 | `prompt`, `schema` | Instructions and selected material, plus the JSON Schema for the result |
 | `web` | Only `web` and `discover` permit public searches. The adapter must enforce this restriction |
 | `images` | Temporary image paths for `identify`, otherwise an empty array |

@@ -484,3 +484,65 @@ test('a new topic cannot consume a comparison slot previewed for a later item', 
   assert.equal(two.reference?.id, base.id);
   assert.equal(two.items[0].id, next.id);
 });
+
+test('audit samples use eligible turns and share channel, episode and template boundaries with comparisons', async (t) => {
+  const { db, dir, add, pick } = vault(t);
+  const base = 'channels/Alpha/EP1/';
+  const first = await add(base + 'notes.md', 'A workshop checklist was submitted.');
+  const packet = auditPacket(db, dir)!;
+  saveAudit(db, dir, packet, output(packet.prompt));
+  const other = await add('channels/Beta/EP1/notes.md', 'AnotherChannel draft.');
+  const later = await add('channels/Alpha/EP2/notes.md', 'AnotherEpisode draft.');
+  const template = await add(base + 'templates/check.md', 'PlaceholderOnly do not treat as performed.');
+  const here = await add(base + 'followup.md', 'An inspection was performed.');
+  const transcript = async (name: string, include: boolean) =>
+    stage(db, {
+      name: name + '.json',
+      topics: ['Workshop'],
+      linked: { project: 'desk', path: base + name + '.json' },
+      bytes: Buffer.from(
+        JSON.stringify([
+          { role: 'system', content: 'InternalSystem command' },
+          ...(include ? [{ role: 'user', content: 'What happened at inspection?' }] : []),
+          { role: 'tool', content: 'PrivateTool output' },
+          ...(include ? [{ role: 'assistant', content: 'The serial number was missing.' }] : []),
+          { role: 'tool', content: 'EndTrace event' },
+        ]),
+      ),
+    });
+  const log = await transcript('chat', true);
+  const empty = await transcript('empty', false);
+  const queue = auditQueue(db, dir);
+  assert.ok(!queue.some((r) => r.id === empty.id));
+  for (const d of [other, later, template]) {
+    assert.equal(queue.find((r) => r.id === d.id)?.compare, undefined);
+    assert.throws(() => auditPlan(db, dir, [{ ...pick(d.id), compare: pick(first.id) }]));
+  }
+  assert.equal(queue.find((r) => r.id === here.id)?.compare?.id, first.id);
+  const selected = auditPlan(
+    db,
+    dir,
+    [here, other, later, template, log].map((d) => pick(d.id)),
+  );
+  const a = auditPacket(db, dir, {}, selected)!;
+  assert.deepEqual(
+    a.items.map((r) => r.id),
+    [here.id, log.id],
+  );
+  assert.deepEqual(
+    a.items[1].sample.excerpts.map((r) => r.n),
+    [2, 4],
+  );
+  assert.doesNotMatch(
+    a.prompt,
+    /InternalSystem|PrivateTool|EndTrace|AnotherChannel|AnotherEpisode|PlaceholderOnly/,
+  );
+  const fake = output(a.prompt);
+  fake.findings[1].part = 1;
+  fake.findings[1].quote = 'InternalSystem command';
+  assert.throws(() => saveAudit(db, dir, a, fake));
+  assert.equal(saveAudit(db, dir, a, output(a.prompt)).checked, 2);
+  const form = auditPacket(db, dir, { id: template.id })!;
+  assert.match(form.prompt, /templateHint/);
+  assert.equal(form.items.length, 1);
+});

@@ -612,6 +612,7 @@ export function installAssistant(host) {
     return `<section class="daily-top">
       <div class="agent-next"><h3>${tr('增量观察')}</h3><button class="agent-switch" role="switch" aria-label="${tr('启用每日观察')}" aria-checked="${r.enabled}" data-policy ${dailyRunning || (!info.online && !r.enabled) ? 'disabled' : ''}><i></i></button></div>
       <p>${note}</p>
+      ${r.enabled && r.projects?.some((p) => p.enabled) ? `<small>${tr('按项目、主主题和可识别的频道与期数分开。模板单独处理。同一文件有可用旧版时，优先看改动的段落。')}</small>` : ''}
       <div class="agent-next"><small>${status}</small>
         ${r.enabled && r.waiting ? `<button class="secondary" data-now ${dailyRunning || !info.online ? 'disabled' : ''}>${tr('处理到今天')}</button>` : ''}</div>
       ${

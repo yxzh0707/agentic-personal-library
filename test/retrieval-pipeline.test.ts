@@ -10,7 +10,7 @@ import { agentManifest, checkedTool } from '../src/tool-contract.ts';
 import { wiki } from '../src/wiki.ts';
 import { attributionConflict, retrievalQuery } from '../src/evidence.ts';
 import { decideExperience, layeredSearch, proposeExperience } from '../src/experience.ts';
-import { findPassages, documentData, catalogue } from '../src/reading.ts';
+import { findPassages, documentData, catalogue, passageDelta } from '../src/reading.ts';
 import { reviewDesk } from '../src/review-desk.ts';
 import { syncProject } from '../src/sync.ts';
 import {
@@ -1018,4 +1018,160 @@ test('a member expression is not an attribution to a similarly named file', asyn
   assert.equal(attributionConflict('Nora Bell used config.value.', [2], rows), true);
   assert.equal(attributionConflict('Use config.value for a gain of 95%.', [2], rows), true);
   assert.equal(attributionConflict('Config.value was tested.', [2], [{ ...a, author: 'Config' }, b]), true);
+});
+
+test('daily observation keeps a matching previous version and its changed passages ahead of unrelated recent files', async (t) => {
+  const { db } = fixture(t);
+  const topic = 'Workshop/Audio';
+  const root = 'channels/Alpha/EP1/';
+  const add = (path: string, text: string) =>
+    stage(db, {
+      name: 'notes.md',
+      topics: [topic],
+      linked: { project: 'press', path },
+      bytes: Buffer.from(text),
+    });
+  const text = (version: string) =>
+    Array.from({ length: 73 }, (_, i) => (i === 16 ? version : 'Ordinary paragraph number ' + i)).join(
+      '\n\n',
+    );
+  const before = await add(root + 'rules.md', text('Verify the recording manually.'));
+  for (const doc of [
+    before,
+    await add(root + 'extra-a.md', 'Another record.'),
+    await add(root + 'extra-b.md', 'Another unrelated record.'),
+    await add('channels/Beta/EP1/report.md', 'OldOtherChannel'),
+    await add('channels/Alpha/EP2/report.md', 'OldOtherEpisode'),
+    await add(root + 'templates/output.md', 'OldTemplate'),
+  ]) {
+    decide(db, doc.id, doc.token, 'approved');
+  }
+  reflectionSetting(db, true);
+  includeProject(db, 'press', true);
+  const now = await add(root + 'rules.md', text('Verify the recording with a checksum.'));
+  await add('channels/Beta/EP1/log.md', 'NewOtherChannel');
+  await add('channels/Alpha/EP2/log.md', 'NewOtherEpisode');
+  await add(root + 'templates/new.md', 'NewTemplate');
+  const packet = reflectionPacket(db, true)!;
+  assert.equal(packet.docs.filter((d) => d.fresh).length, 1);
+  assert.equal(packet.docs[0].id, now.id);
+  assert.equal(packet.docs[1].id, before.id);
+  assert.equal(packet.docs[1].previousFor, 'D1');
+  assert.match(packet.prompt, /manually/);
+  assert.match(packet.prompt, /checksum/);
+  assert.doesNotMatch(packet.prompt, /OtherChannel|OtherEpisode|OldTemplate|NewTemplate/);
+  assert.deepEqual(
+    packet.docs.map((d) => d.parts.map((p) => p.n)),
+    [[1, 17, 73], [17]],
+  );
+  assert.match(packet.prompt, /different/);
+  const observation = {
+    title: 'Revision',
+    body: 'The checklist changed.',
+    check: 'Check next delivery',
+    limit: 'One file',
+    refs: ['D1#17', 'D2#17'],
+  };
+  saveReflection(db, packet, { observations: [observation] });
+  assert.equal(observations(db).length, 0);
+  assert.equal(observations(db, true).length, 1);
+  assert.equal(reflectionInfo(db).waiting, 3);
+  for (const label of ['OtherChannel', 'OtherEpisode', 'Template']) {
+    const next = reflectionPacket(db, true)!;
+    assert.equal(next.docs.length, 2);
+    assert.ok(next.docs.every((d) => d.parts[0].text.includes(label)));
+    saveReflection(db, next, { observations: [] });
+  }
+  assert.equal(reflectionInfo(db).waiting, 0);
+});
+
+test('the old source budget defers comparisons without marking unfinished revisions as read', async (t) => {
+  const { db, put } = fixture(t);
+  const originals: string[] = [];
+  const current = new Map<string, string>();
+  const file = (i: number) => 'channels/Audio/EP5/scene-' + i;
+  const text = (i: number, v: string) =>
+    Array.from(
+      { length: 31 },
+      (_, k) => 'Recording ' + i + ' for take ' + k + (k >= 4 && k < 29 ? v : ''),
+    ).join('\n\n');
+  for (let i = 0; i < 5; i++) {
+    const doc = await put(text(i, ' draft'), file(i));
+    decide(db, doc.id, doc.token, 'approved');
+    originals.push(doc.id);
+  }
+  reflectionSetting(db, true);
+  includeProject(db, 'press', true);
+  for (let i = 0; i < 5; i++) current.set((await put(text(i, ' recorded'), file(i))).id, originals[i]);
+  assert.equal(reflectionInfo(db).waiting, 5);
+  for (const count of [2, 2, 1]) {
+    const packet = reflectionPacket(db, true)!;
+    const sources = packet.docs.filter((d) => d.fresh);
+    const previous = packet.docs.filter((d) => d.previousFor);
+    assert.equal(sources.length, count);
+    assert.equal(previous.length, count);
+    for (const doc of sources) {
+      const old = previous.find((d) => d.previousFor === doc.key)!;
+      assert.equal(old.id, current.get(doc.id));
+      assert.ok(current.delete(doc.id));
+      for (const d of [doc, old]) {
+        assert.equal(d.different, 25);
+        assert.equal(d.parts.length, d.fresh ? 10 : 8);
+        const edits = d.parts.filter((p) => p.different);
+        assert.equal(edits[0].n, 5);
+        assert.equal(edits.at(-1)?.n, 29);
+      }
+    }
+    saveReflection(db, packet, { observations: [] });
+    assert.throws(() => saveReflection(db, packet, { observations: [] }));
+    assert.equal(reflectionInfo(db).waiting, current.size);
+  }
+  assert.equal(current.size, 0);
+  assert.equal(reflectionPacket(db, true), null);
+});
+
+test('passage comparisons preserve role, duplicate counts and reordering without reading tool turns', async (t) => {
+  const { db } = fixture(t);
+  const add = (pairs: string[][]) =>
+    stage(db, {
+      name: 'conversation.json',
+      topics: ['Workshop'],
+      bytes: Buffer.from(JSON.stringify(pairs.map(([role, content]) => ({ role, content })))),
+    });
+  const old = await add([
+    ['system', 'Old system'],
+    ['user', 'Check'],
+    ['assistant', 'Ready'],
+    ['assistant', 'Ready'],
+    ['user', 'Go'],
+    ['assistant', 'Done'],
+  ]);
+  const next = await add([
+    ['tool', 'New output'],
+    ['user', 'Start'],
+    ['user', 'Check'],
+    ['user', 'Go'],
+    ['assistant', 'Ready'],
+    ['user', 'Done'],
+  ]);
+  assert.deepEqual(passageDelta(db, next.id, old.id), {
+    added: [2, 6],
+    removed: [4, 6],
+    shared: 3,
+    reordered: true,
+  });
+  const inserted = await add([
+    ['user', 'Start'],
+    ['user', 'Check'],
+    ['assistant', 'Ready'],
+    ['assistant', 'Ready'],
+    ['user', 'Go'],
+    ['assistant', 'Done'],
+  ]);
+  assert.deepEqual(passageDelta(db, inserted.id, old.id), {
+    added: [1],
+    removed: [],
+    shared: 5,
+    reordered: false,
+  });
 });

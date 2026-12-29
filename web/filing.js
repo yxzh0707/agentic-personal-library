@@ -623,7 +623,7 @@ export function installFiling({ render, refresh, read, locate }) {
       `
       <strong>${remaining.length ? tr('当前列表有 {0} 份可检查', remaining.length) : tr('当前列表没有需要检查的新版本')}</strong>
       <p>${tr('跳过过程资料、历史版本、本人专读和已处理项。优先检查缺引文和未分类的原件。')}</p>
-      <p>${tr('按项目分批，把标题、主题、草稿片段和原文选段交给已连接的 Agent。检查结果仅供核对，不会删除或批准内容。')}</p>
+      <p>${tr('按项目、主主题和可识别的频道与期数分批，模板单独检查。会向 Agent 提供标题、主题、草稿片段和原文选段。不会删除或批准内容。')}</p>
       ${
         !online
           ? `<p>${tr('尚未连接 Agent。本地分组、折叠与检索仍可用。')}</p>`
