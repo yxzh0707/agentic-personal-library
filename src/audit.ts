@@ -15,7 +15,7 @@ type Scope = { project?: string; topic?: string; id?: string };
 type Version = { id: string; token: string };
 type Pick = Version & { compare?: Version };
 function topicKey(d: Card) {
-  return maintenanceKey(d.topics[0], d.linked, d.filename);
+  return maintenanceKey(d.topics[0], d.linked, d.templateHint);
 }
 export function auditQueue(db: DatabaseSync, dir: string, scope: Scope = {}) {
   const index = filing(db, dir);

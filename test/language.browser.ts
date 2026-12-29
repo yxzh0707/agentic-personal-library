@@ -1152,6 +1152,16 @@ test('connected desk offers a small scoped selection, previews batches and sends
   await add('Room', 'Two/EP2', 'Lens distance in a small space.');
   await add('Script', 'One/EP2', 'Do not select this clearly labelled source.');
   await add('Temp', 'Two/EP2/wip', 'Do not select working files.');
+  await add(
+    'Asset 12',
+    'One/EP2',
+    '---\nname: camera-planner\ndescription: Do not select metadata\n---\n\n# Video script\n\nLens instructions for a crew.',
+  );
+  await add(
+    'Asset 13',
+    'One/EP2',
+    '# Review\n\nPlace: ____\nOperator: ____\nDate: ____\nDo not select an empty form.',
+  );
   archiveReading(db, { name: 'journal.md', bytes: Buffer.from('Do not select private copies.') });
   const file = join(dir, 'adapter.mjs');
   writeFileSync(
@@ -1202,8 +1212,17 @@ test('connected desk offers a small scoped selection, previews batches and sends
   const win = page.locator('#modal'),
     checked = win.locator('[data-file-pick]:checked');
   await win.locator('[data-group-count]').waitFor();
-  assert.equal(await win.locator('[data-file-pick]').count(), 12);
-  assert.equal(await checked.count(), 10);
+  assert.equal(await win.locator('[data-file-pick]').count(), 14);
+  assert.equal(await checked.count(), 11);
+  assert.equal(
+    await win
+      .locator('.file-choice')
+      .filter({ hasText: 'Check title against use' })
+      .locator('input')
+      .isChecked(),
+    true,
+  );
+  assert.doesNotMatch(await win.innerText(), /Do not select/);
   assert.match(await win.locator('[data-group-count]').innerText(), /3\D+0/);
   await win.locator('.group-policy summary').click();
   assert.doesNotMatch(await win.innerText(), /journal|\p{Script=Han}/u);
@@ -1211,9 +1230,9 @@ test('connected desk offers a small scoped selection, previews batches and sends
   await fits(page);
   assert.ok(await win.evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
   await win.locator('[data-file-pick-all]').click();
-  assert.equal(await checked.count(), 12);
+  assert.equal(await checked.count(), 14);
   await win.locator('[data-limit=work]').click();
-  assert.equal(await checked.count(), 11);
+  assert.equal(await checked.count(), 13);
   await win.locator('.file-choice').filter({ hasText: 'Field 2' }).locator('input').uncheck();
   await win.locator('[data-limit=unknown]').click();
   assert.equal(await checked.count(), 9);
@@ -1226,7 +1245,7 @@ test('connected desk offers a small scoped selection, previews batches and sends
   const done = wikiGroups(db, dir).filter((v) => v.agent);
   assert.deepEqual(done.map((v) => v.id).sort(), sent[0].sort());
   assert.equal(done.filter((v) => v.theme === 'Lens').length, 8);
-  assert.equal(wikiGroups(db, dir).filter((v) => v.suggested).length, 1);
+  assert.equal(wikiGroups(db, dir).filter((v) => v.suggested).length, 2);
   await open.click();
   await win.locator('[data-group-count]').waitFor();
   assert.equal(await checked.count(), 0);

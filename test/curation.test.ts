@@ -494,6 +494,7 @@ test('audit samples use eligible turns and share channel, episode and template b
   const other = await add('channels/Beta/EP1/notes.md', 'AnotherChannel draft.');
   const later = await add('channels/Alpha/EP2/notes.md', 'AnotherEpisode draft.');
   const template = await add(base + 'templates/check.md', 'PlaceholderOnly do not treat as performed.');
+  const loose = await add(base + 'a.md', '# Inspection\n\nTime: ____\nSensor: ____\nSignature: ____');
   const here = await add(base + 'followup.md', 'An inspection was performed.');
   const transcript = async (name: string, include: boolean) =>
     stage(db, {
@@ -514,7 +515,7 @@ test('audit samples use eligible turns and share channel, episode and template b
   const empty = await transcript('empty', false);
   const queue = auditQueue(db, dir);
   assert.ok(!queue.some((r) => r.id === empty.id));
-  for (const d of [other, later, template]) {
+  for (const d of [other, later, template, loose]) {
     assert.equal(queue.find((r) => r.id === d.id)?.compare, undefined);
     assert.throws(() => auditPlan(db, dir, [{ ...pick(d.id), compare: pick(first.id) }]));
   }
@@ -522,7 +523,7 @@ test('audit samples use eligible turns and share channel, episode and template b
   const selected = auditPlan(
     db,
     dir,
-    [here, other, later, template, log].map((d) => pick(d.id)),
+    [here, other, later, template, loose, log].map((d) => pick(d.id)),
   );
   const a = auditPacket(db, dir, {}, selected)!;
   assert.deepEqual(
@@ -544,5 +545,11 @@ test('audit samples use eligible turns and share channel, episode and template b
   assert.equal(saveAudit(db, dir, a, output(a.prompt)).checked, 2);
   const form = auditPacket(db, dir, { id: template.id })!;
   assert.match(form.prompt, /templateHint/);
+  const forms = auditPacket(db, dir, {}, [pick(loose.id), pick(later.id), pick(template.id)])!;
+  assert.deepEqual(
+    forms.items.map((r) => r.sample.templateHint),
+    ['fields', 'folder'],
+  );
+  assert.doesNotMatch(forms.prompt, /inspection was performed/);
   assert.equal(form.items.length, 1);
 });

@@ -1085,6 +1085,39 @@ test('daily observation keeps a matching previous version and its changed passag
   assert.equal(reflectionInfo(db).waiting, 0);
 });
 
+test('a blank project form never becomes evidence for completion when filled under the same path', async (t) => {
+  const { db } = fixture(t);
+  const add = (path: string, text: string) =>
+    stage(db, {
+      name: path,
+      topics: ['Checks'],
+      linked: { project: 'press', path },
+      bytes: Buffer.from('# Inspection\n\n' + text),
+    });
+  const form = await add('sheet.md', 'Site: ____\nOperator: ____\nSignature: ____');
+  decide(db, form.id, form.token, 'approved');
+  reflectionSetting(db, true);
+  includeProject(db, 'press', true);
+  const filled = await add('sheet.md', 'Site: Desk\nOperator: Unit 2\nSignature: recorded');
+  const another = await add('extra.md', 'Unit: ____\nTime: ____\nDate: ____');
+  const actual = reflectionPacket(db, true)!;
+  assert.deepEqual(
+    actual.docs.map((d) => d.id),
+    [filled.id],
+  );
+  assert.doesNotMatch(actual.prompt, /____|templateHint/);
+  saveReflection(db, actual, { observations: [] });
+  const blank = reflectionPacket(db, true)!;
+  assert.deepEqual(
+    blank.docs.map((d) => [d.id, d.templateHint]),
+    [[another.id, 'fields']],
+  );
+  assert.match(blank.prompt, /templateHint/);
+  assert.doesNotMatch(blank.prompt, /recorded/);
+  saveReflection(db, blank, { observations: [] });
+  assert.equal(reflectionPacket(db, true), null);
+});
+
 test('the old source budget defers comparisons without marking unfinished revisions as read', async (t) => {
   const { db, put } = fixture(t);
   const originals: string[] = [];

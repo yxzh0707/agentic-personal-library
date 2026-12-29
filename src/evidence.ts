@@ -43,7 +43,7 @@ export type Evidence = {
   role?: string;
   author?: string;
   originalTitle?: string;
-  templateHint?: 'filename' | 'folder';
+  templateHint?: Card['templateHint'];
   revision?: number;
   parts?: number;
   published?: string;

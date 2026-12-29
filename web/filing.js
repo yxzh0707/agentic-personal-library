@@ -540,6 +540,7 @@ export function installFiling({ render, refresh, read, locate }) {
         filename: [tr('按文件名'), doc.filename],
         title: [tr('按文档标题'), doc.fromHeading ? doc.label : doc.title],
         folder: [tr('按文件夹'), [g.project, g.folder].filter(Boolean).join(' / ')],
+        fields: [tr('按待填字段'), tr('开头有多处空白栏或字段占位符。')],
         topic: [tr('按原始主题'), doc.topics[0]],
         working: [tr('按过程资料规则'), tr('归档规则或所在目录将这份原件标为过程资料。')],
         external: [tr('按外部来源'), doc.href],
@@ -583,7 +584,9 @@ export function installFiling({ render, refresh, read, locate }) {
           ? tr('已换版')
           : index.get(d.id).basis === 'topic'
             ? tr('仅有主题线索')
-            : tr('用途不明');
+            : d.descriptor && index.get(d.id).basis === 'title'
+              ? tr('需核对标题与用途')
+              : tr('用途不明');
     const describe = (d) => {
       const { area, project } = index.get(d.id);
       const context = area.split('/').includes(project)
@@ -599,13 +602,13 @@ export function installFiling({ render, refresh, read, locate }) {
       <div class="group-heading">
       <span data-group-scope>${tr('当前范围 · {0} 份原件', list.length)}</span>
       ${!reset && allow ? `<strong data-group-priority>${recommended ? tr('建议先整理 {0} 份', recommended) : tr('本批无需优先整理，可按需勾选。')}</strong>` : ''}</div>
-      ${!reset && allow ? `<details class="group-policy"><summary>${tr('如何选择和发送？')}</summary><p>${tr('优先勾选用途不明、仅依赖主题或有上版可对照的原件。过程资料默认不选。')}</p><p>${tr('确认后每份只发送标题、用途线索和最多三段节选。每批最多 8 份，按项目和目录分开。若依据未通过核对，仅重发相应节选和线索一次。分组可恢复。')}</p></details>` : ''}
+      ${!reset && allow ? `<details class="group-policy"><summary>${tr('如何选择和发送？')}</summary><p>${tr('优先勾选用途不明、仅依赖主题、标题可能与用途说明不符或有上版可对照的原件。过程资料默认不选。')}</p><p>${tr('确认后每份只发送标题、用途线索和最多三段节选。每批最多 8 份，按项目和目录分开。若依据未通过核对，仅重发相应节选和线索一次。分组可恢复。')}</p></details>` : ''}
       ${
         reset
           ? `<p>${tr('仅清除所选版本的 Agent 分组。保留原件、主题和审核记录。')}</p>`
           : allow
             ? ''
-            : `<p>${tr('本地按标题、文件名、目录和来源判断用途。同一范围内两份不同原件提到同一对象时，才单列小组。分组只用于浏览。')}</p>
+            : `<p>${tr('本地按标题、文件名、目录、待填字段和来源判断用途。同一范围内两份不同原件提到同一对象时，才单列小组。分组只用于浏览。')}</p>
         <p>${!online ? tr('尚未连接 Agent。本地分组、折叠与检索仍可用。') : tr('当前范围内没有需要细分的新版本。')}</p>`
       }
       ${
