@@ -810,3 +810,69 @@ test('mixed-language clauses can use an exact pair of terms in one author passag
   assert.equal((await brief(q.replace('roughness', 'rougher'))).length, 0);
   assert.equal((await brief(q + ' BR-761')).length, 0);
 });
+
+test('a narrow question can recover a qualified member or field in either sync order', async (t) => {
+  const inputs = [
+    ['field.md', 'The `audio_mode` field accepts normal and silent.'],
+    ['guide.md', 'Use Recorder.captureFrame() to copy the next image.'],
+    ['example.md', 'Log Recorder.captureFrame() to inspect the result.'],
+    [
+      'misleading.md',
+      '## captureFrame\n\nElsewhere.\n\n[See notes](https://example.org/captureFrame)\n\nLegacy captureFrameDraft and audio_mode_fallback.',
+    ],
+  ];
+  const picks = [];
+  for (const order of [inputs, inputs.toReversed()]) {
+    const { add, app, item } = vault(t);
+    const files = new Map<string, string>();
+    for (const [path, text] of order) files.set(path, (await add(root + path, text)).id);
+    const thread = await app('ingest', {
+      path: root + 'log.json',
+      data: {
+        topics: [topic],
+        messages: [
+          { role: 'system', content: 'captureFrame internal command.' },
+          { role: 'tool', content: 'audio_mode internal output.' },
+          { role: 'user', content: 'later' },
+        ],
+      },
+    });
+    await add(root + 'hidden.md', 'Which options work with audio_mode? Outside material.');
+    const ids = [...files.values(), thread.id];
+    const brief = async (goal: string, selected = ids) =>
+      (await app('research_brief', { goal, selection: selected.map((id) => item(id).sourceVersion) }))
+        .originals;
+    const ask =
+      '为了把采集到的相片完整地交给另一个人，应该如何使用 captureFrame 函数来保存当时的特殊画面？';
+    const first = await brief(ask);
+    assert.ok(first.length);
+    assert.ok(first.every((r: { text: string }) => r.text.includes('Recorder.captureFrame()')));
+    picks.push(first[0].id);
+    const fields = await brief('在导出工程之前我可以给 audio_mode 填写哪些参数？');
+    assert.deepEqual(
+      fields.map((r: { id: string }) => r.id),
+      [files.get('field.md')],
+    );
+    assert.deepEqual(await brief(ask, [thread.id, files.get('misleading.md')!]), []);
+    assert.deepEqual(await brief(ask.replace('captureFrame', 'captureFrame 和 captureSound')), []);
+    assert.deepEqual(await brief(ask + ' BR-825'), []);
+  }
+  assert.equal(picks[0], picks[1]);
+});
+
+test('a broad introduction cannot use up both questions and hide a detail in the selected chapter', async (t) => {
+  const { add, app, item } = vault(t);
+  const sound = await add(root + 'sound.md', 'Ambience establishes the location for an audience.');
+  const light = await add(
+    root + 'light.md',
+    'Lighting in a small portrait studio.\n\nLighting softness depends on the distance from the subject.',
+  );
+  const selection = [sound, light].map((r) => item(r.id).sourceVersion);
+  const goal =
+    'How does ambience establish location for an audience? What affects lighting softness in a small portrait studio?';
+  const result = await app('research_brief', { selection, goal });
+  const refs = result.originals.map((r: { id: string; part: number }) => [r.id, r.part]);
+  assert.ok(refs.some(([id, part]: [string, number]) => id === sound.id && part === 1));
+  assert.ok(refs.some(([id, part]: [string, number]) => id === light.id && part === 2));
+  assert.ok(refs.length <= 8 && result.coverage.characters <= 5200);
+});

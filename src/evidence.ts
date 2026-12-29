@@ -1,7 +1,7 @@
 // A passage is always attached to its source. Display names, metadata and
 // directory positions help find it but are never independent evidence.
 import type { DatabaseSync } from 'node:sqlite';
-import { hasSignal, lexical, queryTerms, ranked, type Candidate } from './lexical.ts';
+import { hasSignal, lexical, queryTerms, ranked, type Candidate, type ScopeSQL } from './lexical.ts';
 import {
   anchors,
   codeFilter,
@@ -132,10 +132,10 @@ function mentions(text: string, name: string, skipMemberAccess = false) {
   }
   return false;
 }
-function named(d: Card, q: string) {
+function named(d: Card, q: string, symbols?: Set<string>) {
   return (
     (q.length >= 2 && q.length < 4 && (key(d.label) === q || key(d.title) === q)) ||
-    identities(d.title, d.label, d.author).some((k) => mentions(q, k)) ||
+    identities(d.title, d.label, d.author).some((k) => !symbols?.has(k) && mentions(q, k)) ||
     (q.length >= 3 && (key(d.author) === q || key(d.title).startsWith(q + ':')))
   );
 }
@@ -216,6 +216,76 @@ function clauseLead(query: string, candidates: Iterable<Candidate>) {
   return lead;
 }
 
+// Search prose and code, not a link destination or a bare section name.
+function body(text = '') {
+  if (markdownMarker(text) || /^---\r?\n/.test(text)) return '';
+  return text.replace(/!\[[^\]]*\]\([^)]*\)|\]\([^)]*\)|https?:\/\/\S+/giu, ' ');
+}
+
+// A qualified member or a file name may account for just one word in a
+// long question. Require a complete spelling inside a visible passage.
+// A short member can be qualified in the source but not the reverse.
+function symbolTerms(query: string) {
+  return new Set(
+    (body(query).match(/[a-zA-Z][a-zA-Z0-9]*(?:[_.][a-zA-Z0-9]+)*/g) ?? [])
+      .filter((s) => s.length >= 4 && s.length <= 48 && /[a-z][A-Z]|[_.]/.test(s))
+      .map(fold),
+  );
+}
+function symbolLead(db: DatabaseSync, scope: ScopeSQL, docs: Card[], query: string) {
+  const symbols = symbolTerms(query);
+  if (symbols.size !== 1) return;
+  const [symbol] = symbols;
+  const keys = queryTerms(fold(query));
+  // Keep the stricter same-passage test for translated questions with
+  // multiple named terms. A mention of just one is not sufficient.
+  if (/\p{Script=Han}/u.test(query) && keys.some((t) => t !== symbol && /^[a-z][a-z._-]{2,}$/.test(t)))
+    return;
+  // ICU may index Object.member as a single token in existing libraries.
+  const exact = lexical(db, symbol, scope, { literal: true, perItem: 8, limit: 32 });
+  const options = [];
+  for (const hit of exact.values()) {
+    const terms = new Set(words(body(hit.text)));
+    if (![...terms].some((t) => t === symbol || t.endsWith('.' + symbol))) continue;
+    const doc = docs.find((d) => d.id === hit.item)!;
+    const score =
+      keys.filter((k) => terms.has(k)).length +
+      Number(words(doc.label).includes(symbol)) +
+      Number(hit.n <= 2 && terms.has(symbol));
+    options.push({ hit, score });
+  }
+  // For a fixed candidate set, a tie should not depend on sync order.
+  return options.sort(
+    (a, b) => b.score - a.score || a.hit.n - b.hit.n || a.hit.item.localeCompare(b.hit.item),
+  )[0]?.hit;
+}
+
+// Give a subquestion at most one more passage for details its opening
+// missed. A weaker match may only supplement a source already represented.
+function detail(query: string, candidates: Candidate[], rows: Evidence[]) {
+  const keys = queryTerms(fold(query));
+  const covered = new Set(rows.flatMap((row) => searchable(row.text)));
+  const wanted = keys.filter((k) => !covered.has(k) && !/^[a-z]{1,3}$/.test(k));
+  if (!wanted.length) return;
+  let best = 0,
+    pick: Hit | undefined;
+  for (const { item: id, n: part, coverage, text } of candidates) {
+    const seen = rows.some((r) => r.id === id);
+    if (!seen && !hasSignal(coverage)) continue;
+    const terms = new Set(searchable(body(text)));
+    const extra = wanted.filter((k) => terms.has(k)).length;
+    if (!extra) continue;
+    const matched = keys.filter((k) => terms.has(k)).length;
+    if (matched < 2) continue;
+    const score = extra * 2 + matched + Number(seen);
+    if (score > best) {
+      pick = { id, part };
+      best = score;
+    }
+  }
+  return pick;
+}
+
 // The directory already embodies the owner's exact scope, including any
 // requested history. Apply it inside the index query, never after a global cut.
 function locate(
@@ -242,8 +312,7 @@ function locate(
     if (terms.length >= 2) {
       const exact = lexical(db, terms.join(' '), scope, { perItem: 12, limit: 48 });
       const match = ranked(exact).find((hit) => {
-        if (!hit.text || markdownMarker(hit.text)) return false;
-        const present = new Set(words(hit.text.replace(/\]\([^)]*\)|https?:\/\/\S+/gu, ' ')));
+        const present = new Set(words(body(hit.text)));
         return terms.every((t) => present.has(t));
       });
       if (match) rows.push(match);
@@ -253,6 +322,14 @@ function locate(
     const lead = clauseLead(query, hits.values());
     const index = lead ? rows.indexOf(lead) : -1;
     if (index > 0) rows.unshift(...rows.splice(index, 1));
+  }
+  if (selected && !anchors(query) && !rows[0]?.via.includes('literal')) {
+    const hit = symbolLead(db, scope, docs, query);
+    if (hit) {
+      const i = rows.findIndex((h) => h.item === hit.item && h.n === hit.n);
+      if (i >= 0) rows.splice(i, 1);
+      rows.unshift(hit);
+    }
   }
   // Spend the first slots on distinct sources. Repeated imports must
   // not bury a different account or displace another cited passage.
@@ -272,7 +349,7 @@ function locate(
     seen.add(source);
     copies.add(key);
   }
-  return [...leads, ...more, ...repeated];
+  return { hits: [...leads, ...more, ...repeated], candidates: ordered };
 }
 
 // Folder headings provide navigation only. Spend the normal search budget
@@ -319,7 +396,15 @@ export function passages(
       : [];
   const compound = questions.length > 1;
   const comparing = selection && !exact && compareSelected(query);
-  const targets = docs.filter((d) => (code ? code([d.title, d.label].join(' ')) : !exact && named(d, q)));
+  // A symbol in a pasted heading can occur in many titles. In a selected
+  // question it locates the original passage, not every matching preface.
+  const symbols =
+    selection && !exact && !overviewRequested(query) && words(q).length > 1
+      ? symbolTerms(query)
+      : undefined;
+  const targets = docs.filter((d) =>
+    code ? code([d.title, d.label].join(' ')) : !exact && named(d, q, symbols),
+  );
   const titleHit = (d: Card) => key(d.title) === q || key(d.label) === q;
   if (targets.length > 1) targets.sort((a, b) => Number(titleHit(b)) - Number(titleHit(a)));
   const focused =
@@ -337,7 +422,7 @@ export function passages(
     readingOrder.length &&
     (comparing || (!compound && !exact && (!targets.length || single) && overviewRequested(query)));
   const mode = single ? 'single' : selection && !compound ? 'selected' : 'general';
-  const hits = guided ? readingOrder : locate(db, pool, query, mode);
+  const hits = guided ? readingOrder : locate(db, pool, query, mode).hits;
   // A title-only match should open on readable text, not a heading or the
   // system prompt at the start of an exported conversation.
   let first: ReturnType<typeof readingStart> | undefined;
@@ -419,12 +504,18 @@ export function passages(
   if (compound) {
     if (hits.length) add(hits[0]);
     const results = questions.map((question) => locate(db, docs, question, 'clause'));
-    for (const [hit] of results) if (hit) add(hit);
+    for (const { hits } of results) if (hits[0]) add(hits[0]);
     if (rows.length && rows.every((e) => e.id === rows[0].id))
-      for (const result of results) {
+      for (const { hits: result } of results) {
         const hit = result.find((h) => h.id !== rows[0].id);
         if (hit) add(hit);
       }
+    for (const [i, result] of results.entries()) {
+      if (rows.length >= limit) break;
+      if (!result.hits.length) continue;
+      const hit = detail(questions[i], result.candidates, rows);
+      if (hit) add(hit);
+    }
   }
   // Exact text, numbers and explicit reading order take priority. A
   // semantic hint is an address only. Never put its wording in the packet.
