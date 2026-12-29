@@ -820,12 +820,22 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
       };
     }
     case 'browse_topics': {
-      if (v.groups === true || v.group !== undefined || v.folders === true) {
+      if (v.groups === true || v.group !== undefined || v.folders === true || v.subjects === true) {
         ensure(!v.updates && v.id === undefined, '请分别查询 Wiki 分组和专题变动。');
-        ensure(!v.folders || (!v.group && !v.groups), '请核对提交的字段');
+        ensure(
+          !(v.folders && v.subjects) &&
+            (!(v.folders || v.subjects) || (v.group === undefined && !v.groups)),
+          '请核对提交的字段',
+        );
         const topic = v.topic === undefined ? undefined : validText(v.topic, 180, '主题');
         const group = v.group === undefined ? undefined : validText(v.group, 24, '分组');
-        const records = clusterDirectory(db, dir, { project: selected, topic }, group, !!v.folders);
+        const records = clusterDirectory(
+          db,
+          dir,
+          { project: selected, topic },
+          group,
+          v.folders ? 'folders' : v.subjects ? 'subjects' : 'groups',
+        );
         return { navigationOnly: true, ...paginate<unknown>(records, v.part) };
       }
       if (v.updates === true || v.id !== undefined) {

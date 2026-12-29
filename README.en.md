@@ -127,6 +127,12 @@ A single video project can contain channel guidelines, agent instructions, learn
 3. Type `wiki organize` in the assistant or select **Suggested** or **Group new items**. The desk keeps the visible filters and preselects unclear uses, guesses based on the topic alone and sources with a comparable previous edition. Working files are opt-in. Adjust the selection and check the batch estimate. On confirmation the connected agent receives a title, local hints and up to three excerpts of 320 characters each per selected revision. Only checked items on this page go to the agent, up to 192 per run. Each batch contains up to eight sources from a single project and context. If a quote, passage or subject fails verification, the desk retries just those samples once. Incorrect ordering, missing entries or a stale revision stop the batch. Follow **Grouping evidence** in the original or choose **Restore local grouping** to undo the change.
 4. Type `wiki lint` or open [studies with changes](http://127.0.0.1:4178/#study?updates). Compare the previous edition when its references still hold. Recheck the evidence when sources have changed or disappeared. A reader's question can guide a new draft. Its answer is never used as evidence.
 
+**What became of a pitch?**
+
+Suppose “Field audio: idea”, “Field audio: script” and “Field audio: feedback” arrive separately for the same project, channel and episode. Choose **By subject** in the topic Wiki, then **Field audio** to bring these uses together. Filter by use or ask about the visible revisions. A later episode with the same name stays separate.
+
+The view requires a matching name from a title or an evidence-checked assignment, distinct source content and at least two identified uses. A name match is a navigation aid. Check the originals for completion or publication. Revising, withdrawing or removing the supporting sources can dissolve a link.
+
 **Which originals changed?**
 
 Choose **Revised only** in the topic Wiki to narrow the current folder and purpose. Expand **Compare with previous edition** in the feed, shelf or reader. Each side lists passages unique to that edition. Select one to read it in context. Matching accounts for repeated text and speaker roles. Changes in order are reported separately. System and tool messages are excluded. Comparison runs locally on demand without a model.

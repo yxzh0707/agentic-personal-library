@@ -1234,3 +1234,81 @@ test('connected desk offers a small scoped selection, previews batches and sends
   assert.equal(page.context().pages().length, 1);
   assert.deepEqual(errors, []);
 });
+
+test('subject map links different purposes and keeps assistant selection inside one channel and episode', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wiki-subject-'));
+  const db = openVault(dir, true),
+    server = createDesk(dir, true);
+  const browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' });
+  try {
+    const add = (episode: string, kind: string, subject = 'Daylight') =>
+      stage(db, {
+        name: kind + '.md',
+        title: subject + ': ' + kind,
+        bytes: Buffer.from('Light source for ' + kind + ' in ' + episode),
+        topics: ['Studio'],
+        linked: { project: 'Workshop', path: 'channels/One/' + episode + '/' + kind + '.md' },
+      });
+    const a = await add('EP1', 'ideas'),
+      b = await add('EP1', 'script');
+    await add('EP1', 'feedback', 'Other');
+    await add('EP1/wip', 'work log');
+    await add('EP2', 'ideas');
+    await add('EP2', 'feedback');
+    await add('EP3', 'script');
+    const selected = wikiGroups(db, dir).filter((d) => [a.id, b.id].includes(d.id));
+    const ids = selected.map((r) => r.sourceVersion).sort();
+    assert.ok(selected[0].subjectKey);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const origin = 'http://127.0.0.1:' + address.port;
+    for (const mobile of [false, true]) {
+      const page = await browser.newPage({
+        locale: mobile ? 'zh-CN' : 'en-US',
+        viewport: mobile ? { width: 365, height: 810 } : { width: 1410, height: 890 },
+      });
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.route('**/*', (r) =>
+        new URL(r.request().url()).origin === origin ? r.continue() : r.abort(),
+      );
+      page.setDefaultTimeout(6000);
+      await page.goto(origin + '/#wiki/Studio?view=' + (mobile ? 'subjects' : 'uses'));
+      const controls = page.locator('.wiki-uses:visible').first();
+      await controls.waitFor();
+      if (!mobile) await controls.locator('[data-axis=subject]').click();
+      assert.equal(await controls.locator('[data-axis=subject]').getAttribute('aria-pressed'), 'true');
+      const nodes = page.locator('.map-joint').filter({ hasText: 'Daylight' });
+      await nodes.first().waitFor();
+      assert.equal(await nodes.count(), 2);
+      assert.equal(await page.locator('.glance-doc').count(), 5);
+      await nodes.filter({ hasText: 'EP1' }).click();
+      assert.equal(await page.locator('.glance-doc').count(), 3);
+      assert.match(await controls.locator('.usage-foot').first().innerText(), /2[^0-9]+1/);
+      await controls.locator('[data-toggle-work]').click();
+      const picker = controls.locator('[data-narrow=wikiTheme]');
+      assert.equal(await picker.inputValue(), selected[0].subjectKey);
+      assert.equal(await page.locator('.glance-doc').count(), 2);
+      await controls.locator('[data-usage=idea]').click();
+      assert.equal(await page.locator('.glance-doc').count(), 1);
+      assert.equal(await picker.inputValue(), selected[0].subjectKey);
+      await controls.locator('[data-usage=""]').click();
+      assert.equal(await page.locator('.glance-doc').count(), 2);
+      await fits(page);
+      await page.locator('[data-ask-visible]:visible').first().click();
+      const range = page.locator('[data-agent-scope]');
+      assert.deepEqual(JSON.parse(await range.inputValue()), { selection: ids });
+      assert.deepEqual(errors, []);
+      assert.equal(page.context().pages().length, 1);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+    server.close();
+    server.closeAllConnections();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

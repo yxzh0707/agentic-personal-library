@@ -7,7 +7,14 @@ import { archiveReading, openVault, preview, stage, withdraw, decide } from '../
 import { runAgentTool } from '../src/agent-actions.ts';
 import { assistant } from '../src/assistant.ts';
 import { adjustFiling, filing } from '../src/filing.ts';
-import { groupingPacket, groupingPlan, wikiGroups, resetGroups, saveGroups } from '../src/clusters.ts';
+import {
+  clusterDirectory,
+  groupingPacket,
+  groupingPlan,
+  wikiGroups,
+  resetGroups,
+  saveGroups,
+} from '../src/clusters.ts';
 import { proposeStudy, studyPacket, decideStudy } from '../src/studies.ts';
 import { scopeFor, studyList } from '../src/wiki.ts';
 
@@ -361,6 +368,7 @@ test('folder view follows explicit nested task paths across uses without conflat
   await add(lens + 'README.md', '# Foreign project\n\nStill separate.', undefined, 'elsewhere');
   const args = { folders: true, topic };
   const folders = await app('browse_topics', args, 'studio', true);
+  assert.deepEqual(clusterDirectory(db, dir, { project: 'studio', topic }, undefined, true), folders.items);
   const bin = folders.items.find((f: { folder: string }) => f.folder === lens.slice(0, -1));
   assert.equal(bin.count, 2);
   assert.equal(folders.total, 3);
@@ -1035,4 +1043,48 @@ test('the desk retries only unverifiable assignments once and commits only a com
       }
     });
   }
+});
+
+test('a recurring subject connects uses across increments, stays within context and disappears with its evidence', async (t) => {
+  const { add, app, item, db, dir } = vault(t);
+  const groups = () => app('browse_topics', { topic, subjects: true }, 'studio', true);
+  const idea = await add(root + 'ideas.md', 'Use a tall white reflector.', 'AB-12: idea');
+  const same = await add(root + 'script.md', 'Use a tall white reflector.', 'AB-12: script');
+  const first = item(idea.id).key;
+  await add(root + 'feedback.md', 'Watch out for the light.', 'AB12: feedback');
+  await add(root + 'neutral.md', 'No clear purpose yet.', 'AB-12: notebook');
+  await add('channels/Beta/EP1/review.md', 'Revised shots', 'AB-12: feedback');
+  await add('channels/Alpha/EP2/review.md', 'Revisit these clips', 'AB-12: feedback');
+  await add(root + 'reference.md', 'Separate team cut', 'AB-12: reference', 'elsewhere');
+  assert.equal((await groups()).total, 0);
+  const final = await add(root + 'final-cut.md', 'Deliver the lit take.', 'ab-12: final cut');
+  const found = await groups();
+  assert.equal(found.total, 1);
+  const { key, subject, uses, count } = found.items[0];
+  assert.deepEqual([subject, uses, count], ['AB-12', ['delivery', 'idea', 'production'], 3]);
+  assert.equal(item(idea.id).key, first);
+  assert.notEqual(first, key);
+  const documents = async (project = 'studio') =>
+    app('browse_topics', { group: key, topic }, project, true);
+  assert.equal((await documents('elsewhere')).total, 0);
+  const links = await documents();
+  assert.equal(links.navigationOnly, true);
+  assert.deepEqual(
+    links.items.map((r: { id: string }) => r.id).sort(),
+    [idea.id, same.id, final.id].sort(),
+  );
+  assert.doesNotMatch(JSON.stringify(links), /reflector|lit take|elsewhere|token/);
+  for (const other of [
+    { folders: true },
+    { groups: true },
+    { updates: true },
+    { id: idea.id },
+    { group: key },
+  ]) {
+    await assert.rejects(app('browse_topics', { subjects: true, ...other }));
+  }
+  await add(root + 'final-cut.md', 'Different delivery', 'CD-12: release notes');
+  assert.equal((await documents()).total, 0);
+  assert.equal(item(idea.id).subjectKey, undefined);
+  assert.equal(studyList(db, dir, true).length, 0);
 });

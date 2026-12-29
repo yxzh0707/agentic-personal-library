@@ -82,6 +82,7 @@ test('discovery works before initialization. CLI and status expose the same scop
     assert.equal(contract.version, 1);
     assert.equal(contract.capabilities.includes('source.write.v1'), !readOnly);
     assert.ok(contract.capabilities.includes('wiki.browse.v1'));
+    assert.ok(contract.capabilities.includes('wiki.subjects.v1'));
     assert.equal(contract.capabilities.includes('wiki.grouping.v1'), !readOnly);
     assert.equal(contract.capabilities.includes('source.conditional.v1'), !readOnly);
     if (!readOnly) {
