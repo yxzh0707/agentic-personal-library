@@ -876,3 +876,67 @@ test('a broad introduction cannot use up both questions and hide a detail in the
   assert.ok(refs.some(([id, part]: [string, number]) => id === light.id && part === 2));
   assert.ok(refs.length <= 8 && result.coverage.characters <= 5200);
 });
+
+test('local filing and saved external sources fill gaps without displacing stronger uses or expanding agent scope', async (t) => {
+  const { db, dir, add, index, item, app } = vault(t);
+  const work = await add(root + 'wip/030.md', 'An intermediate file without a clear use.');
+  const template = await add(root + 'wip/template.md', 'Write the final amount here.');
+  const ambiguous = await add(root + '090.md', 'A link in my own text https://example.org/room');
+  const guide = await add(root + 'tutorial.md', 'Read the following notes.');
+  const reference = await stage(db, {
+    name: 'one.clip.json',
+    kind: 'web',
+    bytes: Buffer.from(
+      JSON.stringify({
+        url: 'https://example.org/movies',
+        title: 'Film lenses',
+        author: 'Studio',
+        accessed: '2025-01-01',
+        excerpts: ['A saved excerpt about lenses.'],
+      }),
+    ),
+  });
+  const weak = await stage(db, {
+    name: 'note.md',
+    bytes: Buffer.from('Check the framing.'),
+    topics: ['Video/Ideas'],
+    linked: { project: 'studio', path: root + 'note.md' },
+  });
+  assert.deepEqual(
+    index()
+      .filter((g) => g.suggested)
+      .map((g) => g.id)
+      .sort(),
+    [ambiguous.id, weak.id].sort(),
+  );
+  assert.equal(item(weak.id).basis, 'topic');
+  assert.equal(item(work.id).basis, 'working');
+  assert.equal(item(work.id).use, 'record');
+  assert.equal(item(work.id).waiting, true);
+  assert.equal(item(template.id).use, 'method');
+  assert.equal(item(guide.id).suggested, false);
+  assert.equal(item(reference.id).basis, 'external');
+  assert.equal(item(reference.id).use, 'research');
+  const revised = await add(root + 'tutorial.md', 'New version of the tutorial text.');
+  assert.equal(item(revised.id).suggested, true);
+  assert.equal(item(guide.id), undefined);
+  const groups = await app('browse_topics', { groups: true, topic });
+  assert.equal(
+    groups.items.reduce((n: number, g: { suggested: number }) => n + g.suggested, 0),
+    3,
+  );
+  const { items } = await app('browse_topics', { group: item(weak.id).key, topic });
+  assert.equal(items.find((d: { id: string }) => d.id === weak.id).suggested, true);
+  const request = { type: 'grouping', batchIds: [weak.id, ambiguous.id, revised.id] };
+  const plan = await app('prepare_draft', request);
+  assert.deepEqual(plan.documents.sort(), [...request.batchIds].sort());
+  await app('submit_draft', { ...request, token: plan.token, data: group(plan.prompt) });
+  assert.equal(
+    index().some((g) => g.suggested),
+    false,
+  );
+  assert.equal(item(work.id).waiting, true);
+  assert.equal(item(work.id).agent, false);
+  assert.equal(item(reference.id).agent, false);
+  assert.equal(studyList(db, dir, true).length, 0);
+});

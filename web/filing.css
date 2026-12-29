@@ -309,3 +309,54 @@
 .filing-dialog [data-compare][hidden] {
   display: none;
 }
+
+.filing-dialog .modal-body:has(.group-send) {
+  max-height: calc(92dvh - 74px);
+  gap: 9px;
+}
+.filing-dialog .modal-body:has(.group-send) > :not(.filing-tree) {
+  flex-shrink: 0;
+}
+.filing-dialog .group-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+.group-heading [data-group-scope] {
+  color: var(--muted);
+  font-size: 13px;
+}
+.group-limits .quiet {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 30px;
+  font-size: 12px;
+}
+.filing-dialog .group-policy {
+  font-size: 13px;
+  color: var(--muted);
+}
+.group-policy summary {
+  cursor: pointer;
+  color: var(--ink);
+}
+.filing-dialog .group-policy p {
+  margin-top: 6px;
+}
+.group-send,
+.group-pages {
+  justify-content: space-between;
+  color: var(--muted);
+}
+.filing-dialog .group-send {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.modal-body:has(.group-send) .filing-tree {
+  min-height: 84px;
+}
+.group-send .primary {
+  margin-left: auto;
+}
