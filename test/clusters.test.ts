@@ -13,6 +13,7 @@ import {
   groupingPlan,
   wikiGroups,
   resetGroups,
+  setWikiUse,
   saveGroups,
 } from '../src/clusters.ts';
 import { proposeStudy, studyPacket, decideStudy } from '../src/studies.ts';
@@ -1166,4 +1167,74 @@ test('a tool-style header can request a second look at a title without deciding 
   assert.doesNotMatch(packet.prompt, /HiddenDescription|camera-planner|asset\.md/);
   assert.match(packet.prompt, /Plan a camera/);
   assert.equal(item(maybe.id).agent, false);
+});
+
+test('owner use changes are versioned navigation, protect in-flight assignments and restore verified groups', async (t) => {
+  const { db, dir, app, add, item } = vault(t);
+  const path = root + 'scene.md';
+  const a = await add(path, 'Optics in a studio lighting study.');
+  const b = await add(root + 'other.md', 'Optics through a filter.');
+  const original = preview(db, a.id);
+  const before = item(a.id);
+  const pick = (id: string) => ({ id, token: item(id).token });
+  const change = (use: string | null, props: object = {}) =>
+    setWikiUse(db, dir, { view: 'wiki-use', ...pick(a.id), use, ...props });
+  const old = groupingPacket(db, dir)!;
+  for (const bad of ['constructor', '__proto__', '', 'OWNER', before.use, null])
+    assert.throws(() => change(bad));
+  assert.throws(() => change('method', { owner: true }));
+  assert.throws(() => change('method', { token: item(b.id).token }));
+  assert.equal(change('method').navigationOnly, true);
+  assert.equal(item(a.id).basis, 'owner');
+  assert.equal(item(a.id).fallbackUse, before.use);
+  assert.equal(item(a.id).waiting, false);
+  assert.equal(item(a.id).agent, false);
+  assert.equal(item(a.id).part, undefined);
+  assert.throws(() => saveGroups(db, dir, old, group(old.prompt, 'Optics')));
+  assert.equal(item(b.id).agent, false);
+  const pinned = pick(a.id);
+  assert.throws(() => resetGroups(db, dir, { items: [pinned] }));
+  assert.throws(() => groupingPlan(db, dir, [pinned]));
+  change(null);
+  assert.equal(item(a.id).use, before.use);
+  assert.equal(item(a.id).waiting, true);
+  assert.throws(() => change('method', pinned));
+  const packet = groupingPacket(db, dir)!;
+  saveGroups(db, dir, packet, group(packet.prompt, 'Optics'));
+  assert.equal(item(a.id).agent, true);
+  assert.equal(item(a.id).fallbackUse, before.use);
+  assert.equal(item(a.id).theme, 'Optics');
+  change('delivery');
+  const moved = item(a.id);
+  assert.equal(moved.use, 'delivery');
+  assert.equal(moved.fallbackUse, 'idea');
+  assert.equal(moved.agent, false);
+  assert.equal(moved.basis, 'owner');
+  assert.equal(moved.part, undefined);
+  assert.equal(item(b.id).subjectKey, moved.subjectKey);
+  assert.ok(moved.subjectKey);
+  const members = await app('browse_topics', { topic, group: moved.key }, 'studio', true);
+  assert.doesNotMatch(JSON.stringify(members), new RegExp(moved.token));
+  assert.equal(item(a.id).sourceVersion, before.sourceVersion);
+  assert.deepEqual(preview(db, a.id), original);
+  change(null);
+  assert.equal(item(a.id).agent, true);
+  assert.equal(item(a.id).theme, 'Optics');
+  assert.equal(item(a.id).part, 1);
+  change('research');
+  const beforeMove = pick(a.id);
+  adjustFiling(db, dir, {
+    items: [{ id: a.id, token: filing(db, dir)[a.id].token }],
+    view: 'read',
+    path: 'Studio/Reference',
+  });
+  assert.equal(item(a.id).use, 'research');
+  assert.equal(item(a.id).basis, 'owner');
+  assert.throws(() => change(null, beforeMove));
+  const newer = await add(path, 'A newer lighting diagram for a studio.');
+  assert.notEqual(item(newer.id).basis, 'owner');
+  assert.equal(item(newer.id).waiting, true);
+  assert.throws(() =>
+    setWikiUse(db, dir, { view: 'wiki-use', id: a.id, token: moved.token, use: 'review' }),
+  );
 });

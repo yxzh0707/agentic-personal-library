@@ -1117,8 +1117,27 @@ button.map-core[aria-pressed='true'] .core-info {
   color: var(--accent);
   font-weight: 500;
 }
-.local-purpose {
+.wiki-purpose {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: baseline;
   margin-top: 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.wiki-purpose > .continue-study {
+  margin: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.wiki-purpose [data-file='use'] {
+  flex: none;
+  min-height: 34px;
+  font-size: 13px;
+}
+.local-purpose {
+  min-width: 0;
   font-size: 13px;
   color: var(--muted);
 }

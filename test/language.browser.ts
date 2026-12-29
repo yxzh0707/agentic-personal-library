@@ -141,6 +141,11 @@ test('Wiki use map filters the branch, links the basis for an assignment and res
     await modal.locator('[data-start-group]').waitFor();
     assert.doesNotMatch(await modal.innerText(), /\p{Script=Han}/u);
     assert.equal(await modal.locator('[data-file-pick]').count(), 2);
+    assert.equal(await modal.locator('[data-file-pick]:checked').count(), 0);
+    assert.equal(await modal.locator('[data-proof]').count(), 2);
+    assert.ok(await modal.locator('[data-start-group]').isDisabled());
+    assert.match(await modal.innerText(), /Local .* → Agent /);
+    await modal.locator('[data-file-pick-all]').check();
     await modal.locator('[data-start-group]').click();
     await modal.waitFor({ state: 'hidden' });
     assert.equal(wikiGroups(db, dir).filter((g) => g.agent).length, 0);
@@ -1321,6 +1326,118 @@ test('subject map links different purposes and keeps assistant selection inside 
       assert.deepEqual(JSON.parse(await range.inputValue()), { selection: ids });
       assert.deepEqual(errors, []);
       assert.equal(page.context().pages().length, 1);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+    server.close();
+    server.closeAllConnections();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('owners inspect disagreements before opt-in resets and can undo one use correction without the agent', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wiki-correction-')),
+    db = openVault(dir, true);
+  const server = createDesk(dir, true);
+  const browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' });
+  try {
+    const add = async (name: string, text: string) =>
+      stage(db, {
+        name: name + '.md',
+        title: name,
+        bytes: Buffer.from(text),
+        topics: ['Studio'],
+        linked: { project: 'Channel', path: 'channels/Alpha/EP3/' + name + '.md' },
+      });
+    await add('Journal', 'Observe the lighting near the window.');
+    const focus = await add('Camera script', 'Use a camera profile only for reference.');
+    await add('Other note', 'A separate piece about location sound.');
+    const batch = groupingPacket(db, dir)!;
+    saveGroups(db, dir, batch, {
+      groups: batch.items.map(({ sample }) => ({
+        document: sample.document,
+        part: 1,
+        quote: sample.parts[0].text,
+        theme: '',
+        use: 'research',
+      })),
+    });
+    const state = () => wikiGroups(db, dir).find((d) => d.id === focus.id)!;
+    const version = state().sourceVersion;
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const base = 'http://127.0.0.1:' + address.port;
+    for (const mobile of [false, true]) {
+      const page = await browser.newPage({
+        locale: mobile ? 'zh-CN' : 'en-US',
+        viewport: mobile ? { width: 350, height: 720 } : { width: 1360, height: 860 },
+      });
+      page.setDefaultTimeout(5500);
+      const errors: string[] = [],
+        writes: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('request', (r) => {
+        if (r.method() === 'POST') writes.push(r.url());
+      });
+      await page.route('**/*', (r) =>
+        new URL(r.request().url()).origin === base ? r.continue() : r.abort(),
+      );
+      const start = base + '/#wiki/Studio';
+      await page.goto(start);
+      const modal = page.locator('#modal'),
+        check = page.locator('[data-manage-wiki=reset]:visible').first();
+      await check.click();
+      assert.match(await modal.locator('.file-candidate').first().innerText(), /Camera script/);
+      assert.equal(await modal.locator('[data-file-pick]:checked').count(), 0);
+      assert.equal(await modal.locator('[data-proof]').count(), 3);
+      const diff = modal.locator('[data-only-differences]');
+      await diff.click();
+      assert.equal(await modal.locator('[data-proof]').count(), 1);
+      assert.match(await modal.locator('.file-candidate').innerText(), /Camera script/);
+      assert.equal(await modal.locator('[data-file-pick]:checked').count(), 0);
+      assert.match(await modal.locator('.group-place').innerText(), /Alpha/);
+      await diff.click();
+      assert.equal(await modal.locator('[data-proof]').count(), 3);
+      assert.ok(await modal.locator('[data-start-group]').isDisabled());
+      if (!mobile) assert.doesNotMatch(await modal.innerText(), /\p{Script=Han}/u);
+      await modal.locator('[data-proof]').first().click();
+      await modal.waitFor({ state: 'hidden' });
+      await page.waitForURL((url) => url.href.includes(focus.id));
+      assert.equal(writes.length, 0);
+      await page.locator('.flash-part:visible').first().waitFor();
+      const change = page.locator('.wiki-purpose [data-file=use]:visible').first();
+      await change.click();
+      const pick = modal.locator('[data-choose-use]'),
+        save = modal.locator('[data-save-use]');
+      assert.ok(await save.isDisabled());
+      await pick.selectOption('method');
+      if (!mobile) assert.doesNotMatch(await modal.innerText(), /\p{Script=Han}/u);
+      assert.ok(await modal.evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
+      await save.click();
+      await modal.waitFor({ state: 'hidden' });
+      await page.locator('.local-purpose[data-basis=owner]:visible').first().waitFor();
+      assert.equal(state().use, 'method');
+      assert.equal(state().agent, false);
+      assert.equal(state().waiting, false);
+      assert.equal(state().sourceVersion, version);
+      await page.reload();
+      await change.click();
+      assert.equal(await pick.inputValue(), 'method');
+      await pick.selectOption('');
+      await save.click();
+      await modal.waitFor({ state: 'hidden' });
+      await page.locator('[data-group-origin]:visible').first().waitFor();
+      assert.equal(state().sourceVersion, version);
+      assert.equal(state().use, 'research');
+      assert.equal(state().agent, true);
+      assert.deepEqual(writes, [base + '/api/workbench/filing', base + '/api/workbench/filing']);
+      assert.equal(page.context().pages().length, 1);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
+      assert.deepEqual(errors, []);
       await page.close();
     }
   } finally {

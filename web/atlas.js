@@ -1227,7 +1227,9 @@ async function atlas(main, path, docs, query = '', found = new Map(), navigation
     if (ds.toggleWork !== undefined) return narrowBy('hideWork', !state.hideWork);
     if (ds.usage !== undefined) return narrowBy('wikiUse', ds.usage);
     if (ds.manageWiki !== undefined)
-      return navigation.filing.organizeWiki(visibleSources(), ds.manageWiki === 'reset');
+      return navigation.filing.organizeWiki(visibleSources(), ds.manageWiki === 'reset', {
+        inspect: openDoc,
+      });
     if (ds.rules !== undefined || ds.log !== undefined)
       return explain(activeDomain(), graph, ds.log !== undefined, focusTopic);
 

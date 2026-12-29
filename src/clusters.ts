@@ -23,7 +23,7 @@ export const uses = {
 };
 type Use = keyof typeof uses;
 type Mark = { use: Use; theme: string; part?: number };
-type Stamp = { version: string; mark?: Mark };
+type Stamp = { version: string; mark?: Mark; owner?: { sourceVersion: string; use: Use } };
 type Pick = { id: string; token: string };
 type Scope = { project?: string; topic?: string; id?: string; batchIds?: string[] };
 const label = (key: Use) => tr(uses[key]);
@@ -232,10 +232,20 @@ function build(db: DatabaseSync, dir: string, settings: ReturnType<typeof filing
     const partition = stamp([project, area]);
     const version = stamp(['wiki-group-v1', info.version, info.choice, partition]);
     const last = prev.get(doc.id);
-    const mark = last?.stamp.version === version ? last.stamp.mark : undefined;
+    const saved = last?.stamp.version === version ? last.stamp : undefined;
+    const mark = saved?.mark;
+    // Moving a shelf should not discard a correction to an unchanged source.
+    const ownerUse =
+      last?.stamp.owner?.sourceVersion === doc.sourceVersion ? last.stamp.owner.use : undefined;
+    const automatic = mark ?? local.mark;
     const token = stamp([version, last?.seq]);
     const waiting =
-      !!row.n && !doc.parked && !info.choice && (!info.fold || info.fold === 'working') && !mark;
+      !!row.n &&
+      !doc.parked &&
+      !info.choice &&
+      (!info.fold || info.fold === 'working') &&
+      !mark &&
+      !ownerUse;
     // A navigation suggestion never grants processing permission. Do not
     // queue well-labelled originals or production traces by default.
     const suggested =
@@ -261,9 +271,13 @@ function build(db: DatabaseSync, dir: string, settings: ReturnType<typeof filing
         partition,
         version,
         token,
-        mark: mark ?? local.mark,
-        basis: mark ? ('agent' as const) : local.basis,
-        agent: !!mark,
+        // The owner's choice is a reversible display setting for this version.
+        // Keep an earlier verified grouping available without re-running the agent.
+        assigned: mark,
+        mark: ownerUse ? { use: ownerUse, theme: automatic.theme } : automatic,
+        fallbackUse: ownerUse ? automatic.use : mark ? local.mark.use : undefined,
+        basis: ownerUse ? ('owner' as const) : mark ? ('agent' as const) : local.basis,
+        agent: !!mark && !ownerUse,
         waiting,
         suggested,
         working: !!info.fold,
@@ -343,6 +357,7 @@ function partition(items: Row[]) {
       use: r.mark.use,
       ...(linked.has(r.id) ? { subjectKey: linked.get(r.id), subject: r.mark.theme } : {}),
       basis: r.basis,
+      ...(r.fallbackUse ? { fallbackUse: r.fallbackUse } : {}),
       byFolder: false,
       theme,
       part: r.mark.part,
@@ -615,6 +630,29 @@ export function saveGroups(db: DatabaseSync, dir: string, packet: Packet, raw: u
       writeEvent(db, item.id, 'wiki-group', { version: item.version, mark });
     }
     return { navigationOnly: true, grouped: groups.length, remaining: packet.remaining };
+  });
+}
+
+// This is a local workbench action. No agent can write an owner's correction.
+export function setWikiUse(db: DatabaseSync, dir: string, input: unknown) {
+  const { view, id, token, use } = fields(input, ['view', 'id', 'token', 'use']);
+  ensure(
+    view === 'wiki-use' &&
+      typeof id === 'string' &&
+      (use === null || (typeof use === 'string' && Object.hasOwn(uses, use))),
+    expired,
+  );
+  return tx(db, () => {
+    const [row] = rows(db, dir, { id });
+    ensure(row && row.id === id && row.token === token, expired);
+    const automatic = row.basis === 'owner' ? row.fallbackUse : row.mark.use;
+    ensure(use === null ? row.basis === 'owner' : use !== row.mark.use && use !== automatic, expired);
+    writeEvent(db, id, 'wiki-group', {
+      version: row.version,
+      mark: row.assigned,
+      owner: use === null ? undefined : { sourceVersion: row.sourceVersion, use },
+    });
+    return { navigationOnly: true, changed: 1 };
   });
 }
 
