@@ -1088,3 +1088,82 @@ test('a recurring subject connects uses across increments, stays within context 
   assert.equal(item(idea.id).subjectKey, undefined);
   assert.equal(studyList(db, dir, true).length, 0);
 });
+
+test('renamed blank project forms stay distinct from filled records and code examples', async (t) => {
+  const { app, db, dir, item } = vault(t);
+  const fields = '时间：____；机位 ____；镜头 ____';
+  const rows = [
+    ['part-a.md', fields],
+    ['part-b.md', '时间：上午；机位二；镜头二十。'],
+    ['part-c.md', '| Field | Value |\n|---|---|\n|Set|{Set}|\n| Date | {Date} |\n| Unit | {Unit} |'],
+    ['part-d.md', '---\n\n____\n\n____\n\n____'],
+    ['part-e.md', '```text\n' + fields + '\n```'],
+    ['part-f.md', 'Note: `____` `____` `____`\nReference: https://example.org/____/____/____'],
+    ['part-g.md', 'Example: {name}\nExample: {name}\nExample: {name}'],
+    ['part-h.md', 'Label: ____\nExtra: ____'],
+    ['part-i.txt', fields],
+    ['SKILL.md', fields],
+    ['templates/extra.md', fields],
+  ];
+  const files = rows.map(([path, text]) => ({
+    path: root + path,
+    text: '# 验收记录\n\n' + text + '\n\nNote ' + path,
+  }));
+  const req = { files, topics: [topic] };
+  await app('sync_project', { ...req, token: (await app('sync_project', req)).token });
+  const cards = (await import('../src/reading.ts')).sourceDirectory(db, dir);
+  const docs = files.map((f) => cards.find((d) => d.linked?.path === f.path)!);
+  const [blank, done, table] = docs;
+  assert.equal(blank.label, done.label);
+  assert.deepEqual(
+    docs.map((d) => d.templateHint),
+    ['fields', undefined, 'fields', ...Array(7).fill(undefined), 'folder'],
+  );
+  assert.equal(item(blank.id).use, 'method');
+  assert.equal(item(blank.id).basis, 'fields');
+  assert.equal(item(table.id).suggested, false);
+  assert.equal(item(done.id).use, 'review');
+  const brief = await app(
+    'research_brief',
+    { selection: [blank.sourceVersion, done.sourceVersion], goal: 'Compare the two records' },
+    'studio',
+    true,
+  );
+  assert.ok(brief.checks.some((v: { code: string }) => v.code === 'template_hint'));
+  assert.equal(brief.originals.find((d: { id: string }) => d.id === blank.id).templateHint, 'fields');
+  assert.equal(brief.originals.find((d: { id: string }) => d.id === done.id).templateHint, undefined);
+  const packet = groupingPacket(db, dir, { id: table.id })!;
+  assert.equal(packet.items[0].sample.templateHint, 'fields');
+  assert.equal(groupingPacket(db, dir, { id: docs[9].id })!.items[0].sample.instructionFile, true);
+});
+test('a tool-style header can request a second look at a title without deciding use or disclosing header fields', async (t) => {
+  const { app, db, dir, item } = vault(t);
+  const header = '---\nname: camera-planner\ndescription: HiddenDescription\n---\n\n';
+  const body = '# Video script\n\nPlan a camera position and draft the next shot.';
+  const files = [
+    { path: root + 'asset.md', text: header + body },
+    { path: root + 'other.md', text: body },
+    { path: root + 'draft.md', text: header.replace('---\n\n', '') + body },
+    { path: root + 'script.md', text: header + body + ' More detail here.' },
+    { path: root + 'template.md', text: header + body + ' Reusable form.' },
+    { path: root + 'example.md', text: header.replace('name:', 'title:') + body },
+  ];
+  const req = { files, topics: [topic] };
+  await app('sync_project', { ...req, token: (await app('sync_project', req)).token });
+  const cards = (await import('../src/reading.ts')).sourceDirectory(db, dir);
+  const [maybe, ordinary, incomplete, named, template, article] = files.map((f) =>
+    cards.find((d) => d.linked?.path === f.path)!,
+  );
+  assert.equal(item(maybe.id).use, 'production');
+  assert.equal(item(maybe.id).basis, 'title');
+  assert.equal(item(maybe.id).suggested, true);
+  assert.equal(item(ordinary.id).suggested, false);
+  assert.equal(item(named.id).suggested, false);
+  assert.equal(item(template.id).suggested, false);
+  assert.ok([incomplete, article, template].every((d) => !d.descriptor));
+  const packet = groupingPacket(db, dir, { id: maybe.id })!;
+  assert.equal(packet.items[0].sample.descriptor, true);
+  assert.doesNotMatch(packet.prompt, /HiddenDescription|camera-planner|asset\.md/);
+  assert.match(packet.prompt, /Plan a camera/);
+  assert.equal(item(maybe.id).agent, false);
+});

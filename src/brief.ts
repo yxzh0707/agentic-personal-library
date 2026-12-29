@@ -234,7 +234,10 @@ export function assess(
   if (missing.length && originals.length)
     note('missing_anchors', tr('本轮原文未能核实这些编号或数值：{0}', missing.slice(0, 8).join(', ')));
   if (originals.some((e) => e.templateHint))
-    note('template_hint', tr('文件名或目录提示部分内容可能是模板。核对实际执行记录后，再判断是否已完成。'));
+    note(
+      'template_hint',
+      tr('文件名、目录或多处待填字段提示部分内容可能是模板。核对实际执行记录后，再判断是否已完成。'),
+    );
   if (counts.historical) note('history', tr('含历史版本，请按原有时间和条件解读。'));
   if (counts.counterexamples) note('counterexample', tr('有经验收到反例反馈，复用前请核对项目交接。'));
   if (counts.sourceGroups < counts.originals)

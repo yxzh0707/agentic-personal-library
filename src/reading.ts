@@ -224,6 +224,53 @@ export function templateHint(path: string): 'filename' | 'folder' | undefined {
     return 'folder';
 }
 
+// Inspect a bounded opening of linked Markdown only. The cues are for
+// navigation and caution. Neither markup nor metadata is interpreted as an instruction.
+function blankForm(body: string) {
+  let blanks = 0;
+  const labels = new Set<string>();
+  for (const line of body.split(/\r?\n/)) {
+    if (/^\s*(?:\x60{3}|~{3}|<!--|<script\b|<style\b)/i.test(line)) break;
+    if (/^(?: {4}|\t|>)/.test(line) || !/[:：|]/.test(line)) continue;
+    const plain = line.replace(/\x60[^\x60]*\x60|https?:\/\/\S+/gu, '');
+    blanks += plain.match(/(?<=[:：\s|])_{4,}(?![\p{L}\p{N}_])/gu)?.length ?? 0;
+    for (const m of plain.matchAll(
+      /(?:[:：|])\s*\{([\p{L}][\p{L}\p{N} _-]{0,23})\}(?=\s*(?:[|,，;；]|$))/gu,
+    ))
+      labels.add(m[1]);
+    if (blanks >= 3 || labels.size >= 3) return true;
+  }
+  return false;
+}
+export function instructionFile(path: string) {
+  return /^(?:agents?|claude|skill)\.md$/iu.test(path.split('/').at(-1)!);
+}
+type SourceHints = {
+  heading?: string;
+  templateHint?: 'filename' | 'folder' | 'fields';
+  descriptor?: true;
+};
+export function sourceHints(db: DatabaseSync) {
+  const opening = db.prepare(
+    "SELECT substr(text,1,480) AS text FROM parts WHERE item=? AND n<=4 AND role='author' ORDER BY n",
+  );
+  return (id: string, filename: string, path?: string): SourceHints => {
+    const hint = templateHint(path || filename);
+    if (!path || !/\.(?:md|markdown|mdx)$/iu.test(path)) return { templateHint: hint };
+    const rows = opening.all(id);
+    const heading = pageHeading(rows)?.label;
+    if (hint || instructionFile(path)) return { heading, templateHint: hint };
+    const text = rows.map((r) => r.text).join('\n\n');
+    const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(text);
+    const descriptor =
+      !!header &&
+      /^name:[ \t]+[a-z][a-z0-9-]{1,63}[ \t]*$/mu.test(header[1]) &&
+      /^description:[ \t]+\S/mu.test(header[1]);
+    if (blankForm(text.slice(header?.[0].length ?? 0))) return { heading, templateHint: 'fields' };
+    return { heading, ...(descriptor ? { descriptor: true } : {}) };
+  };
+}
+
 // Resolve both sides under the same project and binding, before reading
 // any passage. Do not advertise a hidden, withdrawn or unrelated earlier id.
 export function priorEdition(db: DatabaseSync, { versions, earlier } = sourceHistory(db)) {
@@ -301,25 +348,20 @@ function cards(db: DatabaseSync, labels: Labels) {
   const review = sourceReview(db);
   // Markdown imports often supply only "README" or the slug. Use the first
   // real heading for display, keeping citation titles and bytes intact.
-  const opening = db.prepare(
-    "SELECT CASE WHEN text GLOB '# *' THEN substr(text,1,200) WHEN n=1 AND (text LIKE '---%' OR text LIKE '<%') THEN substr(text,1,12) ELSE '' END AS text FROM parts WHERE item=? AND n<=4 AND role='author' ORDER BY n",
-  );
+  const read = sourceHints(db);
   return (item: ReturnType<typeof preview>, copy: ReturnType<typeof readingMeta>) => {
     const card = { ...cardData(item, labels, copy), ...review(item) };
-    let heading;
-    if (
-      card.linked &&
-      !labels[card.id]?.title &&
-      !card.clipping &&
-      /\.(md|markdown|mdx)$/i.test(card.filename) &&
-      card.title === card.filename.replace(/\.[^.]+$/, '')
-    ) {
-      heading = pageHeading(opening.all(card.id))?.label;
-      if (heading) card.label = heading;
-    }
-    const hint = templateHint(card.linked?.path || card.filename);
+    const {
+      heading: label,
+      templateHint: hint,
+      descriptor,
+    } = read(card.id, card.filename, card.clipping ? undefined : card.linked?.path);
+    const heading =
+      !labels[card.id]?.title && card.title === card.filename.replace(/\.[^.]+$/, '') && label;
+    if (heading) card.label = heading;
     return {
       ...card,
+      ...(descriptor ? { descriptor } : {}),
       ...(heading ? { fromHeading: true as const } : {}),
       ...(hint ? { templateHint: hint } : {}),
       sourceVersion: sourceVersion(card),

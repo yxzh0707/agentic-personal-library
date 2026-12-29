@@ -5,7 +5,7 @@ import { tr, instruction } from './locale.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { digest } from './knowledge.ts';
 import { maintenanceKey, templateCaution } from './clusters.ts';
-import { priorEdition, passageDelta, templateHint } from './reading.ts';
+import { sourceHints, priorEdition, passageDelta } from './reading.ts';
 import {
   legacyProject,
   projectId,
@@ -291,18 +291,23 @@ export function reflectionPacket(
   if (!pending.length) return null;
   const { project, topic: currentTopic, created } = pending[0];
   const day = localDay(new Date(created));
+  const read = sourceHints(db);
+  const hintFor = (id: string, filename: string) =>
+    read(id, filename, versions.get(id)?.linked?.path).templateHint;
   const scope = (id: string, filename: string) =>
-    maintenanceKey(currentTopic, versions.get(id)?.linked, filename);
+    maintenanceKey(currentTopic, versions.get(id)?.linked, hintFor(id, filename));
   const key = scope(pending[0].id, pending[0].filename);
-  const batch = pending
-    .filter(
-      (r) =>
-        r.project === project &&
-        r.topic === currentTopic &&
-        localDay(new Date(r.created)) === day &&
-        scope(r.id, r.filename) === key,
+  const batch: typeof pending = [];
+  for (const r of pending) {
+    if (
+      r.project === project &&
+      r.topic === currentTopic &&
+      localDay(new Date(r.created)) === day &&
+      scope(r.id, r.filename) === key
     )
-    .slice(0, 8);
+      batch.push(r);
+    if (batch.length === 8) break;
+  }
 
   // Prefer the old edition of each changed file to recent topic neighbours.
   // An older comparison must itself be approved or previously processed
@@ -335,14 +340,19 @@ export function reflectionPacket(
     .iterate(project, currentTopic, config.from, batch.at(-1)!.created, JSON.stringify(preceding))) {
     const id = String(r.id),
       sha = String(r.sha);
-    if (hashes.has(sha) || scope(id, String(r.filename)) !== key) continue;
+    if (hashes.has(sha)) continue;
     const version = versions.get(id);
     if (version?.superseded) {
       const partner = heads.get(version.projectVersion);
-      if (!partner || comparisons.has(partner)) continue;
+      if (!partner || comparisons.has(partner) || scope(id, String(r.filename)) !== key) continue;
       comparisons.set(partner, id);
       hashes.add(sha);
-    } else if (peers.length < 2 && String(r.created) <= created && !peers.some((p) => p.sha === sha)) {
+    } else if (
+      peers.length < 2 &&
+      String(r.created) <= created &&
+      !peers.some((p) => p.sha === sha) &&
+      scope(id, String(r.filename)) === key
+    ) {
       peers.push({ id, sha });
     }
     if (comparisons.size === heads.size && (comparisons.size === batch.length || peers.length === 2)) break;
@@ -405,7 +415,7 @@ export function reflectionPacket(
       id: d.id,
       revision: d.revision,
       title: d.title,
-      templateHint: templateHint(versions.get(id)?.linked?.path || d.filename),
+      templateHint: hintFor(id, d.filename),
       ...(changed ? { different: changed.length } : {}),
       author: d.source?.author ?? d.clipping?.author ?? d.video?.creator,
       extent: d.clipping ? tr('网页选摘') : d.video ? tr('视频选摘') : d.kind,

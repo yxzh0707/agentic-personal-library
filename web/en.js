@@ -71,13 +71,16 @@ export const english = {
   '归档规则或所在目录将这份原件标为过程资料。':
     'A filing rule or folder identifies this as a working file.',
   按外部来源: 'From external source',
+  按待填字段: 'From blank fields',
+  '开头有多处空白栏或字段占位符。': 'The opening contains repeated blanks or field placeholders.',
+  需核对标题与用途: 'Check title against use',
   仅有主题线索: 'Topic hint only',
   用途不明: 'Unclear use',
   '建议先整理 {0} 份': 'Suggested for grouping · {0}',
   '本批无需优先整理，可按需勾选。': 'No priorities in this batch. Select any sources you want grouped.',
   '如何选择和发送？': 'What is selected and shared?',
-  '优先勾选用途不明、仅依赖主题或有上版可对照的原件。过程资料默认不选。':
-    'Preselect sources with an unclear use, a topic hint alone or a previous edition. Working files are opt-in.',
+  '优先勾选用途不明、仅依赖主题、标题可能与用途说明不符或有上版可对照的原件。过程资料默认不选。':
+    'Preselect sources with an unclear use, a topic hint alone, a possible mismatch between title and purpose, or a previous edition. Working files are opt-in.',
   '仅处理本页 · {0}/{1}': 'This page only · {0}/{1}',
   '预计 {0} 批 · 含过程资料 {1} 份': 'Batches · {0}   Working files · {1}',
   分组说明: 'How groups work',
@@ -85,8 +88,8 @@ export const english = {
   'Agent 已细分 {0} 份': 'Grouped by agent · {0}',
   恢复本地分组: 'Restore local grouping',
   '整理 Wiki 增量': 'Group new Wiki sources',
-  '本地按标题、文件名、目录和来源判断用途。同一范围内两份不同原件提到同一对象时，才单列小组。分组只用于浏览。':
-    'Local hints come from titles, file names, folders and source types. A subject gets its own group when two distinct sources point to it in the same context. Groups are for navigation only.',
+  '本地按标题、文件名、目录、待填字段和来源判断用途。同一范围内两份不同原件提到同一对象时，才单列小组。分组只用于浏览。':
+    'Local hints come from titles, file names, folders, blank fields and source types. A subject gets its own group when two distinct sources point to it in the same context. Groups are for navigation only.',
   '仅清除所选版本的 Agent 分组。保留原件、主题和审核记录。':
     'Remove agent grouping for these revisions only. Keep originals, topics and review records.',
   '当前范围内没有需要细分的新版本。': 'There are no new revisions to group in this scope.',
