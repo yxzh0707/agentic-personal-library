@@ -569,7 +569,7 @@ export function installFiling({ render, refresh, read, locate }) {
       <div class="group-heading">
       <span data-group-scope>${tr('当前范围 · {0} 份原件', list.length)}</span>
       ${!reset && allow ? `<strong data-group-priority>${recommended ? tr('建议先整理 {0} 份', recommended) : tr('本批无需优先整理，可按需勾选。')}</strong>` : ''}</div>
-      ${!reset && allow ? `<details class="group-policy"><summary>${tr('如何选择和发送？')}</summary><p>${tr('优先勾选用途不明、仅依赖主题或有上版可对照的原件。过程资料默认不选。')}</p><p>${tr('选择后只发送标题、用途提示和最多三段原文节选。按项目和目录分开，每批最多 8 份。结果直接更新 Wiki，可恢复。')}</p></details>` : ''}
+      ${!reset && allow ? `<details class="group-policy"><summary>${tr('如何选择和发送？')}</summary><p>${tr('优先勾选用途不明、仅依赖主题或有上版可对照的原件。过程资料默认不选。')}</p><p>${tr('确认后每份只发送标题、用途线索和最多三段节选。每批最多 8 份，按项目和目录分开。若依据未通过核对，仅重发相应节选和线索一次。分组可恢复。')}</p></details>` : ''}
       ${
         reset
           ? `<p>${tr('仅清除所选版本的 Agent 分组。保留原件、主题和审核记录。')}</p>`

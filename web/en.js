@@ -86,8 +86,8 @@ export const english = {
   '仅清除所选版本的 Agent 分组。保留原件、主题和审核记录。':
     'Remove agent grouping for these revisions only. Keep originals, topics and review records.',
   '当前范围内没有需要细分的新版本。': 'There are no new revisions to group in this scope.',
-  '选择后只发送标题、用途提示和最多三段原文节选。按项目和目录分开，每批最多 8 份。结果直接更新 Wiki，可恢复。':
-    'The agent receives the title, local hint and up to three short excerpts from each selected source. Batches of up to 8 stay within one project and folder. Changes to Wiki groups apply immediately and can be undone.',
+  '确认后每份只发送标题、用途线索和最多三段节选。每批最多 8 份，按项目和目录分开。若依据未通过核对，仅重发相应节选和线索一次。分组可恢复。':
+    'Confirm to share each title, local hints and up to three excerpts. Batches of up to 8 stay within one project and context. A failed evidence check can resend the affected samples once. You can undo grouping.',
   '恢复所选 · {0} 份': 'Restore selected · {0}',
   '交给 Agent · {0} 份': 'Send to agent · {0}',
   已恢复本地分组: 'Local grouping restored',

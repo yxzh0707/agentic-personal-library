@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { archiveReading, openVault, preview, stage } from '../src/storage.ts';
+import { archiveReading, openVault, preview, stage, withdraw, decide } from '../src/storage.ts';
 import { runAgentTool } from '../src/agent-actions.ts';
 import { assistant } from '../src/assistant.ts';
 import { adjustFiling, filing } from '../src/filing.ts';
@@ -939,4 +939,100 @@ test('local filing and saved external sources fill gaps without displacing stron
   assert.equal(item(work.id).agent, false);
   assert.equal(item(reference.id).agent, false);
   assert.equal(studyList(db, dir, true).length, 0);
+});
+
+test('the desk retries only unverifiable assignments once and commits only a complete current batch', async (t) => {
+  for (const scenario of [
+    'valid',
+    'bad quote',
+    'new edition',
+    'withdrawn',
+    'cancel',
+    'reordered',
+    'wrong count',
+    'changed during repair',
+  ]) {
+    await t.test(scenario, async (t) => {
+      const { db, dir, item, index } = vault(t);
+      const add = (name: string, body: string) =>
+        stage(db, {
+          name,
+          title: name.split('.')[0],
+          bytes: Buffer.from(body),
+          topics: [topic],
+          linked: { project: 'studio', path: root + 'private-folder/' + name },
+        });
+      const a = await add('saved.md', 'Already supported by a good quote');
+      const b = await add('SKILL.md', 'Learn how to compare exposure. ' + 'X'.repeat(150));
+      const c = await add('last.md', 'Another verified original in this batch');
+      const docs = [a, b, c];
+      const items = docs.map(({ id }) => ({ id, token: item(id).token }));
+      let id = '',
+        calls = 0;
+      const bot = assistant(
+        db,
+        dir,
+        async (step, prompt) => {
+          ++calls;
+          assert.equal(step, 'grouping');
+          assert.doesNotMatch(prompt, /private-folder|unsolicited-new-text/);
+          const data = group(prompt);
+          if (calls === 1) {
+            assert.equal(data.groups.length, 3);
+            assert.match(prompt, /"instructionFile":true/);
+            data.groups[1].quote = JSON.parse(prompt.split('\n').at(-1)!)[1].parts[0].text.slice(0, 121);
+            if (scenario === 'reordered') data.groups.reverse();
+            if (scenario === 'wrong count') data.groups.pop();
+            if (scenario === 'new edition') await add('saved.md', 'unsolicited-new-text');
+            if (scenario === 'withdrawn') {
+              decide(db, c.id, c.token, 'source');
+              withdraw(db, c.id, c.token);
+            }
+          } else {
+            assert.equal(calls, 2);
+            assert.equal(data.groups.length, 1);
+            assert.match(prompt, /compare exposure/);
+            assert.doesNotMatch(prompt, /Already supported|Another verified/);
+            assert.equal(data.groups[0].document, 1);
+            assert.ok(index().every((d) => !d.agent));
+            data.groups[0].use = 'automation';
+            if (scenario === 'bad quote') data.groups[0].quote = 'Unrelated excerpt';
+            if (scenario === 'changed during repair') await add('last.md', 'unsolicited-new-text');
+            if (scenario === 'cancel') {
+              await new Promise<void>((r) => setImmediate(r));
+              await bot.post({ op: 'stop', id });
+            }
+          }
+          return { data, visits: [], queries: [] };
+        },
+        true,
+      );
+      const job = (await bot.post({ op: 'start', mode: 'grouping', question: 'Group these', items })) as {
+        id: string;
+      };
+      id = job.id;
+      let end;
+      for (let i = 0; i < 50; i++) {
+        await new Promise<void>((r) => setImmediate(r));
+        end = (await bot.post({ op: 'poll', id })) as { status: string; error?: string };
+        if (end.status !== 'running') break;
+      }
+      assert.equal(
+        calls,
+        ['valid', 'bad quote', 'changed during repair', 'cancel'].includes(scenario) ? 2 : 1,
+      );
+      if (scenario === 'valid') {
+        assert.equal(end?.status, 'done', end?.error);
+        assert.deepEqual(
+          docs.map((d) => item(d.id).use),
+          ['idea', 'automation', 'idea'],
+        );
+        assert.ok(index().every((d) => d.agent));
+      } else {
+        assert.equal(end?.status, scenario === 'cancel' ? 'stopped' : 'failed');
+        assert.ok(index().every((d) => !d.agent));
+        assert.equal(db.prepare("SELECT COUNT(*) AS n FROM events WHERE action='wiki-group'").get()?.n, 0);
+      }
+    });
+  }
 });
