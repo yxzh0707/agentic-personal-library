@@ -1238,3 +1238,63 @@ test('owner use changes are versioned navigation, protect in-flight assignments 
     setWikiUse(db, dir, { view: 'wiki-use', id: a.id, token: moved.token, use: 'review' }),
   );
 });
+
+test('a use and the subject view keep the same separators in project identifiers', async (t) => {
+  const { add, app, item } = vault(t);
+  const names = ['AB-12', 'AB12', 'AB_12', 'AB.12'];
+  const insert = (code: string, i: number, use: string) =>
+    add(root + use + '-' + i + '.md', 'A separate take ' + i + ' for ' + use, code + ': ' + use);
+  const first: { id: string }[] = [];
+  for (const [i, code] of names.entries()) first.push(await insert(code, i, 'idea'));
+  assert.ok(first.every((r) => item(r.id).theme === undefined));
+  const keys = new Set<string>();
+  for (const [i, code] of names.entries()) {
+    const b = await insert(code.toLowerCase(), 10 + i, 'idea');
+    const c = await insert(code, 20 + i, 'script');
+    const row = item(first[i].id);
+    assert.equal(row.theme, code);
+    assert.equal(row.key, item(b.id).key);
+    assert.equal(row.subjectKey, item(c.id).subjectKey);
+    assert.equal(item(b.id).subject, code);
+    keys.add(row.key);
+  }
+  assert.equal(keys.size, names.length);
+  const subjects = await app('browse_topics', { topic, subjects: true }, 'studio', true);
+  assert.equal(subjects.total, names.length);
+  for (const r of first) {
+    const { key, subjectKey } = item(r.id);
+    const same = await app('browse_topics', { topic, group: key }, 'studio', true);
+    assert.equal(same.total, 2);
+    assert.ok(same.items.every((v: { subjectKey: string }) => v.subjectKey === subjectKey));
+  }
+});
+
+test('an exact quote fragment cannot turn a longer record code into a different Wiki subject', async (t) => {
+  const { add, db, dir, item } = vault(t);
+  const a = await add(
+    root + 'ideas.md',
+    'Camera test AB-123 shows the new lens. camera test AB-12 is unrelated.',
+    'Camera notes',
+  );
+  const packet = groupingPacket(db, dir, { project: 'studio' })!;
+  const reply = group(packet.prompt, 'AB-12');
+  reply.groups[0].quote = 'Camera test AB-12';
+  assert.throws(() => saveGroups(db, dir, packet, reply));
+  assert.ok(item(a.id).waiting);
+  saveGroups(db, dir, packet, group(packet.prompt, 'AB-123'));
+  assert.ok(item(a.id).agent);
+});
+
+test('an identifier clipped at the sampling limit must match the whole source passage', async (t) => {
+  const { db, dir, add } = vault(t);
+  const phrase = 'Movement AB-12';
+  const prefix = 'A'.repeat(320 - phrase.length - 1) + ' ';
+  await add(root + 'ideas.md', prefix + phrase + '.7 came later.', 'Take notes');
+  const packet = groupingPacket(db, dir, { project: 'studio' })!;
+  assert.ok(packet.items[0].sample.parts[0].text.endsWith(phrase));
+  const reply = group(packet.prompt, 'AB-12');
+  reply.groups[0].quote = phrase;
+  assert.throws(() => saveGroups(db, dir, packet, reply));
+  reply.groups[0].theme = '';
+  assert.equal(saveGroups(db, dir, packet, reply).grouped, 1);
+});

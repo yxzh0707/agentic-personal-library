@@ -2,7 +2,8 @@
 // Membership is always intersected with the caller's source list first.
 import type { DatabaseSync } from 'node:sqlite';
 import { filing } from './filing.ts';
-import { digest, fold } from './knowledge.ts';
+import { digest, fold, recordCodes } from './knowledge.ts';
+import { quotedCodes } from './identifiers.ts';
 import { instruction, tr } from './locale.ts';
 import { ensure, fields } from './parse.ts';
 import { immutable, projection, snapshot } from './read-model.ts';
@@ -28,7 +29,6 @@ type Pick = { id: string; token: string };
 type Scope = { project?: string; topic?: string; id?: string; batchIds?: string[] };
 const label = (key: Use) => tr(uses[key]);
 const stamp = (v: unknown) => digest(JSON.stringify(v)).slice(0, 24);
-const norm = (s: string) => fold(s.normalize('NFKC')).replace(/[\s._·—-]+/gu, '');
 const shortName = /^[\p{L}\p{N}][\p{L}\p{N} ._·-]{1,27}$/u;
 
 // Only strong title and path hints. A model may refine ambiguous cases
@@ -78,7 +78,7 @@ const guess = (s: string) => hints.find(([, pattern]) => pattern.test(s))?.[0];
 function specific(term: string) {
   return (
     shortName.test(term) &&
-    norm(term).length >= 2 &&
+    term.replace(/[\s._·—-]+/gu, '').length >= 2 &&
     /\p{L}/u.test(term) &&
     !/^(?:(?:v|r|rev|version|ep|episode|issue)[ _.-]*[\d.]+|第?[一二三四五六七八九十百零〇两\d]+[集期版轮次]|(?:短?视频|内容|频道|创作|视频创作|选题|个人|账号|短视频创作)?(?:研究|制作|创作|资产|灵感|选题|提案|工作流|脚本|模板|报告|反馈|候选|策划|计划|资料|素材|笔记|记录|交付|文件)|复盘|建议|工作台|工作区|工作记录|资料库|参考素材|notes?|ideas?|templates?|videos?|workflow|draft|other|assets?|docs?|channels?|projects?)$/iu.test(
       term,
@@ -135,7 +135,7 @@ function classify(doc: Card, area: string, working: boolean) {
   // Importers often render a hierarchy as “Episode · Ideas · v2 · Object · Note”.
   // Keep the object, never an episode, version, repeated parent or file leaf.
   const contextNames = new Set(
-    [...parts, ...area.split('/'), doc.linked?.project || '', file[0] || ''].map(norm),
+    [...parts, ...area.split('/'), doc.linked?.project || '', file[0] || ''].map(fold),
   );
   const titleParts = title
     .split(/(?:\s+[-·—]\s+|[:：｜|【】\[\]])/u)
@@ -147,7 +147,7 @@ function classify(doc: Card, area: string, working: boolean) {
   const theme =
     prefixes
       .map((p) => p.trim().replace(/[-_ ](?:19|20)\d{2}[-_]?\d{2}[-_]?\d{2}$/u, ''))
-      .find((t) => specific(t) && !contextNames.has(norm(t)) && !guess(t)) || '';
+      .find((t) => specific(t) && !contextNames.has(fold(t)) && !guess(t)) || '';
   const mark: Mark = { use, theme };
   return { mark, basis };
 }
@@ -301,7 +301,9 @@ function rows(db: DatabaseSync, dir: string, scope: Scope = {}) {
   );
 }
 type Row = ReturnType<typeof rows>[number];
-const themeKey = (r: Row) => stamp([r.partition, r.mark.use, norm(r.mark.theme)]);
+// Use the same spelling in both projections. Distinct identifiers such as
+// AB12, AB-12 and AB_12 must never count as repetitions of each other.
+const themeKey = (r: Row, name = r.mark.theme) => stamp([r.partition, r.mark.use, fold(name)]);
 // Only repeated, independent originals earn a named subgroup. Removing an
 // original or replacing it can shrink a group back into its parent instantly.
 function partition(items: Row[]) {
@@ -309,12 +311,12 @@ function partition(items: Row[]) {
   // A second, overlapping view links work on the same named subject across
   // uses. Keep identifiers intact: AB-12 and AB12 can be different jobs.
   const subjects = new Map<string, Row[]>();
-  const linked = new Map<string, string>();
+  const linked = new Map<string, { subjectKey: string; subject: string }>();
   for (const row of items) {
     if (
       !row.mark.theme ||
       !specific(row.mark.theme) ||
-      row.area.split('/').some((s) => norm(s) === norm(row.mark.theme))
+      row.area.split('/').some((s) => fold(s) === fold(row.mark.theme))
     )
       continue;
     const key = themeKey(row);
@@ -326,7 +328,7 @@ function partition(items: Row[]) {
       row.project &&
       !row.placed &&
       row.mark.use !== 'other' &&
-      norm(row.mark.theme) !== norm(row.project)
+      fold(row.mark.theme) !== fold(row.project)
     ) {
       const subjectKey = 's_' + stamp([row.partition, fold(row.mark.theme)]).slice(0, 22);
       const members = subjects.get(subjectKey) ?? [];
@@ -340,12 +342,14 @@ function partition(items: Row[]) {
       !members.some((r) => r.sha !== members[0].sha)
     )
       continue;
-    for (const r of members) linked.set(r.id, key);
+    // The workbench and tools show the same spelling regardless of arrival order.
+    const subject = members.map((r) => r.mark.theme).sort()[0];
+    for (const r of members) linked.set(r.id, { subjectKey: key, subject });
   }
   const groups = items.map((r) => {
     const candidate = r.mark.theme ? themes.get(themeKey(r)) : undefined;
     const theme = candidate && candidate.sources.size > 1 ? candidate.name : undefined;
-    const key = stamp([r.partition, r.mark.use, norm(theme || '')]);
+    const key = themeKey(r, theme ?? '');
     return {
       key,
       id: r.id,
@@ -355,7 +359,7 @@ function partition(items: Row[]) {
       area: r.area,
       ...(r.folder !== undefined ? { folder: r.folder, folderKey: folderKey(r) } : {}),
       use: r.mark.use,
-      ...(linked.has(r.id) ? { subjectKey: linked.get(r.id), subject: r.mark.theme } : {}),
+      ...linked.get(r.id),
       basis: r.basis,
       ...(r.fallbackUse ? { fallbackUse: r.fallbackUse } : {}),
       byFolder: false,
@@ -413,7 +417,7 @@ export function clusterDirectory(
         key,
         project: members[0].project,
         area: members[0].area,
-        subject: members.map((r) => r.subject!).sort()[0],
+        subject: members[0].subject!,
         uses: [...new Set(members.map((r) => r.use))].sort(),
         count: members.length,
       }))
@@ -574,6 +578,7 @@ function assignments(raw: unknown, size: number) {
 // Keep alignment errors fatal. Only a particular source's unsupported
 // evidence can be corrected, without replaying its neighbours or prior output.
 function checkedMark(
+  db: DatabaseSync,
   item: Packet['items'][number],
   group: ReturnType<typeof assignments>[number],
 ): Mark | undefined {
@@ -588,8 +593,15 @@ function checkedMark(
     p.text.includes(quote.trim()) &&
     typeof theme === 'string' &&
     (!theme || (theme === theme.trim() && shortName.test(theme) && quote.includes(theme)))
-  )
+  ) {
+    const codes = recordCodes(theme);
+    if (codes.length) {
+      // A 320-character sample may itself end halfway through an identifier.
+      const row = db.prepare('SELECT text FROM parts WHERE item=? AND n=?').get(item.id, p.n);
+      if (!row || !quotedCodes(String(row.text), p.text, quote.trim(), codes)) return;
+    }
     return { use, theme: specific(theme) ? theme : '', part: p.n };
+  }
 }
 
 function assertCurrent(db: DatabaseSync, dir: string, packet: Packet) {
@@ -602,9 +614,9 @@ function assertCurrent(db: DatabaseSync, dir: string, packet: Packet) {
 
 export function groupingCorrection(db: DatabaseSync, dir: string, packet: Packet, raw: unknown) {
   const groups = assignments(raw, packet.items.length);
-  const missing = packet.items.flatMap((item, i) => (checkedMark(item, groups[i]) ? [] : [i]));
-  if (!missing.length) return;
   assertCurrent(db, dir, packet);
+  const missing = packet.items.flatMap((item, i) => (checkedMark(db, item, groups[i]) ? [] : [i]));
+  if (!missing.length) return;
   const subset = missing.map((slot, i) => ({ ...packet.items[slot].sample, document: i + 1 }));
   return {
     count: subset.length,
@@ -625,7 +637,7 @@ export function saveGroups(db: DatabaseSync, dir: string, packet: Packet, raw: u
     const groups = assignments(raw, packet.items.length);
     assertCurrent(db, dir, packet);
     for (const [i, item] of packet.items.entries()) {
-      const mark = checkedMark(item, groups[i]);
+      const mark = checkedMark(db, item, groups[i]);
       ensure(mark, invalid);
       writeEvent(db, item.id, 'wiki-group', { version: item.version, mark });
     }
