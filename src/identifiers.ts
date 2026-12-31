@@ -109,6 +109,48 @@ function numbersIn(text: string) {
 }
 const normalizeNumbers = (text: string) => fold(text).replaceAll('−', '-');
 
+// Hints for the reader, never a judgment of truth. Require the same
+// wording, boundary, and unit around a single scalar in two originals.
+// Leave dates, ranges, other identifiers and paraphrases to the reader.
+export function measurementPairs<T>(rows: { id: string; group: string; text: string; ref: T }[]) {
+  const first = new Map<string, { id: string; value: number; ref: T }>();
+  const seen = new Set<string>();
+  const pairs: [T, T][] = [];
+  for (const { id, group, text, ref } of rows) {
+    for (const line of text.split('\n')) {
+      if (!/\p{Number}/u.test(line) || /^\s*(?:[#>|]|\x60|~~~)/u.test(line)) continue;
+      const normalized = normalizeNumbers(line)
+        .replace(/\bmilliseconds?\b/g, 'ms')
+        .replace(/\bseconds?\b/g, 's')
+        .replace(/\bminutes?\b/g, 'min')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const [n, other] = numbersIn(normalized);
+      if (
+        !n ||
+        other ||
+        !n.unit ||
+        /^(年|月|日|周|天)$/.test(n.unit) ||
+        !/^[+-]?\d{1,12}(?:\.\d{1,8})?$/.test(n.base)
+      )
+        continue;
+      const prefix = normalized.slice(0, n.start).trimEnd();
+      const suffix = normalized.slice(n.end).trimStart();
+      if ((prefix + suffix).replace(/[^\p{L}]/gu, '').length < 4) continue;
+      const key = JSON.stringify([group, prefix, n.unit, suffix]);
+      const prior = first.get(key);
+      const value = Number(n.base);
+      if (!prior) first.set(key, { id, value, ref });
+      else if (prior.id !== id && prior.value !== value && !seen.has(key)) {
+        if (!pairs.some(([a, b]) => a === prior.ref && b === ref)) pairs.push([prior.ref, ref]);
+        seen.add(key);
+        if (pairs.length === 4) return pairs;
+      }
+    }
+  }
+  return pairs;
+}
+
 export function measuredValues(text: string) {
   return numbersIn(normalizeNumbers(text))
     .filter((n) => n.unit === '%' || n.unit === '×' || n.base.includes('%'))

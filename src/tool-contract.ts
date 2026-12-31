@@ -289,9 +289,16 @@ function operations() {
       'read',
       'project',
       tr(
-        '跨会话接手项目，分开当前原件、已审经验和未审回传。无筛选时 workFiles 另列收起的原件目录。task 筛任务名，query 查当前回传，按 next 翻页。references=true 仅列可引用的文件与经验。',
+        '跨会话接手项目。分开当前原件、已审经验和未审回传。reusable=false 暂停复用，按 recheckItems 的 challenge.report 传 reportId 查对应的当前回传。task 筛任务名，query 查当前回传，按 next 翻页。无筛选时 workFiles 列收起的目录。references=true 仅列可引用的文件与经验。',
       ),
-      { ...project, task: string, query: string, references: boolean, ...part },
+      {
+        ...project,
+        task: string,
+        query: string,
+        reportId: { type: 'string', pattern: '^[a-f0-9]{20}$' },
+        references: boolean,
+        ...part,
+      },
     ),
     experiment_handoff: tool(
       'read',

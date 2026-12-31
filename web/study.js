@@ -41,21 +41,30 @@ function changeCounts({ added, revised, removed }) {
     .filter(Boolean)
     .join(tr('、'));
 }
-export function changeBrief({ items, source, mentions, total, next }) {
+export function studyChangesLink(item) {
+  return `<button class="study-delta-row" data-open-study="${esc(item.path)}">
+    <span>${esc(item.path)}<small>${changeCounts(item.fileChanges ?? item.changes ?? item)}${item.mode ? ' · ' + (item.mode === 'supplement' ? tr('可对照上版') : tr('需复核')) : ''}</small></span>${icon('next', 14)}
+  </button>`;
+}
+export function changeBrief({ items, source, mentions, links, linksPartial, total, next }) {
   return `<section class="brief-view wiki-check" aria-label="${tr('专题变动')}">
     <div class="brief-head"><strong>${tr('专题变动')}</strong><small>${tr('{0} 个专题', total)}</small></div>
-    ${
-      total
-        ? items
-            .map(
-              (item) => `<button class="study-delta-row" data-open-study="${esc(item.path)}">
-      <span>${esc(item.path)}<small>${changeCounts(item.changes)} · ${item.mode === 'supplement' ? tr('可对照上版') : tr('需复核')}</small></span>${icon('next', 14)}
-    </button>`,
-            )
-            .join('')
-        : `<p>${tr('当前范围内没有受影响的已有专题。')}</p>`
-    }
+    ${total ? items.map(studyChangesLink).join('') : `<p>${tr('当前范围内没有受影响的已有专题。')}</p>`}
     ${next ? `<button class="quiet" data-more-studies="${next}">${tr('下一批')}</button>` : ''}
+    ${
+      links?.length
+        ? `<p class="brief-note">${tr('以下专题的原件与本篇有直接链接。可核对关联，不会自动改写专题。')}</p>
+    ${links
+      .map(
+        ({ path, direction, from }) => `<div class="study-delta-row">
+      <button data-open-study="${esc(path)}"><span>${esc(path)}<small>${direction === 'incoming' ? tr('原件引用了本篇') : tr('本篇引用了原件')}</small></span></button>
+      <button class="quiet" data-read-pin="${from.id}" data-rev="${from.revision}" data-pin="${from.part}">${tr('核对第 {0} 段', from.part)}</button>
+    </div>`,
+      )
+      .join('')}`
+        : ''
+    }
+    ${linksPartial ? `<p class="brief-note">${tr('只检查了部分关联链接。')}</p>` : ''}
     ${
       mentions?.length
         ? `<p class="brief-note">${tr('原文还提到以下专题。点击核对原段，归类和结论均未改变。')}</p>
@@ -71,19 +80,54 @@ function changeNote(info) {
     return tr('上版第 {0} 节的依据已变化。已隐藏旧稿，请先核对现有原件。', affectedSections.join(tr('、')));
   return tr('目录已更新，旧综合已隐藏。请回到原件核对变动。');
 }
-function revisionSummary(page) {
-  const u = page.info.update;
-  if (!u || !page.info.reviewOnly) return '';
-  return `<section class="study-delta study-revision">
-    <strong>${tr('本次更新')} · ${changeCounts(u)}</strong>
+function reviewPanel(page, byId) {
+  if (!page.info.reviewOnly) return '';
+  const { update } = page.info;
+  const counts = update?.passages;
+  const pairs = page.comparisons || [];
+  if (!update && !pairs.length) return '';
+  const compare = (pair) =>
+    `<div class="study-pair">${pair
+      .map(({ id, part, text }) => {
+        const doc = byId.get(id);
+        return `<a href="${reader(doc, part)}">
+      <small>${esc(doc.label)} · ${tr('第 {0} 段', part)} ${icon('jump', 12)}</small>${esc(text)}
+    </a>`;
+      })
+      .join('')}</div>`;
+  return `<div class="study-delta study-check">
     ${
-      u.sections.length
-        ? `<p>${tr('新增或修订的原件用在以下章节')}</p>
-      ${u.sections.map(({ section: part }) => `<a class="study-delta-row" href="${deepLink(page, 'part=' + part)}"><small>${part}</small><span>${esc(page.draft.sections[part - 1].heading)}</span>${icon('next', 14)}</a>`).join('')}`
+      update
+        ? `<div class="study-revision">
+      <strong>${tr('本次更新')} · ${changeCounts(update)}</strong>
+      ${counts ? `<small>${tr('换版变化 {0} 段，提供 {1} 段，引用 {2} 段', counts.added, counts.selected, counts.cited)}</small>` : ''}
+      ${counts && !counts.cited ? `<small>${tr('草稿没有引用本版变化的段落，请先核对。')}</small>` : ''}
+      ${
+        counts && page.gaps?.length
+          ? `<details class="study-gaps">
+        <summary>${tr('还有 {0} 段变化未提供，逐篇定位首个遗漏段', counts.added - counts.selected)}</summary>
+        ${page.gaps
+          .map(({ id, part }) => {
+            const doc = byId.get(id);
+            return `<a class="study-delta-row" href="${reader(doc, part)}"><span>${esc(doc.label)}</span><small>${tr('第 {0} 段', part)}</small>${icon('next', 14)}</a>`;
+          })
+          .join('')}
+      </details>`
+          : ''
+      }
+      ${update.sections.map(({ section: part }) => `<a class="study-delta-row" href="${deepLink(page, 'part=' + part)}"><small>${part}</small><span>${esc(page.draft.sections[part - 1].heading)}</span>${icon('next', 14)}</a>`).join('')}
+    </div>`
         : ''
     }
-    <small>${tr('章节链接只标出原件变化。批准会采纳整份专题。')}</small>
-    </section>`;
+    ${
+      pairs.length
+        ? `<div class="study-values"><strong>${tr('核对数值')}</strong>
+      <small>${tr('相同表述里出现了不同数值。请先核对时间、范围和适用条件。')}</small>
+      ${pairs.map(compare).join('')}</div>`
+        : ''
+    }
+    ${update ? `<small>${tr('章节链接只标出原件变化。批准会采纳整份专题。')}</small>` : ''}
+    </div>`;
 }
 function updatePanel(page, byId, online) {
   const { updates, changes } = page.info;
@@ -91,14 +135,25 @@ function updatePanel(page, byId, online) {
   const rows = [...updates.added, ...updates.revised].map((id, i) => {
     const doc = byId.get(id);
     if (!doc) return '';
-    return `<a class="study-delta-row" href="${reader(doc)}"><small>${i < updates.added.length ? tr('新增') : tr('修订')}</small><span>${esc(doc.label)}</span>${icon('next', 14)}</a>`;
+    const edit = page.edits?.[id];
+    const kind = edit ? tr('已换版') : i < updates.added.length ? tr('新增') : tr('修订');
+    const detail =
+      edit &&
+      [
+        tr('本版独有 {0} 段，上版独有 {1} 段', edit.added, edit.removed),
+        edit.reordered && tr('段落顺序有变'),
+        edit.first && tr('核对第 {0} 段', edit.first),
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    return `<a class="study-delta-row" href="${reader(doc, edit?.first)}"><small>${kind}</small><span>${esc(doc.label)}${detail ? `<br><small>${detail}</small>` : ''}</span>${icon('next', 14)}</a>`;
   });
   const action = online
     ? `<button class="secondary" data-ask-topic="${esc(page.path)}" data-update-study>${icon('refresh', 15)}${tr('让助手更新专题')}</button>`
     : studyAction(page);
   const total = rows.length;
   return `<section class="study-delta" aria-label="${tr('专题变动')}">
-    <header><div><strong>${changeCounts(changes)}</strong>
+    <header><div><strong>${changeCounts(page.info.fileChanges ?? changes)}</strong>
     <p>${changeNote(page.info)}</p></div>${action}</header>
     ${online ? `<small>${tr('点击后把本主题的原文选段交给接入的 Agent。先预览，由你决定是否保存草稿。')}</small>` : ''}
     ${rows.slice(0, 3).join('')}
@@ -142,7 +197,7 @@ function directory(main, pages, atlas) {
      return `<article class="study-entry"><a href="${draft || p.published || info.maintenance ? linkTo(p.path) : '#wiki/' + encodeURIComponent(p.path)}">
    <div class="study-type" title="${esc(p.path)}">${icon(draft?.guide ? 'book' : 'stack', 15)}${esc(placeName(atlas, p.path))}</div>
    ${title === p.path && !draft && !info.maintenance ? '' : `<h2>${esc(title)} ${icon('next', 17)}</h2>`}${desc ? `<p>${esc(desc)}</p>` : ''}</a>
-   <footer><span>${info.maintenance ? changeCounts(info.changes) : tr('{0} 份资料', info.sourceCount) + ' · ' + stateName(p)}${info.coverage === 'selected' ? ` · ${tr('选段')}` : ''}</span>
+   <footer><span>${info.maintenance ? changeCounts(info.fileChanges ?? info.changes) : tr('{0} 份资料', info.sourceCount) + ' · ' + stateName(p)}${info.coverage === 'selected' ? ` · ${tr('选段')}` : ''}</span>
      ${p.published ? `<a class="edition-link" href="${editionLink(p)}">${tr('生效中 · 第 {0} 版', p.published.info.revision)}</a>` : ''}
      ${info.maintenance ? `<a class="edition-link" href="${linkTo(p.path)}">${tr('查看变动')} ${icon('next', 13)}</a>` : studyAction(p)}</footer></article>`;
    })
@@ -411,7 +466,6 @@ async function study(main, path, docs, atlas, online) {
     </div>
     ${trail(p, available, atlas)}
     ${updatePanel(selected, byId, online)}
-    ${revisionSummary(p)}
     ${
       selected.published
         ? `<nav class="study-editions" aria-label="${tr('专题版本')}">
@@ -420,7 +474,7 @@ async function study(main, path, docs, atlas, online) {
       <small>${selected.draft ? tr('正式问答仅引用生效版。') : tr('最新稿') + stateName(selected) + tr('，当前展示仍可引用的版本。')}</small></nav>`
         : ''
     }
-    ${p.draft.guide ? `${guideHTML(p, byId, sourceTitle, summary)}<details id="source-notes"><summary><strong>${sourceTitle}</strong><span>${tr('{0} 份资料 · {1} 处引用', items.length, refs.length)}</span></summary>` : ''}
+    ${p.draft.guide ? `${guideHTML(p, byId, sourceTitle, summary, reviewPanel(p, byId))}<details id="source-notes"><summary><strong>${sourceTitle}</strong><span>${tr('{0} 份资料 · {1} 处引用', items.length, refs.length)}</span></summary>` : ''}
     <div class="study-columns">
     <article class="study-article">
      ${
@@ -431,7 +485,7 @@ async function study(main, path, docs, atlas, online) {
       <h1>${esc(p.path.split('/').at(-1))}</h1>
       ${summary}
       <p class="study-lead">${prose(p.draft.intro, pages)}</p>
-     </header>`
+     </header>${reviewPanel(p, byId)}`
      }
      ${p.draft.sections
        .map(

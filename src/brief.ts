@@ -3,7 +3,13 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { tr } from './locale.ts';
 import { researchTools, type tools } from './agent-tools.ts';
-import { missingAnchors, overviewRequested, retrievalQuery, type Evidence } from './evidence.ts';
+import {
+  missingAnchors,
+  overviewRequested,
+  questionEvidence,
+  retrievalQuery,
+  type Evidence,
+} from './evidence.ts';
 import { anchors, fold } from './knowledge.ts';
 import { historyRequested } from './projects.ts';
 import { checkBudget, validText } from './parse.ts';
@@ -38,7 +44,10 @@ const toolTitles = {
 export const finalBudget = { chars: 18200, rows: 48 };
 // Keep the internal addresses for readers. Model references are one-based,
 // scoped to this packet and do not expose private paths, IDs or owner notes.
-export function present({ sources, evidence }: Synthesis, { checks }: ReturnType<typeof assess>) {
+export function present(
+  { sources, evidence }: Synthesis,
+  { checks, comparisons, questions }: ReturnType<typeof assess>,
+) {
   const directory = sources.map(({ document, title, originalTitle, author, parts, latestSaved }) => ({
     document,
     title,
@@ -47,30 +56,53 @@ export function present({ sources, evidence }: Synthesis, { checks }: ReturnType
     parts,
     latestSaved,
   }));
+  const refs =
+    (comparisons || questions) && evidence.flatMap((r, i) => (r.kind === 'source' ? [i + 1] : []));
   return {
     directory,
     cautions: checks.map((c) => c.message),
-    evidence: evidence.map(({ id, pins, url, sourceVersion, originalTitle, ...e }, i) => {
-      const sourceRefs = pins
-        ?.map(
-          (pin) =>
-            evidence.findIndex(
-              (r) =>
-                r.kind === 'source' &&
-                r.id === pin.id &&
-                r.revision === pin.revision &&
-                r.part === pin.part,
-            ) + 1,
-        )
-        .filter(Boolean);
-      return {
-        ref: i + 1,
-        ...e,
-        originalTitle: originalTitle === e.title ? undefined : originalTitle,
-        sourceRefs,
-        unseenPins: pins && sourceRefs ? pins.length - sourceRefs.length : undefined,
-      };
-    }),
+    ...(questions && refs ? { questionRefs: questions.map((q) => q.refs.map((n) => refs[n - 1])) } : {}),
+    ...(comparisons && refs
+      ? { comparisons: comparisons.map((pair) => pair.map((n) => refs[n - 1])) }
+      : {}),
+    evidence: evidence.map(
+      ({ id, pins, challengePins, url, sourceVersion, originalTitle, linkedFrom, ...e }, i) => {
+        const origin =
+          linkedFrom &&
+          evidence.find(
+            (r) => r.kind === 'source' && r.id === linkedFrom.id && r.revision === linkedFrom.revision,
+          );
+        const indices = (addresses: Evidence['pins']) =>
+          addresses
+            ?.map(
+              (pin) =>
+                evidence.findIndex(
+                  (r) =>
+                    r.kind === 'source' &&
+                    r.id === pin.id &&
+                    r.revision === pin.revision &&
+                    r.part === pin.part,
+                ) + 1,
+            )
+            .filter(Boolean);
+        const sourceRefs = indices(pins);
+        const challengeRefs = indices(challengePins);
+        return {
+          ref: i + 1,
+          ...e,
+          originalTitle: originalTitle === e.title ? undefined : originalTitle,
+          linkedFrom:
+            linkedFrom && origin?.document
+              ? { document: origin.document, part: linkedFrom.part }
+              : undefined,
+          sourceRefs,
+          ...(challengeRefs
+            ? { challengeRefs, unseenChallenges: challengePins!.length - challengeRefs.length }
+            : {}),
+          unseenPins: pins && sourceRefs ? pins.length - sourceRefs.length : undefined,
+        };
+      },
+    ),
   };
 }
 
@@ -106,7 +138,7 @@ export function collector(request: LocalRequest, state: Synthesis) {
   }
   function lookup(name: keyof typeof tools, args: object) {
     const result = context.call({ name, ...args }, latestOnly);
-    const rows = result.evidence.filter(included);
+    const rows = result.evidence.filter((e) => included(e) && (!e.linkedFrom || included(e.linkedFrom)));
     const directory = result.sources.filter(included);
     const count = rows.length + directory.length;
     progress(tr(toolTitles[name]) + (name === 'prepare_request' ? tr(' · 待本人确认') : ' · ' + count));
@@ -126,13 +158,17 @@ export function collector(request: LocalRequest, state: Synthesis) {
     for (const row of evidence) {
       if (!row.pins || checked.has(row) || checks >= 4) continue;
       checked.add(row);
-      for (const pin of row.pins) {
-        if (evidence.some((e) => e.kind === 'source' && e.id === pin.id && e.part === pin.part)) continue;
-        const part = context.readPin(pin);
-        if (!part || !included(part)) continue;
-        append([{ ...part, match: 'citation' }], limits);
-        checks++;
-        break;
+      // A counterexample has its own source. Never count it as support.
+      for (const group of [row.challengePins, row.pins]) {
+        if (!group || checks >= 4) continue;
+        for (const pin of group) {
+          if (evidence.some((e) => e.kind === 'source' && e.id === pin.id && e.part === pin.part)) continue;
+          const part = context.readPin(pin);
+          if (!part || !included(part) || part.role === 'system' || part.role === 'tool') continue;
+          append([{ ...part, match: 'citation' }], limits);
+          checks++;
+          break;
+        }
       }
     }
   }
@@ -198,7 +234,9 @@ function coverage(evidence: Evidence[], request: Pick<LocalRequest, 'context' | 
   const originals = evidence.filter((e) => e.kind === 'source');
   const key = (r: { id: string; revision?: number; part: number }) => [r.id, r.revision, r.part].join('#');
   const seen = new Set(originals.map(key));
-  const pins = new Set(evidence.flatMap((row) => row.pins?.map(key) ?? []));
+  const pins = new Set(
+    evidence.flatMap((row) => [...(row.pins ?? []), ...(row.challengePins ?? [])].map(key)),
+  );
   return {
     characters: evidence.reduce((sum, r) => sum + r.text.length, 0),
     sourceGroups: request.context.sourceGroups(originals),
@@ -217,11 +255,14 @@ function coverage(evidence: Evidence[], request: Pick<LocalRequest, 'context' | 
 export function assess(
   state: Synthesis,
   request: Pick<LocalRequest, 'context' | 'question'>,
-  changed = false,
+  topics?: string[],
 ) {
   const counts = coverage(state.evidence, request);
   const originals = state.evidence.filter((e) => e.kind === 'source');
   const missing = missingAnchors(request.question, originals);
+  const comparisons = request.context.comparisons(originals);
+  const questions = questionEvidence(request.question, originals);
+  const updates = request.context.updates(topics ?? request.context.topicCandidates('', originals));
   const checks: { code: string; message: string }[] = [];
   function note(code: string, message: string) {
     checks.push({ code, message });
@@ -239,17 +280,29 @@ export function assess(
       tr('文件名、目录或多处待填字段提示部分内容可能是模板。核对实际执行记录后，再判断是否已完成。'),
     );
   if (counts.historical) note('history', tr('含历史版本，请按原有时间和条件解读。'));
+  if (originals.some((e) => e.term))
+    note('term', tr('请对照原文里的术语定义和映射规则，核实是否适用于本题。'));
+  if (questions?.some((q) => !q.refs.length)) note('question_gaps', tr('部分问句还没找到可用的当前原段。'));
+  if (comparisons.length)
+    note('measurements', tr('有原文表述相同但数值不同。请核对双方的时间、范围和适用条件。'));
   if (counts.counterexamples) note('counterexample', tr('有经验收到反例反馈，复用前请核对项目交接。'));
   if (counts.sourceGroups < counts.originals)
     note('copies', tr('部分原件内容相同或来自同一网址，不能当作独立佐证。'));
   if (counts.includedPins < counts.pinned)
     note('missing_pins', tr('还有引用未展开，采用判断前请回查对应原段。'));
-  if (changed) note('updates', tr('专题的资料已发生变化，请对照本轮原件与已审版本。'));
+  if (updates.length) note('updates', tr('相关专题的依据已变化，请以本轮原件核对。'));
   if (state.omitted || (counts.available && counts.originals < counts.available))
     note('partial', tr('本次只选取了部分依据，缩小范围可进一步核对。'));
   if (originals.length && !counts.approved && !counts.web)
     note('source_only', tr('本次只找到原件，代表来源的说法。'));
-  return { coverage: counts, originals, checks };
+  return {
+    coverage: counts,
+    originals,
+    checks,
+    updates,
+    ...(questions ? { questions } : {}),
+    ...(comparisons.length ? { comparisons } : {}),
+  };
 }
 
 // A read-only handoff for an external agent. Keep the three evidence
@@ -269,15 +322,13 @@ export async function researchBrief(context: Context, question: string, budget?:
   context.assertCurrent();
   const topics = context.topicCandidates(question, state.evidence);
   const scope = context.scope;
-  const updates = context.updates(topics);
   return {
     goal: question,
     scope,
     revision: context.revision,
     total: context.info.total,
-    ...assess(state, request, updates.length > 0),
+    ...assess(state, request, topics),
     topics,
-    updates,
     knowledge: state.evidence.filter((e) => ['annotation', 'study', 'observation'].includes(e.kind)),
     experience: state.evidence.filter((e) => e.kind === 'experience'),
     next: tr(

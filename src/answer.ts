@@ -36,6 +36,8 @@ export type Reply = {
   outcome?: string;
   tasks?: ResearchTask[];
   updates?: ReturnType<Context['updates']>;
+  comparisons?: ReturnType<typeof assess>['comparisons'];
+  questions?: ReturnType<typeof assess>['questions'];
   coverage?: { originals: number; passages: number; approved: number; web: number; available?: number };
 };
 export type Ask = {
@@ -84,11 +86,20 @@ function paragraphsFrom(value: unknown, evidence: Evidence[]) {
 
 const readingRule = () =>
   replyText(
-    '\n请遵守 cautions 提示。recheck 表示需要复核，不能单独支撑当前行动。相同原件的副本不能算作多条佐证。',
+    '\n遵守 cautions。questionRefs 按问句顺序列出原段线索，逐问核对，只补查缺少依据的部分。recheck 的经验暂停复用，challengeRefs 是反例反馈所引的原段，不能凭反馈认定结果。comparisons 是数值有差异的 ref 对，核对双方条件并引用两边，未能判定时保留差异。副本不算独立佐证。',
   );
 function warn(note: string, assessment: ReturnType<typeof assess>) {
   const concerns = assessment.checks.filter((c) =>
-    ['missing_anchors', 'history', 'counterexample', 'copies', 'missing_pins'].includes(c.code),
+    [
+      'missing_anchors',
+      'history',
+      'counterexample',
+      'copies',
+      'missing_pins',
+      'measurements',
+      'updates',
+      'question_gaps',
+    ].includes(c.code),
   );
   return [note, ...concerns.map((c) => c.message)].join(' ');
 }
@@ -98,7 +109,7 @@ async function outlineTopic(db: DatabaseSync, request: Ask, state: Synthesis): P
   const { evidence } = state;
   progress(tr('梳理已有依据、归类和检索题 · 尚未公开搜索'));
   const topics = context.topicCandidates(question, evidence);
-  const assessment = assess(state, request);
+  const assessment = assess(state, request, topics);
   const prompt =
     method() +
     readingRule() +
@@ -122,7 +133,7 @@ async function outlineTopic(db: DatabaseSync, request: Ask, state: Synthesis): P
       history,
       topics,
       maxPublicChecks: request.limit ?? 3,
-      changes: context.updates(topics),
+      changes: assessment.updates,
       ...present(state, assessment),
     });
   context.assertCurrent();
@@ -148,7 +159,9 @@ async function outlineTopic(db: DatabaseSync, request: Ask, state: Synthesis): P
     tasks,
     outcome,
     coverage: assessment.coverage,
-    updates: context.updates(topics),
+    updates: assessment.updates,
+    questions: assessment.questions,
+    comparisons: assessment.comparisons,
     paragraphs: paragraphsFrom(
       [{ text: validText(draft.gap, 600, tr('核对缺口')), refs: draft.refs }],
       evidence,
@@ -393,6 +406,9 @@ export async function respond(db: DatabaseSync, request: Ask): Promise<Reply> {
           : doNext,
       instruction,
       coverage: assessment.coverage,
+      updates: assessment.updates,
+      comparisons: assessment.comparisons,
+      questions: assessment.questions,
       warning: warn(
         referenced ? tr('讨论稿 · 尚未采纳，引用可逐条核对。') : tr('本次答复没有直接原文依据，仅供讨论。'),
         assessment,
@@ -553,6 +569,9 @@ async function report(request: Ask, state: Synthesis, tasks: ResearchTask[]): Pr
         ...base,
         paragraphs,
         instruction: next,
+        updates: assessment.updates,
+        comparisons: assessment.comparisons,
+        questions: assessment.questions,
         warning: warn(replyText('调研讨论稿 · 尚未采纳。可点引用核对原文。'), assessment),
       };
     } catch (err) {

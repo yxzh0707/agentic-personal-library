@@ -32,6 +32,7 @@ export type Experience = Omit<Lesson, 'refs'> & {
   status: 'pending' | 'approved';
   created: string;
   recheck?: 'version' | 'counterexample';
+  challengeChanged?: true;
   trialReview?: TrialReview;
   trialVersion?: string;
   refs: (Reference & { role: string; title: string; location: string; time?: string })[];
@@ -174,7 +175,9 @@ function readExperience(
     created: String(row.created),
   };
 }
-function loadLessons(db: DatabaseSync, includePending: boolean) {
+type Challenge = { project: string; report: string; refs: Omit<Reference, 'quote'>[] };
+
+function loadLessons(db: DatabaseSync, includePending: boolean, challenges?: Map<string, Challenge>) {
   if (!exists(db)) return [];
   const pinned = evidence(db);
   const lessons = db
@@ -198,16 +201,18 @@ function loadLessons(db: DatabaseSync, includePending: boolean) {
     else e.recheck = 'version';
   }
 
-  // Only carry the need to recheck. Reports, including unreviewed claims
-  // and other projects' text, never become evidence through this route.
+  // A report never becomes evidence. Keep just the newest qualifying
+  // pointer separately so only its own project can reopen the original.
   if (approved.size && versions.size) {
+    const changed = new Set<Experience>();
     for (const r of db
       .prepare(
         `SELECT e.seq, json_extract(u.value,'$.id') AS lesson,
+       json_extract(e.data,'$.id') AS report, json_extract(e.data,'$.project') AS project,
        json_extract(e.data,'$.refs') AS refs, json_extract(e.data,'$.considered') AS considered
       FROM events e, json_each(e.data,'$.used') u
       WHERE e.action='task-feedback' AND json_extract(e.data,'$.visibility') IS NULL
-        AND json_extract(u.value,'$.verdict')='challenges'`,
+        AND json_extract(u.value,'$.verdict')='challenges' ORDER BY e.seq DESC`,
       )
       .iterate()) {
       const lesson = approved.get(String(r.lesson));
@@ -215,11 +220,27 @@ function loadLessons(db: DatabaseSync, includePending: boolean) {
       const considered = JSON.parse(String(r.considered)) as string[];
       const refs = JSON.parse(String(r.refs)) as Reference[];
       if (
-        considered.every((id) => approved.has(id)) &&
+        considered.every((id) => approved.has(id) && Number(r.seq) >= (reviews.get(id) ?? 0)) &&
         refs.every((ref) => currentAt(versions, ref.id, Number(r.seq)) && pinned(ref))
-      )
+      ) {
         lesson.recheck = 'counterexample';
+        challenges?.set(
+          lesson.id,
+          immutable({
+            project: String(r.project),
+            report: String(r.report),
+            refs: refs.map(({ id, revision, part }) => ({ id, revision, part })),
+          }),
+        );
+      } else changed.add(lesson);
     }
+    // Losing the basis for a challenge is not a positive result. Prefer
+    // another still-verifiable report, else keep the hold without its pins.
+    for (const lesson of changed)
+      if (!lesson.recheck) {
+        lesson.recheck = 'version';
+        lesson.challengeChanged = true;
+      }
   }
   for (const [id, flag] of trialWarnings(db, reviews)) {
     const entry = approved.get(id);
@@ -231,9 +252,17 @@ function loadLessons(db: DatabaseSync, includePending: boolean) {
 }
 // Read an approved lesson and its checked references once per snapshot.
 // The review queue and all in-flight writes still read through to SQLite.
-const reviewed = projection((db) => immutable(loadLessons(db, false)));
+export const reviewedLessons = projection((db) => {
+  const challenges = new Map<string, Challenge>();
+  const lessons = immutable(loadLessons(db, false, challenges));
+  function challenge(project: string, id: string) {
+    const entry = challenges.get(id);
+    if (entry?.project === project) return { report: entry.report, refs: entry.refs };
+  }
+  return { lessons, challenge };
+});
 export function experiences(db: DatabaseSync, includePending = false) {
-  return includePending ? loadLessons(db, true) : reviewed(db);
+  return includePending ? loadLessons(db, true) : reviewedLessons(db).lessons;
 }
 // The owner may restore a parked lesson only with its original evidence still available.
 export function parkedLessons(db: DatabaseSync) {

@@ -987,6 +987,45 @@
   display: block;
   margin-bottom: 12px;
 }
+.study-check {
+  margin: 20px 0 24px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.study-check strong + small,
+.study-pair small {
+  display: block;
+  margin: 3px 0 8px;
+}
+.study-check > small {
+  margin: 0;
+}
+.study-revision + .study-values {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.study-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr));
+  gap: 8px;
+  margin: 8px 0 13px;
+}
+.study-pair a {
+  background: var(--chosen);
+  border-radius: 8px;
+  padding: 9px 13px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.study-pair small {
+  margin: 0 0 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.study-pair small svg {
+  flex: none;
+}
 .study-delta-row,
 .study-delta summary {
   border-top: 1px solid var(--line);

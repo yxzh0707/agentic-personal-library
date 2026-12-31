@@ -32,8 +32,15 @@ import {
   reflectionSetting,
   saveReflection,
 } from './reflection.ts';
-import { studyPacket, proposeStudy } from './studies.ts';
-import { scopeFor, studyIndex, studyList, studyUpdates, studyChanges } from './study-index.ts';
+import { studyPacket, proposeStudy, studyChecks } from './studies.ts';
+import {
+  scopeFor,
+  studyIndex,
+  studyList,
+  studyUpdates,
+  studyChanges,
+  projectStudy,
+} from './study-index.ts';
 import { kinds, englishKinds, fold } from './knowledge.ts';
 import { groupPlans } from './semantic.ts';
 import { appendExperiments, experiments, previewExperiments } from './experiments.ts';
@@ -372,7 +379,8 @@ function processDraft(
             ? tr(
                 ' 有变动时对照 added、revised 和 retained 的原段，说明条件变化与分歧。previousPins 只供回查。看不到的旧结论不可猜测。',
               )
-            : ''),
+            : '') +
+          studyChecks(packet),
       };
     }
     return proposeStudy(db, dir, path, token(), data, v.full === true, project);
@@ -857,7 +865,8 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
       const path = validText(v.topic, 180, '主题');
       const docsFor = index.tree.get(path);
       ensure(docsFor, '当前范围找不到该主题');
-      if (selected)
+      const scope = selected ? scopeFor(db, dir, path) : index.get(path);
+      if (selected && !projectStudy(db, scope, selected))
         return {
           path,
           ...paginate(
@@ -865,7 +874,8 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
             v.part,
           ),
         };
-      const { documents, ...meta } = studyUpdates(db, dir, path);
+      const { documents, ...meta } = studyUpdates(db, dir, path, scope);
+      if (selected) return { ...meta, ...paginate(documents, v.part) };
       const published = index.view(path, true);
       return { ...meta, ...paginate(documents, v.part), approved: published?.draft };
     }
@@ -907,7 +917,12 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
       );
       return {
         ...result,
-        wiki: { name: 'browse_topics', updates: true, ...projectArgs },
+        wiki: {
+          name: 'browse_topics',
+          updates: true,
+          ...(result.changed === 1 && batchIds.length === 1 ? { id: batchIds[0] } : {}),
+          ...projectArgs,
+        },
         ...(batchIds.length
           ? { grouping: { name: 'prepare_draft', type: 'grouping', batchIds, ...projectArgs } }
           : {}),
@@ -918,7 +933,13 @@ export async function runAgentTool(db: DatabaseSync, dir: string, input: unknown
       if (!references) {
         const project = needProject();
         const packet = handoff(db, project, rest);
-        if (!packet.total.files || rest.task !== undefined || rest.query !== undefined) return packet;
+        if (
+          !packet.total.files ||
+          rest.task !== undefined ||
+          rest.query !== undefined ||
+          rest.reportId !== undefined
+        )
+          return packet;
         // File imports have no task-feedback event. Expose a bounded index of
         // the folded originals without copying them into reports or lessons.
         const { rows, active } = projectState(db, project);

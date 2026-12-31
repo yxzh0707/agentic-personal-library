@@ -743,8 +743,10 @@ async function inlineRead(id, part = 0, view = 'text', wiki = null, restore = fa
     hideMenu();
   }
   if (!restore && (opening || nested)) {
-    if (!location.hash) history.replaceState(null, '', '/#library');
-    history.pushState({ readFrom: originHash, nested }, '', '/#read/' + id + (part ? '/text/' + part : ''));
+    // Change only the fragment. Changing the query at the same time can
+    // suppress hashchange on Back, leaving the reader over the study.
+    if (!location.hash) history.replaceState(null, '', '#library');
+    history.pushState({ readFrom: originHash, nested }, '', '#read/' + id + (part ? '/text/' + part : ''));
   }
   helper.changed();
   try {
@@ -788,7 +790,7 @@ function moveInline(fragment) {
     return;
   if (!panel.hidden && '#' + fragment === originHash) return returnFromReading();
   dismissReader();
-  if (location.hash !== '#' + fragment) trail.push('/#' + fragment);
+  if (location.hash !== '#' + fragment) trail.push('#' + fragment);
   fromURL();
 }
 document.addEventListener('library:read', async (e) => {
@@ -961,7 +963,7 @@ async function refresh(focusId = '', initial = false, afterReview = false) {
     lessons = info.experiences.map((d) => ({ ...d, label: d.title }));
     setToken(info.token);
     $('#signal').textContent = tr('本机资料库');
-    await helper.configure(info.agent, initial ? fromURL() : undefined);
+    await helper.configure(info.agent, initial ? fromURL : undefined);
     if (run !== loadSeq) return;
     if (
       focusId &&

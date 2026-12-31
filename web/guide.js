@@ -27,7 +27,7 @@ function compare(g, evidence) {
       )
       .join('')}</tbody></table></section>`;
 }
-function guideHTML(p, byId, sourceTitle, summary) {
+function guideHTML(p, byId, sourceTitle, summary, review = '') {
   const { guide: g, intro } = p.draft;
   const exercise = g.applications.findIndex((a) => ['先做一道题', 'Try an exercise'].includes(a.label));
   const evidence = (nums) =>
@@ -77,6 +77,7 @@ function guideHTML(p, byId, sourceTitle, summary) {
         : ''
     }
   </header>
+  ${review}
   ${lessons ? `<section class="course-flow">${lessons}</section>` : ''}
   ${compare(g, evidence)}
   <section id="guide-steps">

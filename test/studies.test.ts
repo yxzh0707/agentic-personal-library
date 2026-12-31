@@ -180,6 +180,19 @@ test('clippings reject contradictory identity, invalid dates and non-text fields
   assert.equal(packet().documents[0].published, undefined);
 });
 
+test('a large study reserves a whole passage per source before spending on longer excerpts', async (t) => {
+  const { add, packet } = library(t);
+  for (let i = 0; i < 96; i++) {
+    const prefix = 'Source ' + i + ' ';
+    await add(i < 30 ? prefix + 'x'.repeat(390) : (prefix + 'y'.repeat(95) + '\n').repeat(6));
+  }
+  const ready = packet();
+  assert.equal(ready.documents.length, 96);
+  assert.ok(ready.documents.every((d) => d.parts.length && d.parts[0].text.startsWith('Source ')));
+  assert.ok(ready.chars <= 30000);
+  assert.equal(packet(true).coverage, 'complete');
+});
+
 test('a long source passage does not hide a shorter match or lose attribution at retrieval', async (t) => {
   const { db } = library(t);
   const clip = {

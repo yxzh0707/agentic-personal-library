@@ -3,10 +3,18 @@ import { tr, sourceLocation } from './locale.ts';
 // reading order. It knows nothing about rendering or similarity search.
 import { localData } from './local.ts';
 import type { DatabaseSync } from 'node:sqlite';
-import { sourceDirectory, readingStart, type Card } from './reading.ts';
+import {
+  sourceDirectory,
+  readingStart,
+  live,
+  passageDelta,
+  projectLinks,
+  linkWindow,
+  type Card,
+} from './reading.ts';
 import { ensure } from './parse.ts';
 import { digest, filingGuide, fold } from './knowledge.ts';
-import { sourceVersions } from './projects.ts';
+import { sourceHistory, sourceVersions } from './projects.ts';
 import { snapshot } from './read-model.ts';
 
 type Step = { title: string; body: string };
@@ -31,6 +39,9 @@ export type Guide = {
 };
 
 export type Sheet = {
+  // Current, local addresses for the reviewer. Never feed them back as claims.
+  comparisons?: { id: string; part: number }[][];
+  gaps?: { id: string; part: number }[];
   // Derived locally when a proposal is saved. No historical prose or
   // removed source IDs are copied into the next edition.
   update?: {
@@ -38,6 +49,7 @@ export type Sheet = {
     revised: number;
     removed: number;
     sections: { section: number; picks: number[] }[];
+    passages?: { added: number; selected: number; cited: number };
   };
   sources: Record<string, [string, number]>;
   // A path can return to the very same file after a removal or rollback.
@@ -283,11 +295,39 @@ function changedBinding(sheet: Sheet | undefined, d: Card) {
   const saved = sheet?.bindings?.[d.id];
   return saved !== undefined && saved !== d.projectVersion;
 }
+// Several syncs may land between two readings. Compare against the exact
+// binding cited by the study, only while the entire path is uninterrupted.
+// Check the journal and visibility first, without opening intervening text.
+function studyBaseline(db: DatabaseSync) {
+  const { versions, earlier } = sourceHistory(db);
+  const intact = db.prepare(`SELECT 1 FROM events b
+    WHERE b.seq=:start AND b.item=:id AND NOT EXISTS (
+      SELECT 1 FROM events e WHERE e.seq BETWEEN b.seq AND :end AND (
+        (b.action IN ('project-link','project-current') AND e.action IN ('project-link','project-current')
+          AND json_extract(e.data,'$.project')=json_extract(b.data,'$.project')
+          AND json_extract(e.data,'$.path')=json_extract(b.data,'$.path'))
+        OR (b.action='research-current' AND e.action=b.action
+          AND json_extract(e.data,'$.url')=json_extract(b.data,'$.url'))
+      ) AND NOT EXISTS (SELECT 1 FROM items WHERE id=e.item AND ${live})
+    )`);
+  return (doc: Card, cited: Map<string, Set<number>>, bindings?: Sheet['bindings']) => {
+    const end = doc.projectVersion;
+    if (!end || !doc.hasPrevious) return;
+    for (const id of cited.keys()) {
+      // Head sequence numbers uniquely identify a single project path or capture URL.
+      const prior = versions.get(id);
+      if (!prior?.superseded || prior.projectVersion !== end) continue;
+      const start = bindings?.[id];
+      if (start ? start < end && intact.get({ start, id, end }) : earlier.get(end)?.id === id) return id;
+    }
+  };
+}
 function topicInfo(
   db: DatabaseSync,
   record: ReturnType<ReturnType<typeof repository>>,
   path: string,
   docs: Map<string, Card>,
+  previous: ReturnType<typeof studyBaseline>,
 ) {
   const { sheet, revision, state, coverage, created } = record;
   const page = sheet?.pages?.[path];
@@ -324,6 +364,7 @@ function topicInfo(
       : undefined;
   const repair = new Set<number>();
   const anchors = new Map<string, Set<number>>();
+  const missingPins = new Map<string, Set<number>>();
   if (changes && Array.isArray(page?.sections)) {
     for (const [i, section] of page.sections.entries()) {
       if (!Array.isArray(section?.refs)) continue;
@@ -331,6 +372,10 @@ function topicInfo(
         const ref = Array.isArray(pair) ? sheet?.sources?.[pair[0]] : undefined;
         const doc = Array.isArray(ref) ? docs.get(ref[0]) : undefined;
         const n = pair?.[1];
+        if (!doc && Array.isArray(ref) && Number.isSafeInteger(n) && n > 0) {
+          if (!missingPins.has(ref[0])) missingPins.set(ref[0], new Set());
+          missingPins.get(ref[0])!.add(n);
+        }
         if (!doc || revised(doc) || !Number.isSafeInteger(n) || n < 1 || n > doc.parts) {
           repair.add(i + 1);
           continue;
@@ -340,6 +385,15 @@ function topicInfo(
       }
     }
   }
+  // The source ledger keeps an add/remove pair for new bytes. A person
+  // updating one file should see one revision, counted exactly once.
+  const replacements = new Map<string, { previous: string; cited: Set<number> }>();
+  if (missingPins.size)
+    for (const doc of material) {
+      if (old.has(doc.id) || !doc.hasPrevious) continue;
+      const id = previous(doc, missingPins, sheet?.bindings);
+      if (id) replacements.set(doc.id, { previous: id, cited: missingPins.get(id)! });
+    }
   const info = {
     path,
     revision,
@@ -350,6 +404,15 @@ function topicInfo(
     reviewOnly: !approved,
     status: !active ? 'withdrawn' : !page ? 'missing' : !draft ? 'stale' : approved ? 'approved' : 'draft',
     changes,
+    ...(changes && replacements.size
+      ? {
+          fileChanges: {
+            added: changes.added - replacements.size,
+            revised: changes.revised + replacements.size,
+            removed: changes.removed - replacements.size,
+          },
+        }
+      : {}),
     ...(changes
       ? {
           maintenance: {
@@ -381,7 +444,7 @@ function topicInfo(
       material.map((d) => [d.id, d.revision, d.status, d.projectVersion]).sort(),
     ]),
   );
-  return { info, token, draft, sheet, prior, anchors, cited: new Set(old.keys()) };
+  return { info, token, draft, sheet, prior, anchors, replacements, cited: new Set(old.keys()) };
 }
 // An approved synthesis may cite raw originals whose individual commentary
 // hasn't been endorsed. Later unreviewed additions must not silently extend it.
@@ -406,6 +469,8 @@ export function studyIndex(db: DatabaseSync, dir: string, all = sourceDirectory(
   const tree = topicTree(all);
   let current: ReturnType<typeof repository> | undefined;
   let published: ReturnType<typeof repository> | undefined;
+  let prior: ReturnType<typeof studyBaseline> | undefined;
+  const previous: ReturnType<typeof studyBaseline> = (...args) => (prior ??= studyBaseline(db))(...args);
   function view(path: string, approvedOnly = false) {
     const members = tree.get(path);
     if (!members) return;
@@ -415,7 +480,7 @@ export function studyIndex(db: DatabaseSync, dir: string, all = sourceDirectory(
     const record = load(path);
     if (approvedOnly && record.state !== 'approved') return;
     const docs = approvedOnly ? publishedMembers(members, record.sheet) : members;
-    const result = topicInfo(db, record, path, docs);
+    const result = topicInfo(db, record, path, docs, previous);
     if (approvedOnly && result.info.reviewOnly) return;
     return { ...result, docs };
   }
@@ -438,6 +503,52 @@ type ChangeScope = { project?: string; id?: string; topic?: string };
 export function studyChanges(db: DatabaseSync, dir: string, filter: ChangeScope = {}) {
   return snapshot(db, () => readChanges(db, dir, filter));
 }
+// A source can affect a different study without being enrolled in it.
+// Follow explicit one-hop links only. Keep these leads separate from
+// membership changes, and never substitute link text for cited evidence.
+function relatedStudies(db: DatabaseSync, source: Card, candidates: Map<Card, string[]>) {
+  if (!source.linked || !candidates.size || source.kind !== 'document') return;
+  const byPath = new Map([...candidates.keys()].map((d) => [d.linked!.path, d]));
+  const links: {
+    path: string;
+    direction: 'incoming' | 'outgoing';
+    from: { id: string; revision: number; part: number };
+    to: string;
+  }[] = [];
+  const seen = new Set<string>();
+  let partial = source.parts > linkWindow;
+  function record(from: Card, part: number, to: Card) {
+    const direction = from === source ? 'outgoing' : 'incoming';
+    for (const path of candidates.get(from === source ? to : from)!) {
+      const key = direction + '/' + path;
+      if (seen.has(key)) continue;
+      if (links.length >= 8) {
+        partial = true;
+        return;
+      }
+      seen.add(key);
+      links.push({ path, direction, from: { id: from.id, revision: from.revision, part }, to: to.id });
+    }
+  }
+  for (const { path, part } of projectLinks(db, source)) {
+    const to = byPath.get(path);
+    if (to) record(source, part, to);
+  }
+  let remaining = 64;
+  for (const doc of candidates.keys()) {
+    if (!remaining-- || links.length >= 8) {
+      partial = true;
+      break;
+    }
+    if (doc.parts > linkWindow) partial = true;
+    for (const { path, part } of projectLinks(db, doc)) {
+      if (path !== source.linked.path) continue;
+      record(doc, part, source);
+      break;
+    }
+  }
+  return { ...(links.length ? { links } : {}), ...(partial ? { linksPartial: true } : {}) };
+}
 function readChanges(db: DatabaseSync, dir: string, { project, id, topic }: ChangeScope) {
   const all = sourceDirectory(db, dir);
   const source =
@@ -450,11 +561,13 @@ function readChanges(db: DatabaseSync, dir: string, { project, id, topic }: Chan
   const within = (path: string) => !topic || path === topic || path.startsWith(topic + '/');
   const entries = [];
   const names: string[] = [];
+  const candidates = new Map<Card, string[]>();
   const first = readingStart(db);
   for (const [path, docs] of index.tree) {
     if (!within(path)) continue;
     if (project && ![...docs.values()].every((d) => d.linked?.project === project)) continue;
-    const { info, cited } = index.get(path);
+    const scope = index.get(path);
+    const { info, cited } = scope;
     if (versions && [...cited].some((key) => !versions.has(key))) continue;
     if (
       source &&
@@ -463,21 +576,34 @@ function readChanges(db: DatabaseSync, dir: string, { project, id, topic }: Chan
       info.status !== 'withdrawn' &&
       cited.size &&
       [...docs.values()].every((d) => d.linked?.project === source.linked?.project)
-    )
+    ) {
       names.push(path);
+      if (source.linked) {
+        for (const doc of docs.values()) {
+          if (!doc.linked || !cited.has(doc.id) || doc.kind !== 'document') continue;
+          if (!candidates.has(doc)) candidates.set(doc, []);
+          candidates.get(doc)!.push(path);
+        }
+      }
+    }
     if (!info.changes || !info.maintenance || !info.updates) continue;
     const moved = [...info.updates.added, ...info.updates.revised];
     if (id && !moved.includes(id) && !(cited.has(id) && !docs.has(id))) continue;
     const { revision, sourceCount, changes, maintenance } = info;
     const sample = id && moved.includes(id) ? id : !id ? moved[0] : undefined;
     const doc = sample && docs.get(sample);
+    const edit = doc && id && studyEdits(db, scope, id).get(id)?.summary;
     entries.push({
       path,
       revision,
       sourceCount,
       changes,
+      ...(info.fileChanges ? { fileChanges: info.fileChanges } : {}),
       ...maintenance,
-      ...(doc ? { first: { id: doc.id, revision: doc.revision, part: first(doc.id) } } : {}),
+      ...(doc
+        ? { first: { id: doc.id, revision: doc.revision, part: (edit && edit.first) || first(doc.id) } }
+        : {}),
+      ...(edit ? { delta: edit } : {}),
     });
   }
   entries.sort(
@@ -508,14 +634,59 @@ function readChanges(db: DatabaseSync, dir: string, { project, id, topic }: Chan
   return {
     navigationOnly: true,
     items: entries,
-    ...(source ? { source: { id: source.id, revision: source.revision }, mentions } : {}),
+    ...(source
+      ? {
+          source: { id: source.id, revision: source.revision },
+          mentions,
+          ...relatedStudies(db, source, candidates),
+        }
+      : {}),
   };
 }
 
-// Local, versioned reading order. Rebuilt on demand even without an editor
-// or an LLM. It never increments, republishes or replaces an editorial study.
-export function studyUpdates(db: DatabaseSync, dir: string, path: string) {
-  const { info, docs, token } = scopeFor(db, dir, path);
+// Only compare a visible immediate predecessor that this edition cited.
+// The caller receives addresses in the current text, never earlier content.
+export function studyEdits(db: DatabaseSync, scope: ReturnType<typeof scopeFor>, only?: string) {
+  const edits = new Map<
+    string,
+    {
+      added: number[];
+      pins: Set<number>;
+      summary: { added: number; removed: number; reordered: boolean; first?: number };
+    }
+  >();
+  for (const [id, { previous, cited }] of scope.replacements) {
+    if (only && only !== id) continue;
+    const pins = new Set<number>();
+    const { added, removed, reordered } = passageDelta(db, id, previous, (old, n) => {
+      if (cited.has(old)) pins.add(n);
+    });
+    edits.set(id, {
+      added,
+      pins,
+      summary: {
+        added: added.length,
+        removed: removed.length,
+        reordered,
+        ...(added.length ? { first: added[0] } : {}),
+      },
+    });
+  }
+  return edits;
+}
+// Check both the live membership and previously cited sources before
+// revealing even the counts of changes inside a project connection.
+export function projectStudy(db: DatabaseSync, scope: ReturnType<typeof scopeFor>, project: string) {
+  const versions = sourceVersions(db, project);
+  return (
+    [...scope.docs.values()].every((doc) => doc.linked?.project === project) &&
+    [...scope.cited].every((id) => versions.has(id))
+  );
+}
+
+export function studyUpdates(db: DatabaseSync, dir: string, path: string, scope = scopeFor(db, dir, path)) {
+  const { info, docs, token } = scope;
+  const edits = studyEdits(db, scope);
   const first = readingStart(db);
   const rank = (id: string) =>
     info.updates?.added.includes(id) ? 0 : info.updates?.revised.includes(id) ? 1 : 2;
@@ -525,6 +696,7 @@ export function studyUpdates(db: DatabaseSync, dir: string, path: string) {
     state: info.status,
     navigationOnly: true,
     changes: info.changes,
+    ...(info.fileChanges ? { fileChanges: info.fileChanges } : {}),
     ...(info.maintenance ? { maintenance: info.maintenance } : {}),
     documents: [...docs.values()]
       .sort((a, b) => rank(a.id) - rank(b.id) || b.created.localeCompare(a.created))
@@ -532,9 +704,10 @@ export function studyUpdates(db: DatabaseSync, dir: string, path: string) {
         id: d.id,
         title: d.label,
         revision: d.revision,
-        part: first(d.id),
+        part: edits.get(d.id)?.summary.first ?? first(d.id),
+        ...(edits.has(d.id) ? { delta: edits.get(d.id)!.summary } : {}),
         reviewState: d.reviewState,
-        change: ['added', 'revised', 'current'][rank(d.id)],
+        change: edits.has(d.id) ? 'revised' : ['added', 'revised', 'current'][rank(d.id)],
       })),
   };
 }

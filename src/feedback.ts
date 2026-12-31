@@ -11,7 +11,7 @@ import { linkTrial, trialUse } from './trials.ts';
 import type { TrialVerdict } from './trial-state.ts';
 import {
   decideExperience,
-  experiences,
+  reviewedLessons,
   insertExperience,
   experienceReviews,
   unavailableReference,
@@ -54,14 +54,20 @@ export function projectContext(db: DatabaseSync, project: string) {
       at: heads.get(r.path)?.at,
     }));
   const all = new Map(sources.map((s) => [s.id, s]));
-  const current = (ref: Reference) =>
+  const current = (ref: Pick<Reference, 'id' | 'revision'>) =>
     !!all.get(ref.id)?.current && all.get(ref.id)?.revision === ref.revision;
   const since = (ref: Reference) => heads.get(all.get(ref.id)?.path ?? '')?.seq ?? 0;
-  const related = experiences(db).filter((e) => e.refs.every((r) => all.has(r.id)));
+  const reviewed = reviewedLessons(db);
+  const related = reviewed.lessons.filter((e) => e.refs.every((r) => all.has(r.id)));
+  const challenge = (id: string) => {
+    const entry = reviewed.challenge(project, id);
+    return entry?.refs.every(current) ? entry : undefined;
+  };
   const events = experienceReviews(db);
   const reviews = related.map((e) => [
     e.id,
     events.get(e.id) ?? 0,
+    ...(e.recheck ? [e.recheck, challenge(e.id)?.report] : []),
     ...(e.trialReview || e.trialVersion ? [e.trialReview, e.trialVersion] : []),
   ]);
   const lessons = new Map(related.filter((e) => e.recheck !== 'version').map((e) => [e.id, e]));
@@ -71,7 +77,9 @@ export function projectContext(db: DatabaseSync, project: string) {
     heads,
     all,
     current,
+    challenge,
     since,
+    reviews: events,
     related: new Map(related.map((e) => [e.id, e])),
     lessons,
     context,
@@ -86,7 +94,13 @@ function reportStatus(state: ReturnType<typeof projectContext>, r: Report & { se
     return 'unavailable';
   if (
     !r.refs.every((ref) => state.current(ref) && r.seq >= state.since(ref)) ||
-    r.considered.some((id) => !state.lessons.has(id))
+    // A separate lost challenge can suspend reuse without changing the
+    // reviewed basis of a lesson that was considered in this report.
+    r.considered.some(
+      (id) =>
+        (!state.lessons.has(id) && !state.related.get(id)?.challengeChanged) ||
+        r.seq < (state.reviews.get(id) ?? 0),
+    )
   )
     return 'historical';
   return 'current';
@@ -115,7 +129,9 @@ function reportScore(query: string) {
 }
 
 export function handoff(db: DatabaseSync, project: string, input: unknown) {
-  const { task, query, part = 1 } = fields(input, ['task', 'query', 'part']);
+  const { task, query, reportId, part = 1 } = fields(input, ['task', 'query', 'reportId', 'part']);
+  if (reportId !== undefined)
+    ensure(typeof reportId === 'string' && /^[a-f0-9]{20}$/.test(reportId), '回传编号无效');
   ensure(typeof part === 'number' && Number.isSafeInteger(part) && part > 0, '交接页起点无效');
   const filter = task === undefined ? '' : fold(validText(task, 160, '任务'));
   const state = projectContext(db, project);
@@ -136,9 +152,10 @@ export function handoff(db: DatabaseSync, project: string, input: unknown) {
     return { ...r, basis, proposal, adopted: !!proposal && state.lessons.has(proposal) };
   });
   const taskCode = codeFilter(filter);
-  let reports = visible.filter(
-    (r) => !filter || ('task' in r && fold(r.task).includes(filter) && (!taskCode || taskCode(r.task))),
-  );
+  let reports = visible.filter((r) => {
+    if (reportId !== undefined && (r.id !== reportId || r.basis !== 'current')) return false;
+    return !filter || ('task' in r && fold(r.task).includes(filter) && (!taskCode || taskCode(r.task)));
+  });
   if (query !== undefined) {
     const score = reportScore(validText(query, 350, '回传关键词'));
     const ranked = reports.flatMap((r) =>
@@ -172,6 +189,7 @@ export function handoff(db: DatabaseSync, project: string, input: unknown) {
   }
   const lessons = page([...state.lessons.values()]).map((e) => ({
     ...(e.recheck ? { recheck: e.recheck } : {}),
+    reusable: !e.recheck,
     ...(e.trialReview ? { trialReview: e.trialReview } : {}),
     id: e.id,
     title: e.title,
@@ -183,10 +201,13 @@ export function handoff(db: DatabaseSync, project: string, input: unknown) {
     followUps: followUps.get(e.id) ?? [],
   }));
   const recheckItems = [...state.related.values()]
-    .filter((e) => !state.lessons.has(e.id) || e.trialReview)
+    .filter((e) => e.recheck)
     .map((e) => ({
       id: e.id,
       title: e.title,
+      recheck: e.recheck,
+      ...(e.challengeChanged ? { challengeChanged: true } : {}),
+      challenge: state.challenge(e.id),
       ...(e.trialReview ? { trialReview: e.trialReview } : {}),
       refs: e.refs.map(({ id, part, revision }) => ({ id, part, revision, path: state.all.get(id)?.path })),
     }));
@@ -234,6 +255,7 @@ export function feedbackOptions(db: DatabaseSync, project: string) {
       .map(({ id, title, recheck }) => ({
         id,
         title,
+        reusable: !recheck,
         ...(recheck ? { recheck } : {}),
       })),
   };

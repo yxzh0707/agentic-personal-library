@@ -363,7 +363,9 @@ function route(url = location) {
 function record(id, view, part, replace = false) {
   const hash = '#' + id + (view === 'text' && !part ? '' : '/' + view) + (part ? '/' + part : '');
   const query = !wikiPanel.hidden && wikiPath ? '?wiki=' + encodeURIComponent(wikiPath) : '';
-  const url = panel ? '/#read/' + hash.slice(1) + query : '/' + query + hash;
+  const url = panel
+    ? location.pathname + location.search + '#read/' + hash.slice(1) + query
+    : '/' + query + hash;
   if (url !== location.pathname + location.search + location.hash)
     history[replace || panel ? 'replaceState' : 'pushState'](panel ? history.state : null, '', url);
   panel?.dispatchEvent(new Event('reader-change'));
