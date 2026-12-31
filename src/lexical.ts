@@ -7,7 +7,7 @@ import { projection } from './read-model.ts';
 import { historyRequested, projectRows, sourceVersions } from './projects.ts';
 
 export const originalTables = ' FROM parts p JOIN items i ON i.id=p.item ';
-export type ScopeSQL = { where: string; values: string[]; originals?: boolean };
+export type ScopeSQL = { where: string; values: string[]; originals?: boolean; stable?: boolean };
 
 export type Selection = {
   originals?: boolean;
@@ -159,7 +159,7 @@ function numericScore(q: string, body: string, score: ReturnType<typeof termCove
 }
 
 const token = (word: string) => '"' + word.replaceAll('"', '""') + '"';
-type Row = { item: string; n: number; text: string; terms?: string };
+type Row = { item: string; n: number; text: string; terms?: string; weight?: number };
 // Older imports may have wrapped BR-17-2 just before "-2", or split at
 // the dot in BR-17.4. Discard only the ambiguous edge when matching an
 // address. Never reflow existing passages, join turns or change citations.
@@ -197,6 +197,8 @@ export function lexical(
   const anchor = literal ? undefined : anchors(q);
   const hits = new Map<string, Candidate>();
   const counts = new Map<string, number>();
+  const weights = scope.stable && !literal && !anchor ? new Map<string, number>() : undefined;
+  const order = scope.stable ? 'p.item,p.n' : 'i.created DESC,p.item,p.n';
   const missing = scope.originals && !literal && !anchor?.numeric ? unindexed(db) : [];
 
   function accept(row: Row, via: string, exact: boolean, coverage: number) {
@@ -222,7 +224,11 @@ export function lexical(
       const prior = hits.get(drop)!.item;
       counts.set(prior, counts.get(prior)! - 1);
       hits.delete(drop);
+      weights?.delete(drop);
     }
+    // Full matches precede partial BM25 hits (negative scores), then
+    // legacy passages with no index rank. Never expose scores as evidence.
+    weights?.set(ref, row.weight ?? (via === 'lexical' ? 0 : -Infinity));
     counts.set(item, (counts.get(item) ?? 0) + 1);
     hits.set(ref, { item, n, text, coverage, via: exact && via !== 'literal' ? ['literal', via] : [via] });
   }
@@ -251,7 +257,8 @@ export function lexical(
         originalTables +
         'WHERE ' +
         where +
-        ' AND instr(lower(p.text),lower(?))>0 ORDER BY i.created DESC,p.item,p.n',
+        ' AND instr(lower(p.text),lower(?))>0 ORDER BY ' +
+        order,
     );
     for (const row of rows.iterate(...values, query)) {
       accept(row as Row, 'literal', true, 1);
@@ -277,7 +284,8 @@ export function lexical(
         originalTables +
         'WHERE ' +
         where +
-        ' AND p.text GLOB ? ORDER BY i.created DESC,p.item,p.n',
+        ' AND p.text GLOB ? ORDER BY ' +
+        order,
     );
     for (const entry of rows.iterate(...values, '*' + pattern + '*')) {
       const row = entry as Row;
@@ -295,8 +303,9 @@ export function lexical(
   function collect(match: string, mode: 'phrase' | 'all' | 'some', until = limit, required?: string) {
     if (hits.size >= until) return;
     const phrase = mode === 'phrase';
+    const weight = weights && mode === 'some' ? ',idx.rank AS weight' : '';
     const stmt = db.prepare(
-      `SELECT p.item,p.n,p.text,idx.text AS terms FROM idx
+      `SELECT p.item,p.n,p.text,idx.text AS terms${weight} FROM idx
       JOIN parts p ON p.item=idx.item AND p.n=idx.n JOIN items i ON i.id=p.item
       WHERE idx MATCH ? AND ${where} ${phrase ? ' AND instr(lower(p.text),?)>0' : ''}
       ORDER BY ${mode === 'some' ? 'rank' : 'idx.rowid DESC'}`,
@@ -354,6 +363,17 @@ export function lexical(
         ' AND p.item IN (SELECT value FROM json_each(?))',
     );
     for (const row of rows.iterate(...values, JSON.stringify(missing))) consider(row as Row, 'lexical');
+  }
+  // A second SQL sort key forces SQLite to sort the entire match set.
+  // Break ties only inside this scoped, bounded candidate window.
+  if (weights && hits.size > 1) {
+    return new Map(
+      [...hits].sort(([ka, a], [kb, b]) => {
+        const x = weights.get(ka)!,
+          y = weights.get(kb)!;
+        return x === y ? a.item.localeCompare(b.item) || a.n - b.n : x - y;
+      }),
+    );
   }
   return hits;
 }

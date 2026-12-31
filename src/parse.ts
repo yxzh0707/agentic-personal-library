@@ -1,4 +1,4 @@
-import { extname } from 'node:path';
+import { extname, posix } from 'node:path';
 import { createRequire } from 'node:module';
 import { splitIdentifier } from './identifiers.ts';
 
@@ -61,8 +61,10 @@ export function validText(value: unknown, max: number, field: string): string {
   return value.trim();
 }
 
+const passageWidth = evidenceBounds.minimum;
+
 // Text is an addressable view. The original bytes are stored separately.
-export function splitText(text: string, width = 420) {
+export function splitText(text: string, width = passageWidth) {
   const out: string[] = [];
   let rest = text.trim();
   while (rest.length > width) {
@@ -77,6 +79,70 @@ export function splitText(text: string, width = 420) {
   }
   if (rest) out.push(rest);
   return out;
+}
+
+// Only split a Markdown table between rows, unless a row alone exceeds the
+// passage budget. Keep the header in its original position for verbatim quotes.
+function tableParts(lines: string[]) {
+  if (
+    lines.length < 3 ||
+    !/^\s*\|(?:[ \t]*:?-{2,}:?[ \t]*\|)+\s*$/.test(lines[1]) ||
+    !lines.every((s) => /^\s*\|.*\|\s*$/.test(s))
+  )
+    return;
+  const parts: string[] = [];
+  let group = '';
+  for (const line of lines) {
+    if (group && group.length + 1 + line.length > passageWidth) {
+      parts.push(group.trim());
+      group = '';
+    }
+    if (line.length > passageWidth) parts.push(...splitText(line));
+    else group += (group ? '\n' : '') + line;
+  }
+  if (group) parts.push(group.trim());
+  return parts;
+}
+
+type Block = Pick<Part, 'n' | 'text' | 'at'>;
+
+export function continuesBlock(a: Block | undefined, b: Block | undefined) {
+  if (!a || !b || b.n !== a.n + 1) return false;
+  const split = / · (\d+)$/.exec(a.at);
+  return !!split && b.at === a.at.slice(0, split.index) + ' · ' + (Number(split[1]) + 1);
+}
+
+// Resolve navigation hints only, never open a path. Previously saved passages
+// can divide an inline link at a period. Join only continuations of one block
+// for discovery and keep the original passage number for the reader.
+export function* markdownLinks(path: string, parts: Iterable<Block>) {
+  let previous: Block | undefined,
+    fence = '';
+  for (const part of parts) {
+    const { n, text } = part;
+    let carry =
+      previous && continuesBlock(previous, part)
+        ? previous.text.slice(previous.text.lastIndexOf('\n') + 1)
+        : '';
+    for (const line of text.split('\n')) {
+      const marker = /^ {0,3}(\x60{3,}|~{3,})/.exec(line)?.[1];
+      if (marker && !fence) fence = marker;
+      else if (marker?.startsWith(fence) && line.trim() === marker) fence = '';
+      else if (!fence) {
+        const visible = (carry + line).replace(/\x60[^\x60]*\x60/g, (s) => ' '.repeat(s.length));
+        for (const link of visible.matchAll(
+          /(?<![!\\])\[[^\]\n]*\]\(([^()\s#:?\\]+\.(?:md|mdx|markdown))(?:#[^\s)]*)?\)/giu,
+        )) {
+          if (link.index + link[0].length <= carry.length || posix.isAbsolute(link[1])) continue;
+          const target = posix.join(posix.dirname(path), link[1]);
+          if (!target.startsWith('../'))
+            yield { path: target, part: link.index < carry.length ? n - 1 : n };
+        }
+      }
+      carry = '';
+    }
+    previous = fence ? undefined : part;
+  }
 }
 
 function html(html: string) {
@@ -153,8 +219,8 @@ export async function parse(
       '代码与公式只接收 UTF-8 的 TXT 或 Mermaid 文件，不运行程序',
     );
   const baseRole: Role = kind === 'note' ? 'user' : kind === 'memory' ? 'memory' : 'author';
-  function add(value: string, at: string, role: Role = baseRole, time?: string) {
-    const pieces = splitText(value.replaceAll('\r\n', '\n'));
+  function add(value: string | string[], at: string, role: Role = baseRole, time?: string) {
+    const pieces = Array.isArray(value) ? value : splitText(value.replaceAll('\r\n', '\n'));
     for (const [index, text] of pieces.entries()) {
       ensure(result.parts.length < 50000, '片段超过 5 万，请拆分后重试');
       if (text)
@@ -174,7 +240,7 @@ export async function parse(
     function flush() {
       if (buf.length)
         add(
-          buf.join('\n'),
+          (['.md', '.mdx', '.markdown'].includes(ext) ? tableParts(buf) : undefined) ?? buf.join('\n'),
           [prefix + ' ' + start, titles.filter(Boolean).join(' / ')].filter(Boolean).join(' · '),
         );
       buf = [];

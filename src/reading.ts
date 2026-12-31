@@ -7,7 +7,7 @@ import { localData } from './local.ts';
 import { sourceReview, sourceVersion, sourceHistory } from './projects.ts';
 import { readingMeta, readingCopy } from './reading-copy.ts';
 import { preview, previews, viewParts } from './storage.ts';
-import { ensure, type Part } from './parse.ts';
+import { ensure, markdownLinks, type Part } from './parse.ts';
 import type { Snapshot } from './x.ts';
 
 export const live = "status IN ('pending','approved','source')";
@@ -104,7 +104,12 @@ export function sampleReader(db: DatabaseSync) {
 // Pair repeated paragraphs in order. Inserting an introduction must not
 // make every subsequent paragraph look changed. No normalized text or
 // summary is stored, and order alone is reported separately.
-export function passageDelta(db: DatabaseSync, current: string, prior: string) {
+export function passageDelta(
+  db: DatabaseSync,
+  current: string,
+  prior: string,
+  onMatch?: (before: number, now: number) => void,
+) {
   const select = db.prepare(
     "SELECT n,role,text FROM parts WHERE item=? AND role NOT IN ('system','tool') ORDER BY n",
   );
@@ -126,6 +131,7 @@ export function passageDelta(db: DatabaseSync, current: string, prior: string) {
       added.push(Number(row.n));
       continue;
     }
+    onMatch?.(before, Number(row.n));
     if (before < last) reordered = true;
     last = before;
     shared++;
@@ -370,6 +376,29 @@ function cards(db: DatabaseSync, labels: Labels) {
   };
 }
 export type Card = ReturnType<typeof catalogue>[number];
+
+// Comparisons never span projects or pull in material outside the request.
+export function comparisonGroup(d: Card, topic?: string) {
+  if (d.superseded || d.templateHint || (d.kind !== 'document' && d.kind !== 'web')) return;
+  if (d.linked) return 'project/' + d.linked.project;
+  const path = topic ?? d.topics[0];
+  if (path) return 'topic/' + path;
+}
+
+// Resolve only the current project's own Markdown. Consumers decide which
+// of the referenced paths are in scope. Never read a path from the document.
+export const linkWindow = 96;
+export function projectLinks(db: DatabaseSync, doc: Card) {
+  if (
+    !doc.linked ||
+    doc.superseded ||
+    doc.kind !== 'document' ||
+    !/\.(md|mdx|markdown)$/iu.test(doc.linked.path)
+  )
+    return [];
+  const parts = viewParts(db, doc.id, 1, linkWindow).filter((p) => p.role === 'author');
+  return markdownLinks(doc.linked.path, parts);
+}
 export function catalogue(db: DatabaseSync, labels: Labels) {
   const card = cards(db, labels);
   const list = db.prepare('SELECT id FROM items WHERE ' + live + ' ORDER BY created DESC,id').all();

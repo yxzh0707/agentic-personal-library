@@ -4,12 +4,12 @@ import type { DatabaseSync } from 'node:sqlite';
 import { tr } from './locale.ts';
 import { localData } from './local.ts';
 import { sourceDirectory, type Card } from './reading.ts';
-import { provenance } from './storage.ts';
+import { provenance, viewParts } from './storage.ts';
 import { ensure } from './parse.ts';
 import { projectAtlas } from './atlas.ts';
 import { navigation, hasNavigation } from './navigation.ts';
 import { relatedReading } from './groups.ts';
-import { studyIndex, scopeFor, valid, linkOk } from './study-index.ts';
+import { studyIndex, scopeFor, valid, linkOk, studyEdits } from './study-index.ts';
 export { scopeFor, studyList, studyUpdates } from './study-index.ts';
 
 export function reviewTopic(
@@ -233,7 +233,34 @@ export function wikiView(db: DatabaseSync, dir: string, study: string | null, co
     docs,
     related: atlas && hasNavigation(db) ? relatedReading(db, navigation(db, dir, all, index)) : undefined,
     pages: pages.map((p) => {
-      if (p === selected) return previous ? { ...p, previous } : p;
+      if (p === selected) {
+        const scope = index.get(p.path);
+        const edits = p.info.updates && studyEdits(db, scope);
+        const review = p.info.revision && p.info.status === 'draft' ? scope.sheet : undefined;
+        const gaps = review?.gaps?.filter(({ id, part }) => {
+          const doc = scope.docs.get(id);
+          return doc && Number.isSafeInteger(part) && part > 0 && part <= doc.parts;
+        });
+        const comparisons = review?.comparisons
+          ?.map((pair) =>
+            pair.flatMap(({ id, part }) => {
+              const doc = scope.docs.get(id);
+              if (!doc || !Number.isSafeInteger(part) || part < 1 || part > doc.parts) return [];
+              const [row] = viewParts(db, id, part, 1);
+              return row?.role === 'author' ? [{ id, part, text: row.text }] : [];
+            }),
+          )
+          .filter((pair) => pair.length === 2);
+        return {
+          ...p,
+          ...(previous ? { previous } : {}),
+          ...(comparisons ? { comparisons } : {}),
+          ...(gaps?.length ? { gaps } : {}),
+          ...(edits?.size
+            ? { edits: Object.fromEntries([...edits].map(([id, e]) => [id, e.summary])) }
+            : {}),
+        };
+      }
       const { path, info, draft, published } = p,
         guide = draft?.guide;
       return {

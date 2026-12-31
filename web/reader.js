@@ -83,6 +83,7 @@ export function readingQuery(raw, found) {
 export function reviewCaution(d) {
   if (d.trialReview === 'evidence-changed') return tr('试用依据已变化 · 反例仍待本人复核');
   if (d.trialReview === 'pending') return tr('试用收到反例 · 暂停复用');
+  if (d.challengeChanged) return tr('反例依据已变化，暂停复用');
   if (d.recheck === 'counterexample') return tr('收到反例 · 等待复核');
   if (d.recheck === 'version') return tr('依据已换版 · 等待复核');
   return d.superseded ? tr('历史版本') : '';

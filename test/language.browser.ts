@@ -206,7 +206,9 @@ test('Wiki updates show only verifiable old references, remain in the desk, and 
     await page.route('**/*', (r) =>
       new URL(r.request().url()).origin === base ? r.continue() : r.abort(),
     );
-    await page.goto(base + '/#study');
+    // A same-page visit with a query string must still return to the
+    // exact study after following an original passage.
+    await page.goto(base + '/?from=bookmark#study');
     await page.locator('.study-filter [href="#study?updates"]').click();
     const rows = page.locator('.study-entry');
     await rows.locator('.edition-link').first().waitFor();
@@ -284,6 +286,66 @@ test('Wiki updates show only verifiable old references, remain in the desk, and 
     await page.waitForURL(/part=1/);
     await page.locator('.proof[data-changed][aria-expanded="true"]').waitFor();
     assert.equal(await page.locator('#proof-view h3').innerText(), 'Shipping log');
+    const next = 'Operations/Audio';
+    for (const gap of [3, 5])
+      await stage(db, {
+        name: 'sound-' + gap + '.md',
+        topics: [next],
+        linked: { project: 'Studio', path: 'audio/' + gap + '.md' },
+        bytes: Buffer.from('Minimum gap between confirmation cues: ' + gap + ' seconds.'),
+      });
+    proposeStudy(db, dir, next, studyPacket(db, dir, next).token, {
+      intro: 'Compare the two requirements.',
+      sections: [{ heading: 'Timing', body: 'Establish which rule applies.', refs: ['S1#1', 'S2#1'] }],
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(base + '/?from=review#study/' + encodeURIComponent(next));
+    const links = page.locator('.study-pair a');
+    await links.first().waitFor();
+    assert.equal(await links.count(), 2);
+    const values = await links.allInnerTexts();
+    assert.match(values.join(' '), /3 seconds/);
+    assert.match(values.join(' '), /5 seconds/);
+    await fits(page);
+    await links.nth(1).click();
+    await page.locator('#read-panel .emphasis').waitFor();
+    assert.match(await page.locator('#read-panel .emphasis').first().innerText(), /confirmation cues/);
+    await page.goBack();
+    await links.first().waitFor();
+    await page.goto(base + '/?assistant=ask#library');
+    const scope = page.locator('[data-agent-scope]').first();
+    await scope.selectOption(JSON.stringify({ project: 'Studio' }));
+    await page
+      .locator('#agent-question')
+      .fill('What minimum gap applies between confirmation cues? Who signs the shipping manifest?');
+    await page.locator('[data-inspect-evidence]').click();
+    await page.locator('.brief-view [data-note="question_gaps"]').waitFor();
+    assert.equal(await page.locator('.brief-view .passage-lead.gap').count(), 1);
+    assert.equal(await page.locator('.brief-view .agent-comparison button').count(), 2);
+    const raw = page.locator('.brief-view .passage-lead [data-read-pin]').first();
+    assert.equal(await raw.isVisible(), true);
+    assert.equal(await page.locator('.brief-view .passage-lead.gap details[open]').count(), 0);
+    const lead = page.locator('.brief-view .passage-lead summary').first();
+    await lead.click();
+    await raw.waitFor({ state: 'hidden' });
+    await lead.click();
+    await raw.waitFor();
+    await fits(page);
+    const compose = page.locator('#agent-question');
+    await compose.fill('An unsent question');
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/agent'));
+    await page.locator('.brief-view .passage-lead.gap [data-search-question]').click();
+    const request = (await sent).postDataJSON();
+    assert.equal(request.op, 'brief');
+    assert.equal(request.question, 'Who signs the shipping manifest');
+    assert.deepEqual(request.scope, { project: 'Studio' });
+    await page.locator('.brief-view').nth(1).waitFor();
+    assert.equal(await compose.inputValue(), 'An unsent question');
+    assert.equal(await page.locator('.brief-view .passage-lead').count(), 2);
+    await fits(page);
+    await raw.click();
+    await page.locator('#read-panel .emphasis').waitFor();
+    assert.equal(page.context().pages().length, 1);
     assert.equal(db.prepare("SELECT count(*) n FROM studies WHERE state='approved'").get()?.n, 0);
     assert.deepEqual(errors, []);
   } finally {

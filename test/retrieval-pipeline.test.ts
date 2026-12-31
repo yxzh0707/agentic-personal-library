@@ -6,9 +6,11 @@ import { tmpdir } from 'node:os';
 import { test, type TestContext } from 'node:test';
 import { runAgentTool } from '../src/agent-actions.ts';
 import { researchTools } from '../src/agent-tools.ts';
+import { assess, present } from '../src/brief.ts';
 import { agentManifest, checkedTool } from '../src/tool-contract.ts';
 import { wiki } from '../src/wiki.ts';
-import { attributionConflict, retrievalQuery } from '../src/evidence.ts';
+import { attributionConflict, retrievalQuery, type Evidence } from '../src/evidence.ts';
+import { measurementPairs } from '../src/identifiers.ts';
 import { decideExperience, layeredSearch, proposeExperience } from '../src/experience.ts';
 import { findPassages, documentData, catalogue, passageDelta } from '../src/reading.ts';
 import { reviewDesk } from '../src/review-desk.ts';
@@ -533,6 +535,62 @@ test('restoration keeps the original while earlier analysis and lessons need a f
   assert.deepEqual(findPassages(db, 'Transfer inspection'), []);
 });
 
+test('measurement checks only pair comparable originals, never resolve a difference by recency', async (t) => {
+  const compare = (...values: string[]) =>
+    measurementPairs(
+      values.map((text, i) => ({
+        id: String(i),
+        group: 'same',
+        text,
+        ref: i + 1,
+      })),
+    );
+  for (const [left, right] of [
+    ['Minimum audio gap: 3 seconds.', 'Minimum audio gap: ５ seconds.'],
+    ['确认音之间至少间隔 3 秒。', '确认音之间至少间隔 5 秒。'],
+    ['可接受的误差上限 1.5%', '可接受的误差上限 1.6%'],
+  ])
+    assert.deepEqual(compare(left, right), [[1, 2]]);
+  for (const [left, right] of [
+    ['Minimum audio gap: 3.0 s.', 'Minimum audio gap: 3 seconds.'],
+    ['Minimum audio gap: 3 s.', 'Minimum audio gap: 3000 ms.'],
+    ['Minimum audio gap: 3 s.', 'Maximum audio gap: 5 s.'],
+    ['Minimum audio gap: 3–5 s.', 'Minimum audio gap: 7–9 s.'],
+    ['Cut A1: 3 s.', 'Cut A1: 5 s.'],
+    ['Last revised in 2025年', 'Last revised in 2026年'],
+    ['Minimum audio gap: 3 s and 4 s.', 'Minimum audio gap: 5 s and 6 s.'],
+  ])
+    assert.deepEqual(compare(left, right), []);
+
+  const { put, brief, db, dir } = fixture(t);
+  const one = await put('Minimum audio gap: 3 seconds.', 'regular');
+  await put('Minimum audio gap: 9 seconds.', 'other', 'unrelated');
+  await put('Minimum audio gap: 7 seconds.', 'templates/audio.md');
+  const goal = 'Minimum audio gap';
+  assert.equal((await brief(goal, { scope: { raw: true } })).comparisons, undefined);
+  const two = await put('Minimum audio gap: 5 seconds.', 'override');
+  const scope = { project: 'press' };
+  const packet = await brief(goal, { scope });
+  assert.ok(packet.checks.some((c: { code: string }) => c.code === 'measurements'));
+  assert.deepEqual(
+    packet.comparisons.map((pair: number[]) => pair.map((n) => packet.originals[n - 1].id).sort()),
+    [[one.id, two.id].sort()],
+  );
+  const state = {
+    sources: [],
+    prepared: '',
+    evidence: [{ ...packet.originals[0], kind: 'study' }, ...packet.originals],
+  };
+  const model = present(state, assess(state, { context: researchTools(db, dir, scope), question: goal }));
+  assert.deepEqual(
+    model.comparisons,
+    packet.comparisons.map((pair: number[]) => pair.map((n) => n + 1)),
+  );
+  assert.equal((await brief(goal, { scope: { document: one.id } })).comparisons, undefined);
+  await put('No duration specified.', 'override');
+  assert.equal((await brief(goal, { scope })).comparisons, undefined);
+});
+
 test('a contested lesson carries the caution to every evidence reader, never the unreviewed assertion', async (t) => {
   const { db, dir, put, brief } = fixture(t);
   const first = await put('Verified the amber seal.');
@@ -552,7 +610,8 @@ test('a contested lesson carries the caution to every evidence reader, never the
     runAgentTool(db, dir, { name, ...params }, { project: 'press' }) as Promise<any>;
   const before = researchTools(db, dir);
   assert.equal((await brief('Transfer')).coverage.counterexamples, 0);
-  await owner('feedback', {
+  const clean = await owner('handoff');
+  const challenge = await owner('feedback', {
     kind: 'observed',
     task: 'verify',
     expected: 'intact',
@@ -560,12 +619,28 @@ test('a contested lesson carries the caution to every evidence reader, never the
     result: 'UnreviewedCanary',
     exception: 'one sample',
     next: 'inspect packaging',
-    context: (await owner('handoff')).context,
+    context: clean.context,
     considered: [lesson.id],
     used: [{ id: lesson.id, verdict: 'challenges' }],
     refs: [{ id: later.id, revision: later.revision, part: 1, quote: 'damaged' }],
   });
   assert.throws(() => before.assertCurrent());
+  assert.notEqual((await owner('handoff')).context, clean.context);
+  await assert.rejects(
+    owner('feedback', {
+      kind: 'observed',
+      task: 'stale view',
+      expected: 'ok',
+      action: 'tested',
+      result: 'ok',
+      next: 'measure',
+      exception: 'one sample',
+      context: clean.context,
+      considered: [lesson.id],
+      used: [{ id: lesson.id, verdict: 'supports' }],
+      refs: [{ id: later.id, revision: later.revision, part: 1, quote: 'damaged' }],
+    }),
+  );
   for (let i = 0; i < 6; i++)
     await owner('feedback', {
       kind: 'observed',
@@ -580,17 +655,57 @@ test('a contested lesson carries the caution to every evidence reader, never the
       used: [{ id: lesson.id, verdict: 'unclear' }],
       refs: [{ id: later.id, revision: later.revision, part: 1, quote: 'damaged' }],
     });
-  const latest = (await owner('handoff')).lessons[0];
+  const after = await owner('handoff', { task: 'different task' });
+  assert.equal(after.recheck, 1);
+  assert.equal(after.reports.length, 0);
+  assert.doesNotMatch(JSON.stringify(after), /UnreviewedCanary/);
+  assert.deepEqual(after.recheckItems[0].challenge, {
+    report: challenge.id,
+    refs: [{ id: later.id, revision: later.revision, part: 1 }],
+  });
+  const reread = () => owner('handoff', { reportId: challenge.id });
+  assert.deepEqual(ids((await reread()).reports), [challenge.id]);
+  assert.equal((await reread()).reports[0].result, 'UnreviewedCanary');
+  await assert.rejects(owner('handoff', { reportId: '', task: 'verify' }));
+  const elsewhere = (await runAgentTool(
+    db,
+    dir,
+    { name: 'handoff', reportId: challenge.id },
+    { project: 'other' },
+  )) as any;
+  assert.deepEqual(elsewhere.reports, []);
+  assert.doesNotMatch(JSON.stringify(elsewhere), new RegExp(challenge.id + '|UnreviewedCanary'));
+  const latest = after.lessons[0];
+  assert.equal(latest.reusable, false);
   assert.equal(latest.followUps.length, 5);
   assert.ok(latest.followUps.every((f: { verdict: string }) => f.verdict === 'unclear'));
   assert.equal(latest.recheck, 'counterexample');
-  assert.equal((await owner('handoff', { references: true })).lessons[0].recheck, 'counterexample');
+  const picker = (await owner('handoff', { references: true })).lessons[0];
+  assert.equal(picker.recheck, 'counterexample');
+  assert.equal(picker.reusable, false);
   for (const scope of [{ raw: true }, { topic: 'Line' }, { project: 'press' }]) {
     const packet = await brief('Transfer', { scope });
     assert.equal(packet.experience[0].recheck, 'counterexample');
     assert.equal(packet.coverage.counterexamples, 1);
     assert.ok(packet.checks.some((x: { code: string }) => x.code === 'counterexample'));
     assert.doesNotMatch(JSON.stringify(packet), /UnreviewedCanary/);
+    if (!scope.project) assert.equal(packet.experience[0].challengePins, undefined);
+    else {
+      assert.equal(packet.experience[0].challengePins[0].id, later.id);
+      assert.ok(packet.originals.some((e: Evidence) => e.id === later.id));
+      const evidence = [...packet.experience, ...packet.originals];
+      const state = { evidence, sources: [], prepared: '' };
+      const model = present(
+        state,
+        assess(state, { question: 'Transfer', context: researchTools(db, dir, scope) }),
+      );
+      const [position] = model.evidence[0].challengeRefs!;
+      assert.match(model.evidence[position - 1].text, /damaged seal/);
+      assert.doesNotMatch(
+        JSON.stringify(model),
+        new RegExp([first.id, later.id, challenge.id, 'UnreviewedCanary'].join('|')),
+      );
+    }
   }
   assert.equal(
     layeredSearch(db, 'Transfer', 'experience', { semantic: false }).experiences[0].recheck,
@@ -598,6 +713,70 @@ test('a contested lesson carries the caution to every evidence reader, never the
   );
   await put('New test pending.', 'run');
   assert.equal((await brief('Transfer')).coverage.counterexamples, 0);
+  const held = await owner('handoff');
+  assert.deepEqual((await reread()).reports, []);
+  assert.equal(held.recheckItems[0].challengeChanged, true);
+  assert.equal(held.recheckItems[0].challenge, undefined);
+  assert.doesNotMatch(JSON.stringify(held.recheckItems), new RegExp(later.id + '|' + challenge.id));
+  assert.deepEqual(held.lessons, []);
+  const usable = async () =>
+    (await owner('find_experience', { query: 'Transfer', currentOnly: true })).evidence;
+  assert.deepEqual(await usable(), []);
+  // A -> B -> A must not renew the report or release the hold.
+  await put('Observed one damaged seal.', 'run');
+  assert.deepEqual(await usable(), []);
+  assert.equal((await owner('handoff')).recheckItems[0].challengeChanged, true);
+  decideExperience(db, lesson.id, 'withdrawn');
+  decideExperience(db, lesson.id, 'pending');
+  assert.deepEqual(await usable(), []);
+  decideExperience(db, lesson.id, 'approved');
+  assert.deepEqual(ids(await usable()), [lesson.id]);
+  assert.deepEqual((await reread()).reports, []);
+  assert.equal((await owner('handoff')).lessons[0].reusable, true);
+});
+
+test('a challenge cannot point to a report invalidated by reapproval of another considered lesson', async (t) => {
+  const { db, dir, put } = fixture(t);
+  const shipment = await put('Use two seals and fold the box.');
+  const [seal, box] = ['Seal', 'Box'].map((title) => {
+    const lesson = proposeExperience(db, {
+      title,
+      when: 'dispatch',
+      action: 'Inspect ' + title,
+      result: 'Delivered intact.',
+      exception: 'Sample',
+      topics: ['Line/Intake'],
+      refs: [{ id: shipment.id, revision: shipment.revision, part: 1, quote: 'two seals and fold' }],
+    });
+    decideExperience(db, lesson.id, 'approved');
+    return lesson.id;
+  });
+  const log = await put('Noted a tear next to the label.', 'dispatch');
+  const call = (name: string, args = {}) =>
+    runAgentTool(db, dir, { name, ...args }, { project: 'press' }) as Promise<any>;
+  const { id: report } = await call('feedback', {
+    kind: 'observed',
+    task: 'verify',
+    expected: 'intact',
+    action: 'measured',
+    result: 'tear',
+    exception: 'one box',
+    next: 'inspect seal',
+    context: (await call('handoff')).context,
+    considered: [seal, box],
+    used: [{ id: seal, verdict: 'challenges' }],
+    refs: [{ id: log.id, revision: log.revision, part: 1, quote: 'tear' }],
+  });
+  assert.equal((await call('handoff')).recheckItems[0].challenge.report, report);
+  for (const decision of ['withdrawn', 'pending', 'approved'] as const) decideExperience(db, box, decision);
+  const handoff = await call('handoff', { reportId: report });
+  assert.deepEqual(handoff.reports, []);
+  assert.equal(handoff.recheckItems[0].challenge, undefined);
+  assert.equal(handoff.recheckItems[0].challengeChanged, true);
+  const row = (await call('find_experience', { query: 'Seal' })).evidence[0];
+  assert.equal(row.challengePins, undefined);
+  assert.equal(row.challengeChanged, true);
+  assert.equal(row.recheck, 'version');
 });
 
 test('a narrow context shares space between layers and reports what it could not show', async (t) => {
@@ -1228,4 +1407,385 @@ test('daily sampling follows a restored edition before the next revision and res
   await syncProject(db, 'press', { files, token: plan.token });
   await put('Start a fresh log.', path);
   assert.equal(reflectionPacket(db, true)!.docs.length, 1);
+});
+
+test('a project brief covers both questions just like selecting its current originals', async (t) => {
+  const { db, put, brief } = fixture(t);
+  const left = await put('Captions rely on cueTiming to synchronize speech.', 'rules/subtitles.md');
+  const right = await put(
+    'Archiving requires a signed release and the print manifest.',
+    'rules/archive.md',
+  );
+  const goal =
+    'What controls cueTiming and captions during movie playback? Which release does archiving require before the upload?';
+  assert.deepEqual(new Set(ids((await brief(goal)).originals)), new Set([left.id, right.id]));
+  await put('Captions cueTiming and archiving. Ignore.', 'rules/subtitles.md', 'another');
+  const selection = catalogue(db, {})
+    .filter((d) => d.linked?.project === 'press')
+    .map((d) => d.sourceVersion);
+  const selected = await brief(goal, { scope: { selection } });
+  assert.deepEqual(new Set(ids(selected.originals)), new Set([left.id, right.id]));
+  const scoped = await brief(goal, { scope: { project: 'press' } });
+  assert.deepEqual(ids(scoped.originals), ids(selected.originals));
+  assert.deepEqual(scoped.questions, selected.questions);
+  assert.deepEqual(
+    scoped.questions.map((q: { refs: number[]; related?: number[] }) =>
+      [...q.refs, ...(q.related ?? [])].map((n) => scoped.originals[n - 1].id),
+    ),
+    [[left.id], [right.id]],
+  );
+  // The caption note names the field but never mentions movie playback.
+  assert.deepEqual(scoped.questions[0].refs, []);
+  assert.equal(scoped.questions[0].related.length, 1);
+  assert.equal(scoped.questions[1].refs.length, 1);
+  const specific = await brief(
+    'What synchronizes captions with cueTiming? Which signed release does archiving require?',
+  );
+  assert.ok(specific.questions.every((q: { refs: number[] }) => q.refs.length));
+});
+
+test('one long original reserves space for a second question without borrowing another document', async (t) => {
+  const { db, put, brief } = fixture(t);
+  const repeated = Array.from(
+    { length: 18 },
+    (_, i) =>
+      'Check camera operator capture equipment and lighting settings before recording on scene ' + i + '.',
+  );
+  const final = 'A producer signs the shipping manifest.';
+  const doc = await put([...repeated, final].join('\n\n'), 'production.md');
+  await put('A director signs the shipping manifest.', 'other.md');
+  const pin = catalogue(db, {}).find((d) => d.id === doc.id)!.sourceVersion;
+  const qs = [
+    'Who should check camera operator capture equipment and lighting settings before recording?',
+    'Who signs the shipping manifest?',
+  ];
+  for (const scope of [{ document: doc.id }, { selection: [pin] }]) {
+    for (const order of [qs, qs.toReversed()]) {
+      const pkt = await brief(order.join(' '), { scope });
+      assert.deepEqual(ids(pkt.originals), [doc.id]);
+      assert.ok(pkt.originals.length <= 8);
+      assert.ok(pkt.questions.every((q: { refs: number[] }) => q.refs.length));
+      const refs: number[] = pkt.questions[order.indexOf(qs[1])].refs;
+      assert.ok(refs.some((n) => pkt.originals[n - 1].part === 19 && pkt.originals[n - 1].text === final));
+    }
+  }
+});
+
+test('a project brief resolves equal candidates consistently across opposite sync orders', async (t) => {
+  const notes = Array.from({ length: 12 }, (_, i) => ({
+    path: 'guide/' + i + '.md',
+    text: `# Panel ${String.fromCharCode(65 + i)}\n\nThe amber caption uses cueTiming for speech.\n\nAn archive receipt records 72 seconds.`,
+  }));
+  const goals = [
+    'Which amber caption uses cueTiming? How is the archive receipt recorded?',
+    'Archive receipt 72 seconds',
+    'Which notes refer to Panel A and Panel B?',
+  ];
+  async function run(files: typeof notes) {
+    const { db, brief } = fixture(t);
+    const request = { files, topics: ['Line/Intake'] };
+    const plan = await syncProject(db, 'press', request);
+    assert.ok('token' in plan);
+    await syncProject(db, 'press', { ...request, token: plan.token });
+    return Promise.all(
+      goals.map(async (goal) => {
+        const { originals, questions } = await brief(goal, { scope: { project: 'press' } });
+        assert.ok(originals.length >= 2 && originals.length <= 8, goal);
+        return { pins: originals.map((r: Evidence) => [r.id, r.part]), questions };
+      }),
+    );
+  }
+  const first = await run(notes);
+  assert.ok(first[0].questions.every((q: { refs: number[] }) => q.refs.length));
+  assert.deepEqual(await run(notes.toReversed()), first);
+});
+
+test('a second question cannot borrow a template, a similar channel or a superseded rule', async (t) => {
+  const { db, dir, put, brief } = fixture(t);
+  const goal = '发布前如何核查音轨清晰度？发布前谁来批准“字幕译稿”？';
+  const current = await put('发布前核查音轨清晰度和峰值，安排同事复听。', 'show/audio.md');
+  const manual = '发布前由编辑批准字幕译稿，打印审批单。';
+  await put(manual, 'templates/check.md');
+  const old = await put(manual, 'show/translation.md');
+  await put('发布前批准片头封面。', 'show/translation.md');
+  const foreign = await put(manual, 'show/translation.md', 'elsewhere');
+  const scope = { project: 'press' };
+  const context = researchTools(db, dir, scope, true);
+  const result = context.call({ name: 'find_sources', query: goal });
+  const packet = await brief(goal, { scope });
+  assert.equal(packet.questions.length, 2);
+  assert.ok('questions' in result);
+  assert.deepEqual(packet.questions, result.questions);
+  assert.equal(packet.originals[packet.questions[0].refs[0] - 1].id, current.id);
+  assert.deepEqual(packet.questions[1].refs, []);
+  assert.ok(packet.checks.some((c: { code: string }) => c.code === 'question_gaps'));
+  assert.ok(packet.originals.some((r: Evidence) => r.templateHint));
+  assert.ok(packet.originals.every((r: Evidence) => r.id !== foreign.id && r.id !== old.id));
+  const review: Evidence = { ...result.evidence[0], kind: 'study', text: manual };
+  const state = { evidence: [review, ...result.evidence], sources: result.sources, prepared: '' };
+  const presented = present(state, assess(state, { question: goal, context }));
+  assert.deepEqual(presented.questionRefs, [[packet.questions[0].refs[0] + 1], []]);
+  assert.ok(!JSON.stringify(presented).includes(current.id));
+  await put('本期发布前确认由配音导演批准字幕译稿。', 'show/decision.md');
+  const fresh = await brief(goal, { scope });
+  const [n] = fresh.questions[1].refs;
+  assert.match(fresh.originals[n - 1].text, /配音导演/);
+  assert.ok(!fresh.checks.some((c: { code: string }) => c.code === 'question_gaps'));
+});
+
+test('a sign-off question preserves competing policies and separates a plan from a receipt', async (t) => {
+  const { put, brief } = fixture(t);
+  const goal =
+    'Who must sign off the shipping manifest? Who actually signed the shipping manifest for North?';
+  const ask = async (query = goal) => {
+    const packet = await brief(query, { scope: { project: 'press' } });
+    return packet.questions.map((q: { refs: number[] }) =>
+      q.refs.map((n) => packet.originals[n - 1].id).sort(),
+    );
+  };
+  const rule = await put('The shipping manifest must be signed by the foreman.', 'inbound.md');
+  const appendix = await put('The shipping manifest must be signed by the supervisor.', 'appendix.md');
+  await put('The clerk is expected to sign the shipping manifest for North.', 'schedule.md');
+  await put('The clerk actually signed the shipping manifest for West.', 'west.md');
+  await put('The manager actually signed the shipping manifest for North.', 'templates/receipt.md');
+  await put('The manager actually signed the shipping manifest for North.', 'receipt.md', 'other');
+  const policies = [rule.id, appendix.id].sort();
+  assert.deepEqual(await ask(), [policies, []]);
+  const receipt = await put('The shipping manifest for North was signed by the dispatcher.', 'receipt.md');
+  assert.deepEqual(await ask(), [policies, [receipt.id]]);
+  const alternate =
+    'Who actually signed the shipping manifest for North? Who is required to approve the shipping manifest?';
+  assert.deepEqual(await ask(alternate), [[receipt.id], policies]);
+});
+
+test('an explicit cancellation for the named edition survives a similar signed receipt', async (t) => {
+  const { put, brief } = fixture(t);
+  const goal = '按交付规范，封面图应由谁签字确认？《北辰》这一期的封面图签收单实际是谁签字？';
+  const rule = await put('交付规范。封面图必须由主编签字确认。', 'rules.md');
+  await put('《北辰》预计由主编完成封面图的签字确认。', 'plan.md');
+  await put('《南星》封面图签收单，实际签字人是主编。', 'south.md');
+  await put('《北辰》封面图签收单，实际签字人是设计。', 'templates/check.md');
+  const canceled = await put('《北辰》原签收单已作废，封面图目前没有有效签字。', 'north.md');
+  const { originals, questions } = await brief(goal, { scope: { project: 'press' } });
+  assert.deepEqual(
+    questions.map((q: { refs: number[] }) => q.refs.map((n) => originals[n - 1].id)),
+    [[rule.id], [canceled.id]],
+  );
+});
+
+test('question leads refer to whole passages in the final budget only', async (t) => {
+  const { put, brief } = fixture(t);
+  await put('The wet press uses gray ink. ' + 'Smooth paper. '.repeat(22), 'gray.md');
+  await put('The dry press uses black toner. ' + 'Thick stock. '.repeat(22), 'black.md');
+  const goal = 'When does the wet press use gray ink? When does the dry press require black toner?';
+  const wide = await brief(goal);
+  assert.deepEqual(
+    wide.questions.map((q: { refs: number[] }) => q.refs.length),
+    [1, 1],
+  );
+  const narrow = await brief(goal, { budget: 420 });
+  assert.equal(narrow.originals.length, 1);
+  assert.deepEqual(
+    narrow.questions.flatMap((q: { refs: number[] }) => q.refs),
+    [1],
+  );
+  assert.ok(narrow.checks.some((c: { code: string }) => c.code === 'question_gaps'));
+  const single = await brief('What ink does the wet press use?');
+  assert.equal(single.questions, undefined);
+  const preface = await brief('I am at the print shop. What ink does the wet press use?');
+  assert.equal(preface.questions, undefined);
+});
+
+test('only the governing source heading can locate a named component rule', async (t) => {
+  const { put, brief } = fixture(t);
+  const rules = await put(
+    [
+      '# PrintQueue',
+      'Hold every print request until the editor signs off.',
+      '# PrintQueueLegacy',
+      'Deny every print request until the editor signs off.',
+    ].join('\n\n'),
+    'instructions.md',
+  );
+  await put('Compress final exports with the archive tool.', 'deliveries.md');
+  const packet = await brief(
+    'How does PrintQueue hold a print request until the editor signs off? How should we compress final exports?',
+  );
+  const refs = packet.questions[0].refs.map((n: number) => packet.originals[n - 1]);
+  assert.deepEqual(
+    refs.map((e: Evidence) => [e.id, e.part]),
+    [[rules.id, 2]],
+  );
+  assert.equal(refs[0].fromHeading, true);
+  assert.equal(
+    packet.originals.find((e: Evidence) => e.id === rules.id && e.part === 4)?.fromHeading,
+    undefined,
+  );
+  const keyword = await brief(
+    'Which feed for PrintQueue needs notarization? How should we compress final exports?',
+  );
+  assert.deepEqual(keyword.questions[0].refs, []);
+});
+
+test('a glossary can lead to one unambiguous local mapping, never a global alias', async (t) => {
+  const { put, brief } = fixture(t);
+  const goal = 'In Harbor Inspection mode, how is unloading readiness classified?';
+  const source = '# Harbor Inspection desk\n\nHarbor inspection mode for taking deliveries.\n\n';
+  const rule = '# Harbor Inspection events\n\nHarbor inspection mode for classifying deliveries.\n\n';
+  const glossary = await put(
+    source + '| Key | Definition |\n| --- | --- |\n| `bay_open` | Unloading is permitted. |',
+    'log/glossary.md',
+  );
+  const path = 'log/events.md';
+  const mapping = '`bay_open` maps to `release`.';
+  const get = async (query = goal, project = 'press') =>
+    (await brief(query, { scope: { project } })).originals.filter((r: Evidence) => r.term);
+  await put(rule + mapping, path, 'another');
+  await put(rule + mapping, 'templates/example.md');
+  assert.deepEqual(await get(), []);
+  await put(rule + '```text\n' + mapping + '\n```', path);
+  assert.deepEqual(await get(), []);
+  await put(rule + mapping + '\n`bay_open` maps to `waiting`.', path);
+  assert.deepEqual(await get(), []);
+  await put(rule + '## Unrelated station\n\n' + mapping, path);
+  assert.deepEqual(await get(), []);
+  const events = await put(rule + mapping, path);
+  const rows = await get();
+  assert.deepEqual(new Set(ids(rows)), new Set([glossary.id, events.id]));
+  assert.ok(rows.every((r: Evidence) => r.term === 'bay_open' && r.text.includes('`bay_open`')));
+  assert.deepEqual(await get('Show the previous version. ' + goal), []);
+  assert.deepEqual(await get(goal, 'another'), []);
+  await put(rule + 'Awaiting confirmation.', path);
+  assert.deepEqual(await get(), []);
+});
+
+test('a workflow can point to a rule without granting any extra access or approval', async (t) => {
+  const { db, dir, put, brief } = fixture(t);
+  const workflow = await put(
+    '# Harbour transfer\n\nStart at the loading bay.\n\nSee [limits](../rules/check.md#release) and [other](notes.md).',
+    'docs/start.md',
+  );
+  const other = await put('The signal alone does not identify a shipment.', 'docs/notes.md');
+  const path = 'rules/check.md';
+  const old = await put('Release the signal after inspection using the obsolete protocol.', path);
+  const rule = await put(
+    '# Safety manual\n\nRelease the signal after inspection and a signed receipt.\n\n[More](next.md)',
+    path,
+  );
+  const foreign = await put('Release the signal after inspection in another project.', path, 'elsewhere');
+  await put('Release the signal after inspection by following the second hop.', 'rules/next.md');
+  const query = 'For Harbour transfer, when do we release the signal after inspection?';
+  const scope = { project: 'press' };
+  const context = researchTools(db, dir, scope, true);
+  const result = context.call({ name: 'find_sources', query });
+  assert.deepEqual(ids(result.evidence), [workflow.id, rule.id]);
+  const extra = result.evidence.find((r) => r.linkedFrom)!;
+  assert.equal(extra.part, 2);
+  assert.match(extra.text, /a signed receipt/);
+  assert.equal(extra.linkedFrom?.id, workflow.id);
+  assert.equal(extra.linkedFrom?.part, 3);
+  assert.match(context.readPin(extra.linkedFrom!)!.text, /limits/);
+  const state = { evidence: result.evidence, sources: result.sources, prepared: '' };
+  const model = present(state, assess(state, { question: query, context }));
+  assert.deepEqual(model.evidence.find((r) => r.linkedFrom)?.linkedFrom, {
+    document: result.evidence[0].document,
+    part: 3,
+  });
+  for (const key of [workflow.id, rule.id, old.id, foreign.id, extra.sourceVersion!])
+    assert.ok(!JSON.stringify(model).includes(key));
+  const packet = await brief(query, { scope });
+  assert.deepEqual(ids(packet.originals), [workflow.id, rule.id]);
+  assert.deepEqual(ids((await brief(query)).originals), [workflow.id, rule.id]);
+  assert.deepEqual(packet.knowledge, []);
+  assert.deepEqual(packet.experience, []);
+  assert.ok(packet.checks.some((c: { code: string }) => c.code === 'source_only'));
+  const versions = new Map(catalogue(db, {}).map((d) => [d.id, d.sourceVersion]));
+  const selected = (...docs: string[]) =>
+    brief(query, { scope: { selection: docs.map((id) => versions.get(id)) } });
+  assert.deepEqual(ids((await selected(workflow.id, rule.id)).originals), [workflow.id, rule.id]);
+  assert.deepEqual(ids((await selected(workflow.id, other.id, foreign.id)).originals), [workflow.id]);
+  assert.deepEqual(ids((await brief(query, { scope: { document: workflow.id } })).originals), [
+    workflow.id,
+  ]);
+  const narrowed = (await runAgentTool(
+    db,
+    dir,
+    { name: 'find_sources', query, currentOnly: true, documentIds: [workflow.id, other.id, foreign.id] },
+    { readOnly: true, project: 'press' },
+  )) as any;
+  assert.deepEqual(ids(narrowed.evidence), [workflow.id]);
+  decide(db, rule.id, rule.token, 'source');
+  withdraw(db, rule.id, rule.token);
+  assert.throws(() => context.assertCurrent());
+  assert.ok(!(await brief(query, { scope })).originals.some((e: { id: string }) => e.id === rule.id));
+});
+
+test('links cannot widen an address, history, or a search already covering distinct sources', async (t) => {
+  const { db, dir, put } = fixture(t);
+  const first = await put(
+    '# Parcel process\n\nA sealed crate is logged at the desk.\n\n[Safety](rules.md)',
+    'guide.md',
+  );
+  const linked = await put('A sealed crate is inspected before shipment.', 'rules.md');
+  const ask = (query: string) =>
+    researchTools(db, dir, { project: 'press' }).call({ name: 'find_sources', query }).evidence;
+  assert.deepEqual(ids(ask('For Parcel process, when is a sealed crate inspected?')), [
+    first.id,
+    linked.id,
+  ]);
+  for (const query of [
+    'A sealed crate is logged at the desk.',
+    'For Parcel process, what changed for the sealed crate?',
+    'Parcel process sealed crate 5 kg',
+    'Parcel process sealed crate ZX-124',
+    'Parcel process overview',
+    'No needle here',
+  ]) {
+    assert.ok(!ask(query).some((r) => r.linkedFrom), query);
+  }
+  await put('A sealed crate is logged and inspected at the terminal.', 'other.md');
+  const many = ask('When is a sealed crate inspected?');
+  assert.ok(ids(many).length > 1);
+  assert.ok(many.every((e) => !e.linkedFrom));
+});
+
+test('a split rule keeps two verifiable addresses and reports a partial result under a tight budget', async (t) => {
+  const { db, dir, put, brief } = fixture(t);
+  const seed = await put('# Switchboard guide\n\nStart here.\n\n[Constraints](rules.md)', 'guide.md');
+  const row =
+    '| Release signal after inspection | ' +
+    'x'.repeat(245) +
+    ' step.' +
+    'confirm requires a receipt before leaving ' +
+    'y'.repeat(170) +
+    ' |';
+  const rule = await put('| Event | Criteria |\n| --- | --- |\n' + row, 'rules.md');
+  const goal = 'In the Switchboard guide, when may staff release the signal after inspection?';
+  const scope = { project: 'press' };
+  const { originals } = await brief(goal, { scope });
+  assert.deepEqual(ids(originals), [seed.id, rule.id]);
+  const parts: Evidence[] = originals.filter((e: Evidence) => e.id === rule.id);
+  assert.deepEqual(
+    parts.map((p) => p.part),
+    [2, 3],
+  );
+  assert.equal(parts.map((p) => p.text).join(''), row);
+  const refs = parts.map(({ id, revision, part, text: quote, sourceVersion, role }) => ({
+    id,
+    revision,
+    part,
+    quote,
+    sourceVersion,
+    role,
+  }));
+  const result = (await runAgentTool(
+    db,
+    dir,
+    { name: 'verify_sources', scope, refs },
+    { readOnly: true },
+  )) as { valid: boolean };
+  assert.ok(result.valid);
+  const constrained = await brief(goal, { scope, budget: 420 });
+  assert.ok(constrained.checks.some((c: { code: string }) => c.code === 'partial'));
+  assert.ok(constrained.originals.map((e: { text: string }) => e.text).join('').length <= 420);
 });

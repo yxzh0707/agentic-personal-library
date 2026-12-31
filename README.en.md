@@ -140,6 +140,14 @@ Choose **Revised only** in the topic Wiki to narrow the current folder and purpo
 
 When authorized to see earlier editions, an agent can use `document_info` with `changes=true` and the current `sourceVersion`. For later pages, pass `next` as `part` and `previous.sourceVersion` as `priorVersion`. A pinned question still covers only the selected current originals. Earlier passages are historical context. Comparison never edits a source or approves a conclusion.
 
+**What changes the next action?**
+
+Suppose a channel revises its audio guide. Run `wiki lint` and open the changed passage. When preparing a study, the library prioritizes changes since the last reading where it can trace the editions. It keeps references to unchanged passages. The review shows how many passages changed, reached the agent and were cited. If the packet was incomplete, open the first omitted passage. The owner still decides whether to adopt the draft.
+
+Ask “How do we check soundtrack clarity? Who approves the subtitle translation?” Choose **Evidence** to inspect the leads for each question. Weak matches are labeled separately. Choose **Search** beside a question to look it up locally within the same scope. The original results and any unsent text stay in place. When two current guides use identical wording with different measurements, open both and check their channel, edition and conditions. Templates, linked definitions and similar wording cannot establish that an action took place.
+
+To check whether a rule was followed, ask “Who must sign off the cover image? Who actually signed the cover image for North?” Name the same item in both questions and specify the episode. A schedule or example form still needs to be checked against a current receipt.
+
 **How groups change**
 
 Local hints come from titles, file names, folders and topics. When no use is apparent, working folders or rules identify process records. Standalone web captures, videos and saved excerpts are references. Pasting a link into a note does not trigger this fallback. For a linked Markdown file named only by its file stem, the list tries the first top-level heading. A recurring subject needs two distinct originals with a matching subject in the same context and use. Among the remaining files without a manual assignment, if at least two folders each contain two or more files, the Wiki groups those batches by folder. Singletons stay together at the parent level. Groups adjust when sources change or disappear. The idle Wiki checks the local revision when you return to the window.
@@ -316,7 +324,7 @@ Choose **Project tools** → **Sync sources** to compare selected documents. For
 
 1. Check the objective, current versions and approved lessons. Within a project, ask “What is the current registration process?” or “Compare the current version with the previous one.” For “What feedback is there for QA-317?”, the assistant searches current reports before choosing excerpts. Use `handoff` with `query` to search outcomes and quotations, or `task` to filter by task name including historical reports.
 2. Record only the results you explicitly want to keep. Use `feedback` with `suggestion` for a proposed next step. An `observed` report includes expectations, action, outcome, limitations, next step and versioned quotations. Separate lessons `considered` from those `used`. Supporting or challenging a lesson requires new source evidence.
-3. Use `submit_draft` with `type: feedback` to propose a reusable lesson. It becomes available as a lesson only after owner approval. Counterexamples prompt review. Recheck evidence when files change.
+3. Use `submit_draft` with `type: feedback` to propose a reusable lesson. It becomes available only after owner approval. If later results challenge the lesson, the project handoff lists it for review. Open the report and its source passages before proposing a correction. Replacing the source of a challenge does not automatically restore the old advice.
 4. Without a live task, choose **Rehearse feedback** in **Project tools**. A separate in-memory vault uses two documents to exercise rollback, reporting, simulated approval, reuse and withdrawal. It verifies the workflow without writing to your library or establishing business impact.
 
 Restoring identical bytes reuses the original. Earlier interpretations still need checking. If a referenced source changes after preview, confirmation requires a new review. Unrelated project updates leave the preview valid.

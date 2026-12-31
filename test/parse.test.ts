@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pdf, docx } from './text-fixtures.ts';
-import { parse, splitText } from '../src/parse.ts';
+import { markdownLinks, parse, splitText } from '../src/parse.ts';
 
 test('PDF preserves last page and location', async () => {
   const doc = await parse('a.pdf', pdf());
@@ -112,4 +112,67 @@ test('CLI imports PDF and DOCX, keeps them pending, and exports exact bytes', as
     ),
   );
   assert.match(call('inbox', '--html').toString(), /其中 0 份整理稿待审/);
+});
+
+test('Markdown tables keep short rows and their punctuation intact without inventing headers', async () => {
+  const header = '| State | Constraint |\n| :--- | ---: |';
+  const rows = [
+    '| Start | ' + 'x'.repeat(213) + ' |',
+    '| Ready | ' +
+      'y'.repeat(70) +
+      ' `stage.confirm` must follow the previous transition by at least 3.25 seconds. |',
+    '| 渲染 | 等待确认后再进行。' + '文'.repeat(185) + ' |',
+    '| End | no further actions |',
+  ];
+  const table = [header, ...rows].join('\n');
+  for (const name of ['spec.md', 'spec.mdx', 'spec.markdown']) {
+    const { parts } = await parse(name, Buffer.from('# Rules\r\n\r\n' + table.replaceAll('\n', '\r\n')));
+    const pieces = parts.slice(1);
+    assert.ok(pieces.length > 1);
+    assert.equal(pieces.map((p) => p.text).join('\n'), table);
+    assert.ok(pieces.every((p, i) => p.text.length <= 420 && p.at === '行 3 · Rules · ' + (i + 1)));
+    for (const row of rows) assert.ok(pieces.some((p) => p.text.includes(row)));
+  }
+  const wide = '| Warning | ' + '警告📝'.repeat(150) + ' |';
+  const long = await parse('wide.md', Buffer.from([header, wide, rows[0]].join('\n')));
+  assert.ok(long.parts.every((p) => p.text.isWellFormed() && p.text.length <= 420));
+  assert.ok(long.parts.some((p) => p.text.includes(rows[0])));
+  assert.equal(
+    long.parts
+      .map((p) => p.text)
+      .join('')
+      .replace(/\s/g, ''),
+    [header, wide, rows[0]].join('').replace(/\s/g, ''),
+  );
+  const prose = await parse('spec.txt', Buffer.from(table));
+  assert.deepEqual(
+    prose.parts.map((p) => p.text),
+    splitText(table),
+  );
+});
+
+test('project navigation follows a local Markdown link even across a saved block boundary', () => {
+  const samples = [
+    ['Line 1 · 1', 'See [release.'],
+    ['Line 1 · 2', 'md](../rules/release.md#checks) and [second](./verify.markdown).'],
+    ['Line 2', '[separate'],
+    ['Line 3', 'block](fake.md)'],
+    [
+      'Line 4',
+      '![image](image.md) [home](/home.md) [url](https://invalid.local/a.md) [escape](../../escape.md)',
+    ],
+    ['Line 5', '[script](file:foo.md) [net](//server/endpoint.md) [query](search.md?q=x) [tab](data.csv)'],
+    ['Line 6', '~~~text\n[example](unwanted.md)'],
+    ['Line 8', '[sample](bad.md)\n~~~'],
+    ['Line 10', '\x60[example](inline.md)\x60 [text](proof.mdx)'],
+  ];
+  const parts = samples.map(([at, text], i) => ({ at, text, n: i + 1 }));
+  assert.deepEqual(
+    [...markdownLinks('docs/source.md', parts)],
+    [
+      { path: 'rules/release.md', part: 1 },
+      { path: 'docs/verify.markdown', part: 2 },
+      { path: 'docs/proof.mdx', part: 9 },
+    ],
+  );
 });

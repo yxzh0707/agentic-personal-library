@@ -7,14 +7,16 @@ import type { DatabaseSync } from 'node:sqlite';
 import { hasSignal, textMatch } from './lexical.ts';
 import { anchors, codeFilter, digest, fold, searchable } from './knowledge.ts';
 import { ensure, fields, validText } from './parse.ts';
-import { sourceDirectory, readingStart, selectedSources, type Card } from './reading.ts';
-import { experienceDetail, experienceReviews, experiences, layeredSearch } from './experience.ts';
+import { sourceDirectory, readingStart, selectedSources, comparisonGroup, type Card } from './reading.ts';
+import { measurementPairs } from './identifiers.ts';
+import { experienceDetail, experienceReviews, reviewedLessons, layeredSearch } from './experience.ts';
 import { provenance, viewParts } from './storage.ts';
-import { readingAnchors, studyIndex } from './study-index.ts';
+import { readingAnchors, studyIndex, projectStudy } from './study-index.ts';
 import {
   overviewRequested,
   compareSelected,
   passages,
+  questionEvidence,
   folderPreview,
   sourceGroups,
   studyOverview,
@@ -138,7 +140,8 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
     all.filter((d) => !d.superseded && (!scopedIds || scopedIds.has(d.id))).map((d) => d.id),
   );
   const inScope = (r: { id: string }) => !scopedIds || scopedIds.has(r.id);
-  const allowedLessons = experiences(db).filter(
+  const reviewed = reviewedLessons(db);
+  const allowedLessons = reviewed.lessons.filter(
     (e) =>
       (!scope.topic || e.topics.some((t) => t === scope.topic || t.startsWith(scope.topic + '/'))) &&
       e.refs.every(inScope),
@@ -217,6 +220,14 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
       document: positions.get(d.id),
       part: p.n,
       ...sourceIdentity(d),
+      ...(d.kind === 'document' &&
+      p.role === 'author' &&
+      p.at
+        .split(' · ')[1]
+        ?.split(' / ')[0]
+        .replace(/\s+(?:\{#[\w.-]+\}|#+)\s*$/u, '') === d.label
+        ? { fromHeading: true as const }
+        : {}),
       sourceVersion: d.sourceVersion,
       latestSaved,
       location: [
@@ -566,7 +577,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
           "SELECT time FROM events WHERE seq=? AND action='experience' AND json_extract(data,'$.id')=? AND json_extract(data,'$.status')='approved'",
         );
       evidence = result.experiences.map((e) => {
-        const { scope, brief, summary } = experienceDetail(e);
+        const detail = experienceDetail(e);
         const generation = decisions?.get(e.id);
         const issued =
           approval &&
@@ -587,8 +598,24 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
             ? { role: r.role, quote: r.quote, sourceVersion: docs[positions.get(r.id)! - 1].sourceVersion }
             : {}),
         }));
-        const warning =
-          e.recheck === 'version'
+        // A local counterexample is a lead to a different original, never
+        // a supporting citation, a trial disclosure or an approved report.
+        const challenge =
+          scope.project && e.recheck === 'counterexample' && reviewed.challenge(scope.project, e.id);
+        const challengePins =
+          challenge &&
+          challenge.refs.flatMap((pin) => {
+            const doc = docs[(positions.get(pin.id) ?? 0) - 1];
+            return doc &&
+              (!current || current.has(doc.id)) &&
+              !doc.superseded &&
+              doc.revision === pin.revision
+              ? [{ ...pin, label: doc.label }]
+              : [];
+          });
+        const warning = e.challengeChanged
+          ? tr('反例依据已变化，暂停复用')
+          : e.recheck === 'version'
             ? tr('依据已换版，需重新核对')
             : e.recheck === 'counterexample'
               ? tr('存在待复核的项目反例，先查看交接')
@@ -601,9 +628,11 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
           part: 0,
           location: tr('已审经验') + (warning ? ' · ' + warning : ''),
           ...(e.recheck ? { recheck: e.recheck } : {}),
+          ...(e.challengeChanged ? { challengeChanged: true as const } : {}),
           ...(e.trialReview ? { trialReview: e.trialReview } : {}),
           ...(e.recheck === 'version' ? { latestSaved: false } : {}),
-          text: [scope, brief, summary].join('\n'),
+          text: [detail.scope, detail.brief, detail.summary].join('\n'),
+          ...(challengePins && challengePins.length ? { challengePins } : {}),
           pins,
           ...(issued
             ? {
@@ -633,7 +662,7 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
         row.pins?.some((p) => snapshots.get(p.id) === false)
       ) {
         row.latestSaved = false;
-        row.location += tr(' · 引用了历史快照');
+        if (!row.challengeChanged) row.location += tr(' · 引用了历史快照');
       }
     }
     const available = strictCurrent
@@ -643,7 +672,8 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
           experienceCount: allowedLessons.filter((e) => !e.recheck).length,
         }
       : info;
-    return { info: available, tool, sources, evidence, request, next };
+    const questions = tool === 'find_sources' && questionEvidence(query, evidence);
+    return { info: available, tool, sources, evidence, request, next, ...(questions ? { questions } : {}) };
   }
   // Offer the planner only paths visible to this request. Never send the entire atlas.
   function topicCandidates(question: string, evidence: Evidence[] = []) {
@@ -667,12 +697,20 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
       .map(([path]) => path);
   }
   function updates(paths: string[]) {
-    if (scope.project || scope.document || pins || !info.reviewOnly) return [];
-    return paths
+    if (scope.document || pins || !info.reviewOnly) return [];
+    // A parent study can cite a file filed only under one of its children.
+    // Keep the exact matches first and never walk above the requested root.
+    const candidates = new Set(paths);
+    for (const path of candidates) {
+      const cut = path.lastIndexOf('/');
+      if (cut > 0 && path !== scope.topic) candidates.add(path.slice(0, cut));
+    }
+    return [...candidates]
       .flatMap((path) => {
         const view = index.view(path);
         if (!view?.info.changes || ![...view.docs.values()].every(inScope)) return [];
-        return [{ path, ...view.info.changes }];
+        if (scope.project && !projectStudy(db, view, scope.project)) return [];
+        return [{ path, ...(view.info.fileChanges ?? view.info.changes) }];
       })
       .slice(0, 5);
   }
@@ -688,6 +726,14 @@ export function researchTools(db: DatabaseSync, dir: string, selection?: unknown
     readPin,
     updates,
     overviewSize,
+    comparisons: (originals: Evidence[]) =>
+      measurementPairs(
+        originals.flatMap((r, i) => {
+          const doc = docs[(positions.get(r.id) ?? 0) - 1];
+          const group = doc && r.role === 'author' && comparisonGroup(doc, scope.topic);
+          return group ? [{ id: doc.id, group, text: r.text, ref: i + 1 }] : [];
+        }),
+      ),
     sourceGroups: (rows: Evidence[]) => {
       const ids = rows.map((r) => r.id).filter((id) => positions.has(id));
       return new Set(sourceGroups(db, ids).values()).size;

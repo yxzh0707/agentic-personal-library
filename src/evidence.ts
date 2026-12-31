@@ -12,8 +12,10 @@ import {
   searchable,
   words,
 } from './knowledge.ts';
-import { validText } from './parse.ts';
-import { markdownMarker, readingStart, type Card } from './reading.ts';
+import { continuesBlock, validText } from './parse.ts';
+import { historyRequested, latestRequested } from './projects.ts';
+import { viewParts } from './storage.ts';
+import { markdownMarker, readingStart, projectLinks, type Card } from './reading.ts';
 
 export type Pin = {
   id: string;
@@ -38,8 +40,12 @@ export type Evidence = {
   reviewVersion?: string;
   approvedAt?: string;
   recheck?: 'version' | 'counterexample';
+  challengeChanged?: true;
   via?: 'summary' | 'wiki';
   match?: 'preview' | 'title' | 'citation';
+  linkedFrom?: Pin;
+  term?: string;
+  fromHeading?: true;
   role?: string;
   author?: string;
   originalTitle?: string;
@@ -51,6 +57,7 @@ export type Evidence = {
   extent?: string;
   url?: string;
   pins?: Pin[];
+  challengePins?: Pin[];
 };
 
 const cap = 8;
@@ -286,8 +293,308 @@ function detail(query: string, candidates: Candidate[], rows: Evidence[]) {
   return pick;
 }
 
+// Navigation only. No truth or completeness is inferred from word overlap.
+// A shared topic alone cannot supply the other half of a question. Ignore
+// incidental words in URLs, title previews, templates and older snapshots.
+function questionParts(query: string) {
+  return clauses(query)
+    .map((s) => s.trim())
+    .filter((s) => words(s).length >= 2);
+}
+
+function leadsFor(questions: string[]) {
+  // In "what was required / what actually happened" the same nouns
+  // occur on both sides. A plan cannot fill either evidentiary gap.
+  const rule = /应由|应当|必须|须由|规定|规范|要求|\b(?:must|shall|required|requires?|policy|should)\b/iu;
+  const outcome = /实际|实测|最终|\b(?:actually|observed|measured|in practice)\b/iu;
+  const plan = /预计|计划|暂定|拟由|打算|\b(?:scheduled?|plans?|planned|proposed|expected to|will)\b/iu;
+  const compare =
+    questions.length === 2 &&
+    questions.some((s) => rule.test(s) && !outcome.test(s)) &&
+    questions.some((s) => outcome.test(s));
+  const terms = questions.map((s) => {
+    const keys = new Set(queryTerms(s));
+    return new Set(
+      words(s).filter(
+        (t) =>
+          keys.has(t) &&
+          !/^(?:an|by|at|or|if|we|be|being|when|whose|could|would|should|than|their|before|after|during|used|using|needed|怎样)$/u.test(
+            t,
+          ),
+      ),
+    );
+  });
+  return questions.map((question, i) => {
+    const symbols = [...symbolTerms(question)];
+    const keys = [...terms[i]];
+    // A named component can be the only difference between two procedures.
+    // Missing names weaken a suggestion without suppressing the original.
+    const mixed = /\p{Script=Han}/u.test(question);
+    const names = mixed
+      ? keys.filter((t) => /^[a-z][a-z_.-]{2,}$/.test(t))
+      : [...question.matchAll(/\b[A-Z][A-Za-z]{2,}\b/g)]
+          .filter((m) => m.index > 0)
+          .map((m) => fold(m[0]))
+          .filter((t) => terms[i].has(t));
+    const distinct = new Set(keys.filter((t) => !terms.some((set, j) => i !== j && set.has(t))));
+    const quoted = Array.from(question.matchAll(/["“《\x60]([^"”》\x60\n]{2,64})["”》\x60]/gu), (m) =>
+      fold(m[1]),
+    );
+    const shared = keys.filter((t) => !distinct.has(t));
+    const paired = compare && shared.length > 0;
+    const required = paired && !outcome.test(question);
+    const match = (text: string, heading?: string) => {
+      const content = body(text);
+      if (!content || quoted.some((t) => !fold(content).includes(t))) return [];
+      const present = new Set(words(content));
+      if (
+        paired &&
+        (plan.test(content) ||
+          required !== rule.test(content) ||
+          !shared.every((t) => present.has(t)) ||
+          !names.every((t) => present.has(t)))
+      )
+        return [];
+      for (const t of symbols) {
+        if (![...present].some((p) => p === t || p.endsWith('.' + t))) {
+          // A rule in a list may name its subject only in the original
+          // heading. The body still needs two terms of its own.
+          if (
+            symbols.length !== 1 ||
+            !heading ||
+            fold(heading) !== t ||
+            keys.filter((k) => present.has(k)).length < 2
+          )
+            return [];
+        }
+        present.add(t);
+      }
+      const found = keys.filter((t) => present.has(t));
+      // "Required" and "must" need not share a token. An explicit rule
+      // for the common subject already distinguishes the two sides.
+      if (!required && !(paired && quoted.length) && !found.some((t) => distinct.has(t))) return [];
+      if (
+        !quoted.length &&
+        !symbols.some((t) => distinct.has(t)) &&
+        (found.length < 2 || found.length * 3 < keys.length)
+      )
+        return [];
+      return found;
+    };
+    const direct = (hits: string[]) =>
+      hits.length >= 2 &&
+      hits.length * 2 >= keys.length &&
+      ((!mixed && hits.length >= 3) || names.every((t) => hits.includes(t)));
+    return {
+      question,
+      match,
+      distinct,
+      direct,
+      required,
+      symbol: symbols.length === 1 ? symbols[0] : undefined,
+    };
+  });
+}
+
+function leadEligible(e: Evidence) {
+  return (
+    e.kind === 'source' &&
+    e.latestSaved !== false &&
+    !e.templateHint &&
+    e.role !== 'system' &&
+    e.role !== 'tool' &&
+    e.match !== 'preview' &&
+    e.match !== 'title'
+  );
+}
+
+function explicitQuestions(query: string) {
+  if (query.length > 350 || !/[?？;；]\s*\S/u.test(query) || historyRequested(query)) return [];
+  const questions = questionParts(query);
+  if (
+    questions.length < 2 ||
+    questions.length > 3 ||
+    questions.length !== query.split(/[?？;；]/u).filter((s) => s.trim()).length
+  )
+    return [];
+  return questions;
+}
+
+// Recompute from the actual returned originals, including after budget
+// cuts and optional follow-ups. These addresses are local to this packet.
+export function questionEvidence(query: string, originals: Evidence[]) {
+  const questions = explicitQuestions(query);
+  if (!questions.length || anchors(query)) return;
+  return leadsFor(questions).map(({ question, match, direct }) => {
+    const ranked = originals
+      .flatMap((e, i) => {
+        const hits = leadEligible(e) ? match(e.text, e.fromHeading ? e.title : undefined) : [];
+        return hits.length ? [{ ref: i + 1, id: e.id, hits }] : [];
+      })
+      .sort((a, b) => b.hits.length - a.hits.length);
+    // Keep weak overlap available to readers without suggesting it as a
+    // citation to a generator. Even strong overlap is only a reading lead.
+    const strong = ranked.filter((r) => direct(r.hits));
+    const first = strong[0];
+    if (!first) return { question, refs: [], ...(ranked.length ? { related: [ranked[0].ref] } : {}) };
+    const second =
+      strong.find((r) => r.hits.some((t) => !first.hits.includes(t))) ??
+      strong.find((r) => r.id !== first.id);
+    return { question, refs: second ? [first.ref, second.ref] : [first.ref] };
+  });
+}
+
+// In a single project, the order of a sync batch carries no meaning.
+// Keep the usual chronology for an explicit time or version request.
+function stableProject(docs: Card[], query: string) {
+  const project = docs[0]?.linked?.project;
+  return (
+    !!project &&
+    !historyRequested(query) &&
+    !latestRequested(query) &&
+    docs.every((d) => d.linked?.project === project)
+  );
+}
+
 // The directory already embodies the owner's exact scope, including any
 // requested history. Apply it inside the index query, never after a global cut.
+function passageScope(docs: Card[], selected: boolean, query: string): ScopeSQL {
+  return {
+    stable: stableProject(docs, query),
+    where:
+      "i.status IN ('pending','source','approved') AND p.item IN (SELECT value FROM json_each(?))" +
+      (selected ? " AND p.role NOT IN ('system','tool')" : ''),
+    values: [JSON.stringify(docs.map((d) => d.id))],
+    originals: docs.some((d) => d.status === 'pending'),
+  };
+}
+
+// Only supplement a search that stopped at one original. Resolve references
+// inside the same already-filtered project. No recursion, disk or network.
+function referenced(db: DatabaseSync, docs: Card[], query: string, rows: Evidence[]) {
+  const lead = rows[0];
+  if (!lead || rows.some((r) => r.id !== lead.id || key(r.text).includes(query))) return [];
+  const seed = docs.find((d) => d.id === lead.id);
+  if (!seed?.linked || seed.superseded || seed.kind !== 'document') return [];
+  const keys = queryTerms(query).filter((t) => !/^(?:when|should|whose|use|would|could)$/.test(t));
+  if (keys.length < 2) return [];
+
+  const { project } = seed.linked;
+  const paths = new Map<string, Card>();
+  for (const d of docs) {
+    if (d.linked?.project === project && d.id !== seed.id && !d.superseded && d.kind === 'document')
+      paths.set(d.linked.path, d);
+  }
+  if (!paths.size) return [];
+  const from = new Map<string, number>();
+  const targets: Card[] = [];
+  for (const link of projectLinks(db, seed)) {
+    const target = paths.get(link.path);
+    if (!target || from.has(target.id)) continue;
+    from.set(target.id, link.part);
+    targets.push(target);
+    if (targets.length === 12) break;
+  }
+  if (!targets.length) return [];
+  const hits = lexical(db, query, passageScope(targets, true, query), { perItem: 8, limit: 48 });
+  const candidates = ranked(hits)
+    .map((h) => {
+      const text = fold(body(h.text));
+      return { id: h.item, part: h.n, terms: keys.filter((t) => mentions(text, t)) };
+    })
+    .sort((a, b) => b.terms.length - a.terms.length);
+  // Require two terms in one real passage. Take at most one other strong
+  // match or a neighbouring passage that supplies a missing detail.
+  const first = candidates[0];
+  if (!first || first.terms.length < 2) return [];
+  // Old snapshots may cut a matching table row in two. Keep each half
+  // independently addressable. Never join two quotes into a synthetic one.
+  const [part, tail] = viewParts(db, first.id, first.part, 2);
+  const splitRow =
+    /(?:^|\n)\|[^\n]*[^|\n]$/.test(part.text) &&
+    continuesBlock(part, tail) &&
+    tail.text.split('\n', 1)[0].endsWith('|');
+  const next = splitRow
+    ? { id: first.id, part: tail.n }
+    : candidates
+        .slice(1)
+        .find(
+          (h) =>
+            h.id === first.id &&
+            (h.terms.length === first.terms.length ||
+              (Math.abs(h.part - first.part) === 1 && h.terms.some((t) => !first.terms.includes(t)))),
+        );
+  const linkedFrom = {
+    id: seed.id,
+    revision: seed.revision,
+    part: from.get(first.id)!,
+    label: seed.label,
+    sourceVersion: seed.sourceVersion,
+  };
+  return (next ? [first, next] : [first]).map((hit) => ({ ...hit, linkedFrom }));
+}
+
+// Resolve a local glossary entry against an explicit mapping in another
+// matching section. A shared identifier is a lead, never an alias to store.
+function termPair(db: DatabaseSync, docs: Map<string, Card>, query: string, rows: Evidence[]) {
+  const keys = queryTerms(query);
+  if (keys.length < 3) return;
+  const scope = new Set<string>();
+  const definitions = new Map<string, Hit | null>();
+  const mappings = new Map<string, Hit | null>();
+  const record = (table: Map<string, Hit | null>, key: string, hit: Hit) =>
+    table.set(key, table.has(key) ? null : hit);
+  const section = (at: string) =>
+    at
+      .replace(/ · \d+$/, '')
+      .split(' · ')
+      .slice(1)
+      .join(' · ');
+  const matched = (s: string) => new Set(words(s).filter((word) => keys.includes(word)));
+  for (const row of rows) {
+    const doc = docs.get(row.id);
+    if (
+      !doc?.linked ||
+      doc.superseded ||
+      doc.templateHint ||
+      row.role !== 'author' ||
+      doc.kind !== 'document' ||
+      !/\.(?:md|mdx|markdown)$/iu.test(doc.linked.path)
+    )
+      continue;
+    const start = Math.max(1, row.part - 3);
+    const window = viewParts(db, row.id, start, 7);
+    const heading = section(window[row.part - start].at);
+    const shared = matched(heading);
+    if (
+      shared.size < 2 ||
+      scope.has(row.id + heading) ||
+      window.some((p) => /^\s*(?:\x60{3,}|~{3,})/m.test(p.text))
+    )
+      continue;
+    scope.add(row.id + heading);
+    for (const p of window) {
+      if (p.role !== 'author' || section(p.at) !== heading) continue;
+      const hit = { id: doc.id, part: p.n };
+      for (const line of p.text.split('\n')) {
+        const entry = /^\s*\|\s*\x60([A-Za-z][\w.-]{2,47})\x60\s*\|([^|]+)\|/.exec(line);
+        if (entry && [...matched(entry[2])].some((word) => !shared.has(word)))
+          record(definitions, doc.linked.project + '/' + entry[1], hit);
+        for (const m of line.matchAll(
+          /\x60([A-Za-z][\w.-]{2,47})\x60\s*(?:对应|映射到|maps to|corresponds to|→|=>)\s*\x60[\w.-]+\x60/giu,
+        ))
+          record(mappings, doc.linked.project + '/' + m[1], hit);
+      }
+    }
+    if (scope.size >= 4) break;
+  }
+  const pairs = [...definitions].flatMap(([key, from]) => {
+    const to = mappings.get(key);
+    return from && to && from.id !== to.id ? [{ term: key.split('/')[1], from, to }] : [];
+  });
+  if (pairs.length === 1) return pairs[0];
+}
+
 function locate(
   db: DatabaseSync,
   docs: Card[],
@@ -295,13 +602,7 @@ function locate(
   mode: 'single' | 'clause' | 'selected' | 'general',
 ) {
   const selected = mode === 'clause' || mode === 'selected';
-  const scope = {
-    where:
-      "i.status IN ('pending','source','approved') AND p.item IN (SELECT value FROM json_each(?))" +
-      (selected ? " AND p.role NOT IN ('system','tool')" : ''),
-    values: [JSON.stringify(docs.map((d) => d.id))],
-    originals: docs.some((d) => d.status === 'pending'),
-  };
+  const scope = passageScope(docs, selected, query);
   const hits = lexical(db, query, scope, { perItem: mode === 'single' ? cap : 3, limit: 48 });
   const ordered = ranked(hits);
   const rows = ordered.filter((h) => hasSignal(h.coverage));
@@ -384,16 +685,18 @@ export function passages(
   const q = key(query);
   const code = codeFilter(q);
   const exact = anchors(query);
-  // In a selected collection the first named title can answer only half
-  // of a compound question. Give each specific clause a chance to locate
-  // evidence inside that same set, sharing one result and character cap.
-  const questions =
-    selection && !exact && docs.length > 1
-      ? clauses(query)
-          .map((s) => s.trim())
-          .filter((s) => words(s).length >= 2)
-          .slice(0, 3)
-      : [];
+  // A named title can answer only half a compound question. Give each
+  // clause the same opportunity within the caller's authorized directory,
+  // regardless of how they opened it. All clauses share the original cap.
+  // Even inside one long file, a repeated checklist can hide a second
+  // answer. Only split an explicit question there, never an overview.
+  const questions = exact
+    ? []
+    : docs.length > 1
+      ? questionParts(query).slice(0, 3)
+      : overviewRequested(query)
+        ? []
+        : explicitQuestions(query);
   const compound = questions.length > 1;
   const comparing = selection && !exact && compareSelected(query);
   // A symbol in a pasted heading can occur in many titles. In a selected
@@ -406,7 +709,12 @@ export function passages(
     code ? code([d.title, d.label].join(' ')) : !exact && named(d, q, symbols),
   );
   const titleHit = (d: Card) => key(d.title) === q || key(d.label) === q;
-  if (targets.length > 1) targets.sort((a, b) => Number(titleHit(b)) - Number(titleHit(a)));
+  if (targets.length > 1) {
+    const stable = stableProject(targets, query);
+    targets.sort(
+      (a, b) => Number(titleHit(b)) - Number(titleHit(a)) || (stable ? a.id.localeCompare(b.id) : 0),
+    );
+  }
   const focused =
     !exact &&
     targets.length > 0 &&
@@ -415,7 +723,7 @@ export function passages(
       q,
     );
   const pool = focused && !comparing ? targets : docs;
-  const byId = new Map((compound ? docs : pool).map((d) => [d.id, d]));
+  const byId = new Map(docs.map((d) => [d.id, d]));
   // A scoped learning path can navigate by chapter without sending the
   // draft's wording to a model or taking a lead paragraph from every source.
   const guided =
@@ -435,15 +743,15 @@ export function passages(
   const rows: Evidence[] = [];
   const limit = guided ? 24 : cap;
   let left = guided ? 7800 : budget;
-  function add({ id, part }: Hit) {
+  function add({ id, part }: Hit, linkedFrom?: Pin) {
     const d = byId.get(id);
     if (!d || rows.length >= limit || rows.some((e) => e.id === id && e.part === part)) return;
     let [e] = read(d, part, 1);
-    if (!e || ((guided || selection) && (e.role === 'tool' || e.role === 'system'))) return;
+    if (!e || ((guided || selection || compound) && (e.role === 'tool' || e.role === 'system'))) return;
     // Keep literal matches and numerical addresses exact. For a question
     // that matched only a heading, cite its actual body at its own position.
     if (
-      selection &&
+      !single &&
       !exact &&
       part < d.parts &&
       e.role === 'author' &&
@@ -461,6 +769,7 @@ export function passages(
       }
     }
     if (e.text.length > left || rows.some((r) => r.id === id && r.part === e.part)) return;
+    if (linkedFrom) e.linkedFrom = linkedFrom;
     rows.push(e);
     left -= e.text.length;
   }
@@ -501,9 +810,9 @@ export function passages(
       seen.add(hit.id);
     }
   }
+  const results = compound ? questions.map((question) => locate(db, docs, question, 'clause')) : [];
   if (compound) {
     if (hits.length) add(hits[0]);
-    const results = questions.map((question) => locate(db, docs, question, 'clause'));
     for (const { hits } of results) if (hits[0]) add(hits[0]);
     if (rows.length && rows.every((e) => e.id === rows[0].id))
       for (const { hits: result } of results) {
@@ -536,6 +845,86 @@ export function passages(
   for (const hit of hits) {
     if (rows.length >= limit) break;
     add(hit);
+  }
+  if (
+    !single &&
+    !guided &&
+    !comparing &&
+    !exact &&
+    !/\d/u.test(q) &&
+    !overviewRequested(query) &&
+    !historyRequested(query) &&
+    rows.length &&
+    rows.length < limit
+  ) {
+    for (const hit of referenced(db, docs, q, rows)) add(hit, hit.linkedFrom);
+    if (!compound && rows.length <= limit - 2 && rows.some((r) => r.id !== rows[0].id)) {
+      const pair = termPair(db, byId, q, rows);
+      if (pair) {
+        const matches = [pair.from, pair.to].map((hit) => {
+          add(hit);
+          return rows.find((r) => r.id === hit.id && r.part === hit.part);
+        });
+        if (matches.every(Boolean)) for (const row of matches) row!.term = pair.term;
+      }
+    }
+  }
+  // Fill a missing lead or check a parallel rule in the same lexical window,
+  // keeping the original shared budget and all explicit scope filters.
+  if (
+    compound &&
+    rows.length < limit &&
+    !guided &&
+    !comparing &&
+    !overviewRequested(query) &&
+    !historyRequested(query)
+  ) {
+    const lookups = leadsFor(questions);
+    for (const [i, { match, distinct, symbol }] of lookups.entries()) {
+      if (rows.length >= limit) break;
+      const seen = new Set(
+        rows.filter(leadEligible).flatMap((r) => match(r.text, r.fromHeading ? r.title : undefined)),
+      );
+      const hit = results[i].candidates.find((c) => {
+        const d = byId.get(c.item)!;
+        if (d.superseded || d.templateHint || !c.text) return false;
+        const missing = (t: string) => distinct.has(t) && !seen.has(t);
+        if (match(c.text).some(missing)) return true;
+        // Confirm that this heading actually governs the passage. An
+        // owner alias or a different H1 elsewhere in the file cannot do so.
+        return (
+          symbol &&
+          fold(d.label) === symbol &&
+          match(c.text, d.label).some(missing) &&
+          read(d, c.n, 1)[0]?.fromHeading
+        );
+      });
+      if (hit) add({ id: hit.item, part: hit.n });
+    }
+    // Two current policies can match the same words but name different
+    // people. Spend one spare slot only after checking both questions.
+    const rule = lookups.findIndex((q) => q.required);
+    if (rule >= 0 && rows.length < limit) {
+      const { match, direct } = lookups[rule];
+      const matches = rows.filter((r) => leadEligible(r) && direct(match(r.text)));
+      const first = matches[0];
+      const project = first && byId.get(first.id)?.linked?.project;
+      if (project && matches.length === 1) {
+        const other = results[rule].candidates.find((c) => {
+          const d = byId.get(c.item)!;
+          return (
+            d.linked?.project === project &&
+            !d.superseded &&
+            !d.templateHint &&
+            c.item !== first.id &&
+            c.text &&
+            c.text !== first.text &&
+            direct(match(c.text))
+          );
+        });
+        if (other) add({ id: other.item, part: other.n });
+      }
+    }
   }
   return rows;
 }

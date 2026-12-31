@@ -7,7 +7,7 @@ import { roleLabel, reviewCaution } from './reader.js';
 import { keepReadingPlace } from './navigation.js';
 import { connectPanel, projectPanel, workspaceActions } from './project.js';
 
-import { changeBrief } from './study.js';
+import { changeBrief, studyChangesLink } from './study.js';
 
 const agent = (data) => post('agent', data);
 const tabs = { ask: tr('对话'), research: tr('领域调研'), daily: tr('每日观察'), lessons: tr('审经验') };
@@ -35,8 +35,64 @@ const dailyStatus = {
   rejected: tr('已搁置'),
 };
 const scopeKey = (s) => JSON.stringify(s);
-const cite = (id, part, label, revision) =>
-  `<button type="button" class="agent-ref" data-read-pin="${esc(id)}" data-pin="${Number(part)}" data-rev="${Number(revision) || ''}">${icon('file', 14)}<span>${esc(label)}</span>${icon('next', 13)}</button>`;
+const cite = (id, part, label, revision, excerpt) =>
+  `<button type="button" class="agent-ref" data-read-pin="${esc(id)}" data-pin="${Number(part)}" data-rev="${Number(revision) || ''}">${icon('file', 14)}<span>${excerpt ? `<small>${esc(label)}</small>${esc(excerpt)}` : esc(label)}</span>${icon('next', 13)}</button>`;
+function checksView(packet, mode) {
+  const changes = (packet.updates || []).map(studyChangesLink).join('');
+  const originals = packet.originals || (packet.evidence || []).filter((r) => r.kind === 'source');
+  const links = (refs, excerpt = false) =>
+    refs
+      .map((n) => {
+        const row = originals[n - 1];
+        if (!row) return '';
+        return cite(
+          row.id,
+          row.part,
+          row.title + ' · ' + tr('第 {0} 段', row.part),
+          row.revision,
+          excerpt && row.text.length <= 160 ? row.text : '',
+        );
+      })
+      .join('');
+  // Put the first direct lead one tap away in the evidence inspector.
+  // In a conversation keep the answer compact. Never expand a weak hit by default.
+  const first = mode === 'brief' ? packet.questions?.findIndex((q) => q.refs.length) : -1;
+  const canSearch = ['brief', 'ask', 'local'].includes(mode);
+  const questions = (packet.questions || [])
+    .map(({ question, refs, related }, i) => {
+      const candidates = refs.length ? refs : related;
+      const status = refs.length
+        ? tr('原段线索') + ' · ' + refs.length
+        : related?.length
+          ? tr('仅有相近片段，仍需核对')
+          : tr('本轮未定位到当前原段');
+      const label = `<span>${esc(question)}<small>${status}</small></span>`;
+      const inspect = candidates?.length
+        ? `<details${i === first ? ' open' : ''}><summary>${label}</summary>${links(candidates)}</details>`
+        : label;
+      const search = canSearch
+        ? `<button type="button" data-search-question="${esc(question)}" aria-label="${esc(tr('在当前范围单独查找「{0}」', question))}" title="${tr('只在当前范围查找，保留原问题')}">${icon('search', 13)}${tr('单独查')}</button>`
+        : '';
+      return `<div class="passage-lead${refs.length ? '' : ' gap'}">${inspect}${search}</div>`;
+    })
+    .join('');
+  const term = originals.find((row) => row.term)?.term;
+  const terms = term
+    ? `<details class="passage-lead" open><summary>${tr('术语线索')} · ${esc(term)}</summary>${links(originals.flatMap((row, i) => (row.term === term ? [i + 1] : [])))}</details>`
+    : '';
+  return (
+    changes +
+    questions +
+    terms +
+    (packet.comparisons || [])
+      .map(
+        (pair) => `<div class="agent-comparison">
+    ${links(pair, true)}
+  </div>`,
+      )
+      .join('')
+  );
+}
 function evidenceCard(e, i, open = false, preview = false) {
   const meta =
     e.kind === 'source'
@@ -48,6 +104,7 @@ function evidenceCard(e, i, open = false, preview = false) {
       : '';
   const details = [
     e.author,
+    e.term && tr('术语线索') + ' · ' + e.term,
     e.templateHint && tr('可能是模板'),
     e.role && e.role !== 'author' && roleLabel(e.role),
     e.published && `${tr('发布于')} ` + e.published.slice(0, 10),
@@ -64,12 +121,14 @@ function evidenceCard(e, i, open = false, preview = false) {
    ${name ? `<p class="source-original">${esc(name)}</p>` : ''}
    ${e.kind === 'study' ? `<button class="quiet" data-view-edition="${esc(e.id)}" data-rev="${e.revision}" data-section="${e.part}">${overview ? `${tr('查看生效总览')} · ` + pins.length + ` ${tr('处依据')}` : tr('核对生效章节')} ${icon('next', 13)}</button>` : ''}
    <blockquote>${esc(e.text)}</blockquote>${e.kind === 'source' ? cite(e.id, e.part, `${tr('定位原文 · 第 {0} 段', e.part)}`, e.revision) : ''}
+   ${e.linkedFrom ? cite(e.linkedFrom.id, e.linkedFrom.part, tr('查看引用处 · {0} · 第 {1} 段', e.linkedFrom.label, e.linkedFrom.part), e.linkedFrom.revision) : ''}
+   ${e.challengePins?.map((p) => cite(p.id, p.part, tr('反例原文 · 第 {0} 段', p.part) + ' · ' + p.label, p.revision)).join('') || ''}
    ${e.url ? `<a class="quiet" href="${esc(e.url)}">${icon('link', 14)}${tr('核对出处')}</a>` : ''}
    ${(overview ? pins.slice(0, 3) : pins).map((p) => cite(p.id, p.part, p.label + ' · ' + p.part, p.revision)).join('')}</details>`;
 }
 // Both the conversation and research planner inspect the same local packet.
 // A layer switch is a view change; it never triggers another search or approval.
-function briefView(packet) {
+function briefView(packet, mode) {
   if (packet.navigationOnly) return changeBrief(packet);
   const groups = [
     [tr('原文'), packet.originals],
@@ -87,6 +146,7 @@ function briefView(packet) {
   return `<section class="brief-view" aria-label="${tr('库内依据')}">
     <div class="brief-head"><strong>${tr('库内依据')}</strong><small>${audit.join(' · ')}</small></div>
     ${(packet.checks || []).map((c) => `<div class="brief-note" data-note="${esc(c.code)}">${esc(c.message)}</div>`).join('')}
+    ${checksView(packet, mode)}
     ${
       active < 0
         ? ''
@@ -145,7 +205,7 @@ function message(job) {
     return `<article class="agent-turn" data-turn="">
     <div class="agent-question">${esc(job.question)}</div>
     <div class="agent-byline">${icon('search', 15)} ${tr('本机查找')}<small>${esc(job.scopeLabel)}</small></div>
-    ${job.packet ? briefView(job.packet) : `<small role="status">${tr('资料库已更新，请重新查依据。')}</small>`}
+    ${job.packet ? briefView(job.packet, job.mode) : `<small role="status">${tr('资料库已更新，请重新查依据。')}</small>`}
   </article>`;
   const result = job.result,
     busy = job.status === 'running';
@@ -183,6 +243,7 @@ function message(job) {
      ${coverageLine(result.coverage)}
      ${result.warning ? `<small class="agent-warn">${esc(result.warning)}</small>` : ''}
      ${result.paragraphs.map((p) => `${p.heading ? `<h4>${esc(p.heading)}${p.status ? `<small>${{ gap: tr('缺少依据'), partial: tr('依据有限'), supported: tr('有出处') }[p.status] || ''}</small>` : ''}</h4>` : ''}<p>${diagramText(p.text)}${p.refs.map((i) => `<button type="button" class="ref-n" data-ref="${Number(i)}" aria-label="${tr('查看依据')} ${Number(i)}">${Number(i)}</button>`).join('')}</p>`).join('')}
+     ${checksView(result, job.mode)}
      ${result.sources.map((d) => cite(d.id, 0, d.title + ' · ' + (d.path ? d.path + (d.latestSaved ? ` · ${tr('本库最近保存')} · ` : ` · ${tr('历史快照')} · `) + new Date(d.captured).toLocaleString(locale) : d.parts + ` ${unit('段', d.parts)}`), d.revision)).join('')}
      ${result.next && result.tool === 'list_sources' ? `<button class="quiet" data-next-sources="${result.next}" data-query="${esc(job.query || '')}">${tr('查看下一批原文')} ${icon('next', 14)}</button>` : ''}
      ${job.rawAvailable && result.tool === 'find_sources' && !result.evidence.length ? `<button class="secondary" data-use-raw>${tr('切换到全部原文')}</button>` : ''}
@@ -1056,6 +1117,7 @@ export function installAssistant(host) {
       return host.go('study', ds.openStudy);
     }
     if (ds.inspectEvidence !== undefined) return inspectEvidence();
+    if (ds.searchQuestion && node && tab === 'ask') return inspectEvidence(false, 1, ds.searchQuestion);
     if (
       ds.recoverBrief !== undefined &&
       job?.status === 'failed' &&
@@ -1701,7 +1763,8 @@ export function installAssistant(host) {
       if (!info.online && mode === 'ask') mode = 'find_sources';
       // The atlas resolves a project link to a visible branch asynchronously.
       // Use the same scope as opening the assistant after that branch is visible.
-      await initialView;
+      // A bookmarked study needs the connection state on its first render.
+      await initialView?.();
       if (info !== data) return;
       changed();
       if (

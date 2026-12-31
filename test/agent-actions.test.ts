@@ -10,6 +10,8 @@ import { archiveReading, openVault, preview, project } from '../src/storage.ts';
 import { bindFolder } from '../src/sync.ts';
 import { pdf, docx } from './text-fixtures.ts';
 import { connection } from '../src/connection.ts';
+import { studyPrompt } from '../src/agent-tasks.ts';
+import { wikiView } from '../src/wiki.ts';
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'library-tools-'));
@@ -407,6 +409,255 @@ test('the rehearsal tests a second handoff with a new file and writes nothing to
   assert.ok(result.steps.length >= 5);
   assert.equal(count(), first);
   assert.deepEqual((await host()('library_status')).projects, []);
+});
+
+test('topic refresh prioritizes changed passages and relocates exact evidence inside the project', async (t) => {
+  const { a, b, other, db, dir, count, host } = fixture(t);
+  const topic = 'Studio/Sound';
+  const req = { type: 'study', topic };
+  const replace = async (paragraphs: string[]) => {
+    const batch = { topics: [topic], files: [{ path: 'rules.md', text: paragraphs.join('\n\n') }] };
+    const plan = await a('sync_project', batch);
+    return (await a('sync_project', { ...batch, token: plan.token })).changes[0].id;
+  };
+  const lines = Array.from({ length: 120 }, (_, i) => 'Unchanged ' + i + ' ' + 'a'.repeat(300));
+  lines[1] = 'Sound rules for short clips.';
+  lines[78] = 'OldThresholdMustStayHidden';
+  const old = await replace(lines);
+  const plan = await b('prepare_draft', req);
+  const previous = {
+    intro: 'EarlierSummaryHidden',
+    sections: [{ heading: 'Scope', body: 'Unverified.', refs: ['S1#2'] }],
+  };
+  await a('submit_draft', { ...req, token: plan.token, data: previous });
+  const parent = { type: 'study', topic: 'Studio' };
+  const base = await a('prepare_draft', parent);
+  await a('submit_draft', { ...parent, token: base.token, data: previous });
+  lines[78] = 'Minimum gap between sound effects is 5 seconds.';
+  const id = await replace(['Additional instruction for the editor.', ...lines]);
+  const unchanged = count();
+  const next = await b('prepare_draft', req);
+  const doc = next.documents[0];
+  assert.equal(doc.id, id);
+  assert.equal(doc.change, 'revised');
+  assert.deepEqual(next.delta.changes, { added: 0, revised: 1, removed: 0 });
+  assert.deepEqual(doc.delta, { added: 2, removed: 1, reordered: false, selected: [1, 80] });
+  assert.deepEqual(doc.previousPins, [3]);
+  assert.ok(doc.parts.some((p: { n: number }) => p.n === 79));
+  assert.ok(next.chars < 3000);
+  const summary = await b('browse_topics', { topic });
+  assert.deepEqual(summary.fileChanges, next.delta.changes);
+  assert.deepEqual(summary.changes, { added: 1, revised: 0, removed: 1 });
+  assert.equal(summary.items[0].delta.first, 1);
+  assert.equal(summary.items[0].change, 'revised');
+  assert.equal((await b('browse_topics', { id })).items[0].delta.added, 2);
+  const brief = await b('research_brief', { goal: 'Sound effects gap' });
+  assert.deepEqual(
+    brief.updates.map((u: { path: string }) => u.path),
+    [topic, 'Studio'],
+  );
+  const limited = await host({ readOnly: true })('research_brief', {
+    goal: 'Sound effects gap',
+    scope: { topic },
+  });
+  assert.deepEqual(
+    limited.updates.map((u: { path: string }) => u.path),
+    [topic],
+  );
+  const prompt = studyPrompt(next);
+  assert.match(prompt, /"selected":\[1,80\]/);
+  const wiki = wikiView(db, dir, topic);
+  for (const output of [prompt, next, wiki, summary, brief])
+    assert.doesNotMatch(
+      JSON.stringify(output),
+      new RegExp(old + '|OldThresholdMustStayHidden|EarlierSummaryHidden'),
+    );
+  assert.equal(unchanged, count());
+  await assert.rejects(b('submit_draft', { ...req, token: plan.token, data: previous }));
+  const section = { ...previous.sections[0], refs: ['S1#3', 'S1#80'] };
+  const result = await b('submit_draft', {
+    ...req,
+    token: next.token,
+    data: { intro: 'Draft', sections: [section] },
+  });
+  assert.equal(result.status, 'draft');
+  assert.deepEqual(result.update.passages, { added: 2, selected: 2, cited: 1 });
+  await replace(lines);
+  const deletion = await a('prepare_draft', req);
+  assert.deepEqual(deletion.documents[0].delta, { added: 0, removed: 1, reordered: false, selected: [] });
+  await replace([...lines].reverse());
+  const cumulative = await a('prepare_draft', req);
+  assert.deepEqual(cumulative.documents[0].delta, { added: 0, removed: 1, reordered: true, selected: [] });
+  await other('ingest', { path: 'rules.md', data: { text: 'Outside project.', topics: [topic] } });
+  assert.equal((await b('browse_topics', { topic })).changes, undefined);
+  assert.deepEqual((await b('research_brief', { goal: 'Sound effects gap' })).updates, []);
+});
+
+test('a study can span repeated deliveries but never crosses missing or withdrawn snapshots', async (t) => {
+  const { a, owner, sync } = fixture(t);
+  for (const gap of ['none', 'missing', 'discard']) {
+    const topic = 'Delivery/' + gap;
+    const path = gap + '.md';
+    const req = { type: 'study', topic };
+    const put = async (text: string) => (await a('ingest', { path, data: { text, topics: [topic] } })).id;
+    const first = await put('Shared.\n\nOld rule.');
+    await a('submit_draft', {
+      ...req,
+      token: (await a('prepare_draft', req)).token,
+      data: { intro: 'Check', sections: [{ heading: 'Rule', body: 'Initial', refs: ['S1#1'] }] },
+    });
+    const middle = await put('Hidden middle.');
+    if (gap === 'missing') await sync([{ path, missing: true }]);
+    if (gap === 'discard')
+      await owner('request_decision', {
+        id: middle,
+        type: 'source',
+        revision: 1,
+        status: 'pending',
+        action: 'discard',
+      });
+    await put('Last intermediate snapshot.');
+    await put('Shared.\n\nNew rule.');
+    const next = await a('prepare_draft', req);
+    if (gap === 'none') {
+      assert.deepEqual(next.documents[0].delta, { added: 1, removed: 1, reordered: false, selected: [2] });
+      assert.deepEqual(next.documents[0].previousPins, [1]);
+    } else {
+      assert.equal(next.documents[0].delta, undefined);
+      assert.deepEqual(next.documents[0].previousPins, []);
+      assert.equal(next.delta.changes.revised, 0);
+    }
+    assert.doesNotMatch(
+      JSON.stringify(next),
+      new RegExp([first, middle, 'Hidden middle', 'Old rule'].join('|')),
+    );
+  }
+});
+
+test('a partial update points to the first missing passage but cannot cite it', async (t) => {
+  const { a, owner, db, dir } = fixture(t);
+  const topic = 'Studio/Review';
+  const req = { type: 'study', topic };
+  const put = (text: string) => a('ingest', { path: 'review.md', data: { text, topics: [topic] } });
+  const submit = (token: string, n: number) =>
+    a('submit_draft', {
+      ...req,
+      token,
+      data: { intro: 'Scope', sections: [{ heading: 'Where', body: 'Excerpt only', refs: ['S1#' + n] }] },
+    });
+  await put('First edition.');
+  await submit((await a('prepare_draft', req)).token, 1);
+  const lines = Array.from({ length: 118 }, (_, i) => 'Update ' + i + ' ' + 'x'.repeat(300));
+  const { id } = await put(lines.join('\n\n'));
+  const { token, documents } = await a('prepare_draft', req);
+  const { firstOmitted, selected } = documents[0].delta;
+  assert.equal(firstOmitted, selected.length + 1);
+  const read = await a('read_source', { document: id, revision: 1, part: firstOmitted });
+  assert.equal(read.evidence[0].text, lines[firstOmitted - 1]);
+  await assert.rejects(submit(token, firstOmitted));
+  const saved = await submit(token, selected[0]);
+  const gaps = () =>
+    JSON.parse(JSON.stringify(wikiView(db, dir, topic))).pages.find(
+      (p: { path: string }) => p.path === topic,
+    ).gaps;
+  assert.deepEqual(gaps(), [{ id, part: firstOmitted }]);
+  const decision = (revision: number, action: string) =>
+    owner('request_decision', {
+      type: 'study',
+      id: topic,
+      status: action === 'restore' ? 'withdrawn' : 'draft',
+      revision,
+      action,
+    });
+  await decision(saved.revision, 'discard');
+  assert.equal(gaps(), undefined);
+  await decision(saved.revision + 1, 'restore');
+  assert.deepEqual(gaps(), [{ id, part: firstOmitted }]);
+  await decision(saved.revision + 2, 'approve');
+  assert.equal(gaps(), undefined);
+});
+
+test('a draft shows both measurement passages even when the proposed synthesis misses one side', async (t) => {
+  const { a, db, dir } = fixture(t);
+  const topic = 'Studio/Volume';
+  const req = { type: 'study', topic };
+  const ingest = (path: string, limit: number) =>
+    a('ingest', {
+      path,
+      data: { topics: [topic], text: '# Rule\n\nMinimum gap between clips: ' + limit + ' seconds.' },
+    });
+  await ingest('intro.md', 3);
+  await ingest('cuts.md', 5);
+  const packet = await a('prepare_draft', req);
+  assert.deepEqual(packet.comparisons, [['S1#2', 'S2#2']]);
+  assert.match(studyPrompt(packet), /"comparisons":\[\["S1#2","S2#2"\]\]/);
+  await a('submit_draft', {
+    ...req,
+    token: packet.token,
+    data: {
+      intro: 'Needs review',
+      sections: [{ heading: 'Limits', body: 'Excerpt', refs: ['S1#1', 'S2#2'] }],
+    },
+  });
+  const page = (path: string | null) =>
+    JSON.parse(JSON.stringify(wikiView(db, dir, path))).pages.find(
+      (p: { path: string }) => p.path === topic,
+    );
+  const pair = page(topic).comparisons[0];
+  assert.equal(pair.length, 2);
+  assert.deepEqual(pair.map((r: { text: string }) => r.text).sort(), [
+    'Minimum gap between clips: 3 seconds.',
+    'Minimum gap between clips: 5 seconds.',
+  ]);
+  assert.equal(page(null).comparisons, undefined);
+  assert.equal((await a('find_knowledge', { query: 'Needs review' })).evidence.length, 0);
+  await ingest('cuts.md', 3);
+  assert.equal(page(topic).comparisons, undefined);
+});
+
+test('one-hop project links surface an affected neighboring study without changing its membership', async (t) => {
+  const { a, other, count } = fixture(t);
+  const study = async (file: string, topic: string, text: string, agent = a) => {
+    const { id } = await agent('ingest', { path: file, data: { text, topics: [topic] } });
+    const request = { type: 'study', topic };
+    const { token } = await agent('prepare_draft', request);
+    await agent('submit_draft', {
+      ...request,
+      token,
+      data: {
+        intro: 'Draft only',
+        sections: [{ heading: 'Scope', body: 'PrivateDraftOnly', refs: ['S1#1'] }],
+      },
+    });
+    return id;
+  };
+  const body = '# Cut list\n\nFollow [audio rules](../sound/rules.md#schedule).';
+  const cut = await study('edit/cuts.md', 'Studio/Cutting', body);
+  const policy = await study('policy.md', 'Studio/Policy', 'Publication requirements.');
+  await study('example.md', 'Studio/Code', '~~~\n[example](sound/rules.md)\n~~~');
+  await study('edit/cuts.md', 'Elsewhere/Foreign', body + ' Foreign.', other);
+  const { id, wiki } = await a('ingest', {
+    path: 'sound/rules.md',
+    data: { text: '# Rules\n\nSee [requirements](../policy.md).', topics: ['Studio/Audio'] },
+  });
+  const before = count();
+  const report = await a('browse_topics', { id: wiki.id });
+  assert.equal(report.total, 0);
+  assert.deepEqual(report.links, [
+    { path: 'Studio/Policy', direction: 'outgoing', from: { id, revision: 1, part: 2 }, to: policy },
+    { path: 'Studio/Cutting', direction: 'incoming', from: { id: cut, revision: 1, part: 2 }, to: id },
+  ]);
+  assert.doesNotMatch(JSON.stringify(report), /PrivateDraftOnly|Foreign|Code|Cut list/);
+  assert.equal((await a('browse_topics', { topic: 'Studio/Cutting' })).total, 1);
+  assert.equal(count(), before);
+  await a('ingest', {
+    path: 'edit/cuts.md',
+    data: { text: 'No remaining links.', topics: ['Studio/Cutting'] },
+  });
+  const next = await a('browse_topics', { id });
+  assert.equal(next.links.length, 1);
+  assert.doesNotMatch(JSON.stringify(next), new RegExp(cut));
+  await assert.rejects(other('browse_topics', { id }));
 });
 
 test('a later source fans out to edited topics and names other studies without refiling them', async (t) => {

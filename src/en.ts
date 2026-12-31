@@ -1,5 +1,16 @@
 // English catalog for library-owned strings. Original text is never a lookup key.
 export const english: Record<string, string> = {
+  '请对照原文里的术语定义和映射规则，核实是否适用于本题。':
+    'Check the original definition and mapping before applying the term to this question.',
+  '部分问句还没找到可用的当前原段。': 'Some questions still lack a current passage.',
+  '有 {0} 组数值差异待核对': 'Pairs of values to check · {0}',
+  '有原文表述相同但数值不同。请核对双方的时间、范围和适用条件。':
+    'Matching statements contain different values. Check the date, scope and conditions on both sides.',
+  ' comparisons 列出相同表述中数值不同的两处原段。成对核对范围、时间和适用条件，引用双方。无法判定时保留差异，不自行选定数值。\n':
+    ' comparisons pairs passages with matching wording but different values. Check scope, timing and applicability, and cite both sides. Preserve unresolved differences without choosing a value.\n',
+  '换版变化 {0} 段，提供 {1} 段，引用 {2} 段': 'Passages changed · {0} total · {1} supplied · {2} cited',
+  ' delta.selected 是已提供的本版变化段号。若少于 added，须说明未读全。firstOmitted 仅定位首个遗漏段，不能引用。removed 只计上版独有的段落，reordered 表示顺序变化。核对原话和适用条件，不能据此推断旧文、含义改变或实际执行。\n':
+    ' delta.selected lists changed passages supplied from the current edition. State when fewer than added are present. firstOmitted locates the first gap and cannot be cited. removed counts passages unique to the earlier edition. reordered flags a change in order. Check wording and applicability. Do not infer earlier content, changed meaning or actual execution from a diff.\n',
   '文件名、目录或多处待填字段提示部分内容可能是模板。核对实际执行记录后，再判断是否已完成。':
     'Some names, folders or repeated blank fields suggest templates. Check the work record before claiming completion.',
   'different 是在对方版本找不到相同说话者和文字的段数。优先对照标有 different 的原段。文字或排版变化本身不能证明结论改变。':
@@ -145,8 +156,8 @@ export const english: Record<string, string> = {
   引用旧版时必须同时引用对应新稿: 'Cite the current version alongside the previous one.',
   '本轮原文未能核实这些编号或数值：{0}':
     'These identifiers or values could not be confirmed in the selected passages: {0}',
-  '\n请遵守 cautions 提示。recheck 表示需要复核，不能单独支撑当前行动。相同原件的副本不能算作多条佐证。':
-    '\nRespect the evidence cautions. An entry marked recheck cannot justify action on its own. Copies of one source are not independent support.',
+  '\n遵守 cautions。questionRefs 按问句顺序列出原段线索，逐问核对，只补查缺少依据的部分。recheck 的经验暂停复用，challengeRefs 是反例反馈所引的原段，不能凭反馈认定结果。comparisons 是数值有差异的 ref 对，核对双方条件并引用两边，未能判定时保留差异。副本不算独立佐证。':
+    '\nRespect cautions. questionRefs lists passage leads in question order. Verify each separately and follow up only on gaps. Do not reuse lessons marked recheck. challengeRefs points to passages cited by a challenge. Verify outcomes independently. comparisons pairs refs with differing values. Check their conditions, cite both and preserve unresolved differences. Copies are not independent support.',
   '各层证据正文合计的字符上限，默认 8700。':
     'Maximum combined characters of evidence text across layers. Defaults to 8700.',
   '本次没有匹配的原段，暂时无法核对出处。': 'No matching passage is included. The source is unverified.',
@@ -159,8 +170,8 @@ export const english: Record<string, string> = {
     'Some sources have identical content or share a URL. Do not count them as independent corroboration.',
   '还有引用未展开，采用判断前请回查对应原段。':
     'Some cited passages are missing here. Check the originals before relying on these findings.',
-  '专题的资料已发生变化，请对照本轮原件与已审版本。':
-    'Topic sources have changed. Compare them with the reviewed edition.',
+  '相关专题的依据已变化，请以本轮原件核对。':
+    'Sources for a related study changed. Check the current originals.',
   '本次只选取了部分依据，缩小范围可进一步核对。':
     'Only a selection is included. Narrow the scope to inspect more evidence.',
   '本次只找到原件，代表来源的说法。': 'Only originals matched. Treat these as statements by their sources.',
@@ -202,8 +213,9 @@ export const english: Record<string, string> = {
     'Get a draft template and evidence versions. Use id for a source or topic for a study. Insights use enabled increments only.',
   '多个目录有相同的末级路径。请先用 list_sources 确认完整目录后再查原文。':
     'Multiple folders have matching paths. Use list_sources to choose a full path before reading the originals.',
-  '跨会话接手项目，分开当前原件、已审经验和未审回传。无筛选时 workFiles 另列收起的原件目录。task 筛任务名，query 查当前回传，按 next 翻页。references=true 仅列可引用的文件与经验。':
-    'Resume a project. Sources, approved lessons and unreviewed reports are separate. Unfiltered workFiles lists folders with folded originals. Filter reports by task or query. Page with next. Use references=true for citable files and lessons.',
+  回传编号无效: 'Invalid report ID',
+  '跨会话接手项目。分开当前原件、已审经验和未审回传。reusable=false 暂停复用，按 recheckItems 的 challenge.report 传 reportId 查对应的当前回传。task 筛任务名，query 查当前回传，按 next 翻页。无筛选时 workFiles 列收起的目录。references=true 仅列可引用的文件与经验。':
+    'Resume a project. Keep sources, approved lessons and unreviewed reports separate. Pause reuse on reusable=false. Pass challenge.report from recheckItems as reportId to find a current report. Filter by task or query. Page with next. Unfiltered workFiles lists folded folders. Use references=true for citable files and lessons.',
   '收起的原件可能含工作回传。按 shelf 在本项目用 list_sources 列出当前原件，find_sources 查看原段。仅供查证，业务状态须另核。':
     'Folded originals can include work logs. Use the shelf as query with list_sources or find_sources in this project. They are source records. Check live workflow state independently.',
   '查看实验分支、反证、下一步和策略授权数量。仅供研究，不授权执行。':
@@ -1060,6 +1072,7 @@ export const english: Record<string, string> = {
   审阅反馈: 'Review feedback',
   '存在待复核的项目反例，先查看交接': 'Review pending counterexamples in the project handoff first.',
   '依据已换版，需重新核对': 'Evidence revised. Check again.',
+  '反例依据已变化，暂停复用': 'Counterevidence changed. Do not reuse until reviewed.',
   交接页起点无效: 'Invalid handoff offset.',
   任务: 'Task',
   回传关键词: 'Feedback keywords',

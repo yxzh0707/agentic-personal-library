@@ -61,7 +61,7 @@ const say = (text: string): Reply => ({
   evidence: [],
   sources: [],
 });
-function studyPreview({ scope, checked, coverage }: ReturnType<typeof validateStudy>) {
+function studyPreview({ scope, checked, coverage, sheet }: ReturnType<typeof validateStudy>) {
   const { intro, guide, sections } = checked;
   const reply = say(guide ? [guide.headline, guide.takeaway, guide.scope, intro].join('\n') : intro);
   for (const section of sections) {
@@ -90,7 +90,7 @@ function studyPreview({ scope, checked, coverage }: ReturnType<typeof validateSt
   }
   reply.warning =
     tr('综合预览 · ') +
-    studyEvidence(scope, checked, coverage).scope +
+    studyEvidence(scope, checked, coverage, sheet).scope +
     tr('。保存为待审草稿，原件和现有批准保持独立。');
   return reply;
 }
